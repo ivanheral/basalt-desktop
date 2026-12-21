@@ -1,0 +1,1197 @@
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{Mutex, RwLock};
+
+use crate::config_manager::{find_in_path, ConfigManager};
+use crate::models::{
+    now_epoch_ms, CliPreview, DoctorCheck, DoctorCuda, DoctorDisk, DoctorDriver, DoctorGpu,
+    DoctorPython, DoctorRam, DoctorReport, LogEntry, LogLevel, LogStream, ProbeResult,
+    ServerSnapshot, ServerStatus, StartServerOptions,
+};
+use crate::tray;
+
+pub const EVENT_LOG: &str = "basalt://log";
+pub const EVENT_STATUS: &str = "basalt://status";
+const MAX_LOG_ENTRIES: usize = 5000;
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct RunningChild {
+    pid: u32,
+    child: Arc<Mutex<Child>>,
+    #[cfg(windows)]
+    job: Option<WinJobObject>,
+    stopping: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Gestiona el ciclo de vida de `basalt serve`, logs en vivo, `basalt doctor` y `basalt-probe`.
+#[derive(Clone)]
+pub struct ProcessManager {
+    inner: Arc<ProcessManagerInner>,
+}
+
+struct ProcessManagerInner {
+    running: Mutex<Option<RunningChild>>,
+    snapshot: RwLock<ServerSnapshot>,
+    logs: RwLock<VecDeque<LogEntry>>,
+    next_log_id: AtomicU64,
+}
+
+impl Default for ProcessManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Datos normalizados de `/health` usados para sincronizar el snapshot del servidor.
+pub struct HealthUpdate {
+    pub status: ServerStatus,
+    pub load_percent: Option<f64>,
+    pub message: Option<String>,
+    pub model: Option<String>,
+    pub max_context: Option<u64>,
+    pub lazy_ready: bool,
+}
+
+impl ProcessManager {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(ProcessManagerInner {
+                running: Mutex::new(None),
+                snapshot: RwLock::new(ServerSnapshot::default()),
+                logs: RwLock::new(VecDeque::with_capacity(512)),
+                next_log_id: AtomicU64::new(1),
+            }),
+        }
+    }
+
+    pub async fn snapshot(&self) -> ServerSnapshot {
+        self.inner.snapshot.read().await.clone()
+    }
+
+    pub async fn update_from_health(
+        &self,
+        app: &AppHandle,
+        update: HealthUpdate,
+    ) -> ServerSnapshot {
+        let updated = {
+            let mut snap = self.inner.snapshot.write().await;
+            // Solo actualizar si hay un proceso gestionado activo.
+            if snap.pid.is_some() {
+                snap.status = update.status;
+                snap.load_percent = update.load_percent;
+                snap.message = update.message;
+                if update.model.is_some() {
+                    snap.model = update.model;
+                }
+                if update.max_context.is_some() {
+                    snap.max_context = update.max_context;
+                }
+                snap.lazy_ready = update.lazy_ready;
+            }
+            snap.clone()
+        };
+        let _ = app.emit(EVENT_STATUS, &updated);
+        tray::update_tray_status(app, updated.status);
+        updated
+    }
+
+    pub async fn recent_logs(&self, limit: Option<usize>) -> Vec<LogEntry> {
+        let logs = self.inner.logs.read().await;
+        match limit {
+            Some(n) if n < logs.len() => logs.iter().skip(logs.len() - n).cloned().collect(),
+            _ => logs.iter().cloned().collect(),
+        }
+    }
+
+    pub async fn clear_logs(&self) {
+        self.inner.logs.write().await.clear();
+    }
+
+    pub async fn is_running(&self) -> bool {
+        self.inner.running.lock().await.is_some()
+    }
+
+    pub async fn start(
+        &self,
+        app: &AppHandle,
+        config_manager: &ConfigManager,
+        options: StartServerOptions,
+    ) -> Result<ServerSnapshot, String> {
+        let mut running_guard = self.inner.running.lock().await;
+        if running_guard.is_some() {
+            return Err(
+                "el servidor Basalt ya está en ejecución; deténlo o usa Reiniciar".to_string(),
+            );
+        }
+
+        let executable = options.executable.trim().to_string();
+        if executable.is_empty() {
+            return Err("debes seleccionar la ruta del ejecutable basalt".to_string());
+        }
+        let exec_path = PathBuf::from(&executable);
+        if !exec_path.is_file() {
+            return Err(format!("el ejecutable '{}' no existe", exec_path.display()));
+        }
+
+        let config_path = match options
+            .config_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(custom) => PathBuf::from(custom),
+            None => config_manager.runtime_config_path(),
+        };
+
+        if let Some(ref cfg_json) = options.config_json {
+            config_manager.write_config_file(&config_path, cfg_json)?;
+        } else if !config_path.is_file() {
+            return Err(format!(
+                "el archivo de configuración '{}' no existe",
+                config_path.display()
+            ));
+        }
+
+        let extra_args = merge_extra_args(&options.extra_args, options.extra_args_raw.as_deref())?;
+        let args = build_serve_args(&config_path, options.python_path.as_deref(), &extra_args);
+        let command_line = format_command_line(&executable, &args);
+
+        let mut cmd = Command::new(&exec_path);
+        cmd.args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        if let Some(ref wd) = options
+            .working_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            cmd.current_dir(wd);
+        } else if let Some(parent) = config_path.parent() {
+            cmd.current_dir(parent);
+        }
+
+        configure_command_isolation(&mut cmd);
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("no se pudo iniciar '{}': {e}", exec_path.display()))?;
+        let pid = child
+            .id()
+            .ok_or_else(|| "no se pudo obtener el PID del proceso Basalt".to_string())?;
+
+        #[cfg(windows)]
+        let job = match attach_windows_job(&child) {
+            Ok(j) => Some(j),
+            Err(err) => {
+                self.push_log(
+                    app,
+                    LogStream::System,
+                    LogLevel::Warn,
+                    format!("No se pudo adjuntar Job Object en Windows (se usará taskkill): {err}"),
+                )
+                .await;
+                None
+            }
+        };
+
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let child_arc = Arc::new(Mutex::new(child));
+        let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        *running_guard = Some(RunningChild {
+            pid,
+            child: Arc::clone(&child_arc),
+            #[cfg(windows)]
+            job,
+            stopping: Arc::clone(&stopping),
+        });
+        drop(running_guard);
+
+        let snap = {
+            let mut s = self.inner.snapshot.write().await;
+            *s = ServerSnapshot {
+                status: ServerStatus::Starting,
+                pid: Some(pid),
+                host: options.host.clone(),
+                port: options.port,
+                config_path: Some(config_path.to_string_lossy().into_owned()),
+                command_line: Some(command_line.clone()),
+                load_percent: None,
+                message: Some("Iniciando proceso Basalt…".to_string()),
+                exit_code: None,
+                last_error: None,
+                started_at_ms: Some(now_epoch_ms()),
+                model: None,
+                max_context: None,
+                lazy_ready: false,
+            };
+            s.clone()
+        };
+
+        let _ = app.emit(EVENT_STATUS, &snap);
+        tray::update_tray_status(app, snap.status);
+        self.push_log(
+            app,
+            LogStream::System,
+            LogLevel::Info,
+            format!("Lanzando (PID {pid}): {command_line}"),
+        )
+        .await;
+
+        if let Some(out) = stdout {
+            let pm = self.clone();
+            let app_clone = app.clone();
+            tokio::spawn(async move {
+                stream_reader(pm, app_clone, out, LogStream::Stdout).await;
+            });
+        }
+        if let Some(err) = stderr {
+            let pm = self.clone();
+            let app_clone = app.clone();
+            tokio::spawn(async move {
+                stream_reader(pm, app_clone, err, LogStream::Stderr).await;
+            });
+        }
+
+        // Tarea supervisora que detecta la salida del proceso hijo y evita estados obsoletos.
+        let pm = self.clone();
+        let app_clone = app.clone();
+        tokio::spawn(async move {
+            monitor_child_exit(pm, app_clone, child_arc, pid, stopping).await;
+        });
+
+        Ok(snap)
+    }
+
+    pub async fn stop(&self, app: &AppHandle) -> Result<ServerSnapshot, String> {
+        let running = self.inner.running.lock().await.take();
+        if let Some(entry) = running {
+            entry.stopping.store(true, Ordering::SeqCst);
+            self.push_log(
+                app,
+                LogStream::System,
+                LogLevel::Info,
+                format!("Deteniendo árbol de procesos Basalt (PID {})…", entry.pid),
+            )
+            .await;
+
+            terminate_process_tree(&entry).await;
+        }
+
+        let snap = {
+            let mut s = self.inner.snapshot.write().await;
+            s.status = ServerStatus::Stopped;
+            s.pid = None;
+            s.load_percent = None;
+            s.message = Some("Servidor detenido".to_string());
+            s.lazy_ready = false;
+            s.clone()
+        };
+        let _ = app.emit(EVENT_STATUS, &snap);
+        tray::update_tray_status(app, snap.status);
+        Ok(snap)
+    }
+
+    pub async fn restart(
+        &self,
+        app: &AppHandle,
+        config_manager: &ConfigManager,
+        options: StartServerOptions,
+    ) -> Result<ServerSnapshot, String> {
+        if self.is_running().await {
+            self.stop(app).await?;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        self.start(app, config_manager, options).await
+    }
+
+    /// Parada síncrona garantizada al cerrar la aplicación (evita procesos zombis).
+    pub fn stop_blocking(&self) {
+        if let Ok(mut guard) = self.inner.running.try_lock() {
+            if let Some(entry) = guard.take() {
+                entry.stopping.store(true, Ordering::SeqCst);
+                terminate_process_tree_blocking(&entry);
+            }
+            return;
+        }
+        // Fallback si el lock está ocupado durante el cierre.
+        tauri::async_runtime::block_on(async {
+            if let Some(entry) = self.inner.running.lock().await.take() {
+                entry.stopping.store(true, Ordering::SeqCst);
+                terminate_process_tree(&entry).await;
+            }
+        });
+    }
+
+    pub async fn push_log(
+        &self,
+        app: &AppHandle,
+        stream: LogStream,
+        level: LogLevel,
+        message: String,
+    ) {
+        let entry = LogEntry {
+            id: self.inner.next_log_id.fetch_add(1, Ordering::Relaxed),
+            timestamp_ms: now_epoch_ms(),
+            stream,
+            level,
+            message,
+        };
+        {
+            let mut logs = self.inner.logs.write().await;
+            if logs.len() >= MAX_LOG_ENTRIES {
+                logs.pop_front();
+            }
+            logs.push_back(entry.clone());
+        }
+        let _ = app.emit(EVENT_LOG, &entry);
+    }
+}
+
+async fn stream_reader<R>(pm: ProcessManager, app: AppHandle, reader: R, stream: LogStream)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut lines = BufReader::new(reader).lines();
+    while let Ok(Some(raw_line)) = lines.next_line().await {
+        let clean = strip_ansi_codes(&raw_line);
+        let level = classify_log_level(&clean, stream);
+        pm.push_log(&app, stream, level, clean).await;
+    }
+}
+
+async fn monitor_child_exit(
+    pm: ProcessManager,
+    app: AppHandle,
+    child_arc: Arc<Mutex<Child>>,
+    pid: u32,
+    stopping: Arc<std::sync::atomic::AtomicBool>,
+) {
+    let status = loop {
+        {
+            let mut child = child_arc.lock().await;
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => {}
+                Err(_) => break None,
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+
+    let was_stopping = stopping.load(Ordering::SeqCst);
+    {
+        let mut guard = pm.inner.running.lock().await;
+        if guard.as_ref().is_some_and(|r| r.pid == pid) {
+            guard.take();
+        }
+    }
+
+    let exit_code = status.and_then(|s| s.code());
+    let (new_status, message, last_error, log_level) = if was_stopping || exit_code == Some(0) {
+        (
+            ServerStatus::Stopped,
+            Some("Servidor detenido".to_string()),
+            None,
+            LogLevel::Info,
+        )
+    } else {
+        let msg = match exit_code {
+            Some(code) => format!("Basalt terminó inesperadamente (código {code})"),
+            None => "Basalt terminó inesperadamente".to_string(),
+        };
+        (
+            ServerStatus::Error,
+            Some(msg.clone()),
+            Some(msg),
+            LogLevel::Error,
+        )
+    };
+
+    let snap = {
+        let mut s = pm.inner.snapshot.write().await;
+        if s.pid == Some(pid) {
+            s.status = new_status;
+            s.pid = None;
+            s.load_percent = None;
+            s.exit_code = exit_code;
+            s.message = message.clone();
+            s.last_error = last_error;
+            s.lazy_ready = false;
+        }
+        s.clone()
+    };
+
+    let _ = app.emit(EVENT_STATUS, &snap);
+    tray::update_tray_status(&app, snap.status);
+    if let Some(msg) = message {
+        pm.push_log(&app, LogStream::System, log_level, msg).await;
+    }
+}
+
+/// Construye el vector de argumentos exacto para `basalt serve`.
+pub fn build_serve_args(
+    config_path: &Path,
+    python_path: Option<&str>,
+    extra_args: &[String],
+) -> Vec<String> {
+    let mut args = vec![
+        "serve".to_string(),
+        "--config".to_string(),
+        config_path.to_string_lossy().into_owned(),
+    ];
+
+    if let Some(py) = python_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let already_set = extra_args
+            .iter()
+            .any(|a| a == "--python" || a.starts_with("--python="));
+        if !already_set {
+            args.push("--python".to_string());
+            args.push(py.to_string());
+        }
+    }
+
+    args.extend(extra_args.iter().cloned());
+    args
+}
+
+/// Construye la vista previa CLI exacta desde las mismas reglas que `start`.
+pub fn build_cli_preview(
+    options: &StartServerOptions,
+    fallback_config_path: &Path,
+) -> Result<CliPreview, String> {
+    let executable = if options.executable.trim().is_empty() {
+        if cfg!(windows) {
+            "basalt.exe".to_string()
+        } else {
+            "basalt".to_string()
+        }
+    } else {
+        options.executable.trim().to_string()
+    };
+
+    let config_path = match options
+        .config_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(p) => PathBuf::from(p),
+        None => fallback_config_path.to_path_buf(),
+    };
+
+    let extra_args = merge_extra_args(&options.extra_args, options.extra_args_raw.as_deref())?;
+    let args = build_serve_args(&config_path, options.python_path.as_deref(), &extra_args);
+    let command_line = format_command_line(&executable, &args);
+    Ok(CliPreview {
+        executable,
+        args,
+        command_line,
+    })
+}
+
+pub fn merge_extra_args(list: &[String], raw: Option<&str>) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = list
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let Some(raw_str) = raw.map(str::trim).filter(|s| !s.is_empty()) {
+        out.extend(split_cli_args(raw_str)?);
+    }
+    Ok(out)
+}
+
+/// Tokeniza argumentos CLI respetando comillas simples, dobles y escapes sin invocar shell.
+pub fn split_cli_args(input: &str) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut token_started = false;
+    let mut chars = input.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            } else {
+                current.push(c);
+            }
+            continue;
+        }
+        if in_double {
+            if c == '"' {
+                in_double = false;
+            } else if c == '\\' {
+                if let Some(next) = chars.peek() {
+                    if *next == '"' || *next == '\\' {
+                        current.push(*next);
+                        chars.next();
+                    } else {
+                        current.push(c);
+                    }
+                } else {
+                    current.push(c);
+                }
+            } else {
+                current.push(c);
+            }
+            continue;
+        }
+
+        match c {
+            '\'' => {
+                in_single = true;
+                token_started = true;
+            }
+            '"' => {
+                in_double = true;
+                token_started = true;
+            }
+            ch if ch.is_whitespace() => {
+                if token_started {
+                    args.push(std::mem::take(&mut current));
+                    token_started = false;
+                }
+            }
+            _ => {
+                current.push(c);
+                token_started = true;
+            }
+        }
+    }
+
+    if in_single || in_double {
+        return Err("comillas sin cerrar en los argumentos CLI adicionales".to_string());
+    }
+    if token_started {
+        args.push(current);
+    }
+    Ok(args)
+}
+
+/// Formatea ejecutable y argumentos como una línea legible/copiable.
+pub fn format_command_line(executable: &str, args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(args.len() + 1);
+    parts.push(quote_arg(executable));
+    for arg in args {
+        parts.push(quote_arg(arg));
+    }
+    parts.join(" ")
+}
+
+fn quote_arg(arg: &str) -> String {
+    if arg.is_empty() || arg.chars().any(|c| c.is_whitespace() || c == '"') {
+        format!("\"{}\"", arg.replace('"', "\\\""))
+    } else {
+        arg.to_string()
+    }
+}
+
+/// Ejecuta un binario externo con aislamiento y timeout capturando stdout/stderr sin ANSI.
+async fn run_captured_command(
+    executable: &Path,
+    args: &[String],
+    timeout_secs: u64,
+    label: &str,
+) -> Result<(String, String, Option<i32>), String> {
+    let mut cmd = Command::new(executable);
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    configure_command_isolation(&mut cmd);
+
+    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
+        .await
+        .map_err(|_| format!("{label} superó el tiempo máximo de {timeout_secs} segundos"))?
+        .map_err(|e| format!("error al ejecutar {label}: {e}"))?;
+
+    let stdout = strip_ansi_codes(&String::from_utf8_lossy(&output.stdout));
+    let stderr = strip_ansi_codes(&String::from_utf8_lossy(&output.stderr));
+    Ok((stdout, stderr, output.status.code()))
+}
+
+/// Ejecuta `basalt doctor --json` y cae a parser de texto si el binario no devuelve JSON.
+pub async fn run_doctor(
+    executable: &str,
+    config_path: Option<&str>,
+    models_dir: Option<&str>,
+    python_path: Option<&str>,
+    extra_args: &[String],
+) -> Result<DoctorReport, String> {
+    let exec = executable.trim();
+    if exec.is_empty() {
+        return Err("debes seleccionar la ruta del ejecutable basalt".to_string());
+    }
+    let exec_path = Path::new(exec);
+    if !exec_path.is_file() {
+        return Err(format!("el ejecutable '{exec}' no existe"));
+    }
+
+    let mut args = vec!["doctor".to_string(), "--json".to_string()];
+    for (flag, val) in [
+        ("--config", config_path),
+        ("--models-dir", models_dir),
+        ("--python", python_path),
+    ] {
+        if let Some(v) = val.map(str::trim).filter(|s| !s.is_empty()) {
+            args.push(flag.to_string());
+            args.push(v.to_string());
+        }
+    }
+    args.extend(extra_args.iter().cloned());
+
+    let (stdout, stderr, exit_code) =
+        run_captured_command(exec_path, &args, 60, "basalt doctor").await?;
+    let combined = combine_output(&stdout, &stderr);
+
+    Ok(parse_doctor_output(&stdout, &stderr, &combined, exit_code))
+}
+
+#[derive(Debug, Deserialize)]
+struct RawDoctorJson {
+    schema: Option<u32>,
+    #[serde(default)]
+    ok: bool,
+    python: Option<DoctorPython>,
+    driver: Option<DoctorDriver>,
+    #[serde(default)]
+    gpus: Vec<DoctorGpu>,
+    cuda: Option<DoctorCuda>,
+    ram: Option<DoctorRam>,
+    disk: Option<DoctorDisk>,
+    #[serde(default)]
+    checks: Vec<DoctorCheck>,
+}
+
+pub fn parse_doctor_output(
+    stdout: &str,
+    stderr: &str,
+    combined: &str,
+    exit_code: Option<i32>,
+) -> DoctorReport {
+    if let Some(json_slice) = extract_json_object(stdout) {
+        if let Ok(parsed) = serde_json::from_str::<RawDoctorJson>(json_slice) {
+            return DoctorReport {
+                schema: parsed.schema,
+                ok: parsed.ok,
+                used_json: true,
+                exit_code,
+                python: parsed.python,
+                driver: parsed.driver,
+                gpus: parsed.gpus,
+                cuda: parsed.cuda,
+                ram: parsed.ram,
+                disk: parsed.disk,
+                checks: parsed.checks,
+                raw_output: combined.to_string(),
+            };
+        }
+    }
+
+    // Fallback para binarios antiguos de Basalt sin salida `--json`.
+    let text = if !stderr.trim().is_empty() && stdout.trim().is_empty() {
+        stderr
+    } else {
+        combined
+    };
+    let mut checks = Vec::new();
+    let mut has_fail = false;
+
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        let status = if lower.starts_with("warning:")
+            || lower.contains("[warn]")
+            || lower.starts_with("warn:")
+        {
+            "warn"
+        } else if lower.starts_with("error:")
+            || lower.starts_with("fail:")
+            || lower.contains("[fail]")
+            || lower.contains("missing")
+            || lower.contains("not found")
+        {
+            has_fail = true;
+            "fail"
+        } else {
+            "ok"
+        };
+        checks.push(DoctorCheck {
+            id: format!("line-{}", idx + 1),
+            status: status.to_string(),
+            message: trimmed.to_string(),
+        });
+    }
+
+    DoctorReport {
+        schema: None,
+        ok: exit_code == Some(0) && !has_fail,
+        used_json: false,
+        exit_code,
+        python: None,
+        driver: None,
+        gpus: Vec::new(),
+        cuda: None,
+        ram: None,
+        disk: None,
+        checks,
+        raw_output: combined.to_string(),
+    }
+}
+
+/// Ejecuta `basalt-probe` (si está instalado) para sugerir `--pool-workers`.
+pub async fn run_probe(
+    explicit_probe_path: Option<&str>,
+    basalt_executable: Option<&str>,
+    model_path: Option<&str>,
+) -> Result<ProbeResult, String> {
+    let probe_path = resolve_probe_executable(explicit_probe_path, basalt_executable);
+    let Some(path) = probe_path else {
+        return Ok(ProbeResult {
+            found: false,
+            executable_path: None,
+            suggested_pool_workers: None,
+            exit_code: None,
+            message: "No se encontró basalt-probe junto a basalt ni en PATH. Basalt auto-ajusta CPUs híbridas automáticamente y también puedes usar basalt-bench para probar valores de --pool-workers.".to_string(),
+            raw_output: String::new(),
+        });
+    };
+
+    let mut args = Vec::new();
+    if let Some(model) = model_path.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--model".to_string());
+        args.push(model.to_string());
+    }
+    let (stdout, stderr, exit_code) =
+        run_captured_command(&path, &args, 120, "basalt-probe").await?;
+    let combined = combine_output(&stdout, &stderr);
+    let suggested = parse_probe_workers(&combined);
+
+    let message = match suggested {
+        Some(n) => format!("Valor sugerido por basalt-probe: --pool-workers {n}"),
+        None if exit_code == Some(0) => {
+            "basalt-probe terminó correctamente, pero no se pudo extraer un valor numérico de --pool-workers.".to_string()
+        }
+        None => format!("basalt-probe terminó con error (código {exit_code:?})."),
+    };
+
+    Ok(ProbeResult {
+        found: true,
+        executable_path: Some(path.to_string_lossy().into_owned()),
+        suggested_pool_workers: suggested,
+        exit_code,
+        message,
+        raw_output: combined,
+    })
+}
+
+fn resolve_probe_executable(
+    explicit_probe_path: Option<&str>,
+    basalt_executable: Option<&str>,
+) -> Option<PathBuf> {
+    if let Some(explicit) = explicit_probe_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(explicit);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let probe_name = if cfg!(windows) {
+        "basalt-probe.exe"
+    } else {
+        "basalt-probe"
+    };
+    if let Some(basalt) = basalt_executable.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(dir) = Path::new(basalt).parent() {
+            let sibling = dir.join(probe_name);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    find_in_path(probe_name)
+}
+
+/// Extrae el número sugerido para `--pool-workers` desde la salida de `basalt-probe`.
+pub fn parse_probe_workers(output: &str) -> Option<u32> {
+    if let Some(json_slice) = extract_json_object(output) {
+        if let Ok(val) = serde_json::from_str::<Value>(json_slice) {
+            for key in [
+                "suggested_pool_workers",
+                "pool_workers",
+                "pool-workers",
+                "workers",
+            ] {
+                if let Some(n) = val.get(key).and_then(Value::as_u64) {
+                    return u32::try_from(n).ok().filter(|v| *v > 0);
+                }
+            }
+        }
+    }
+
+    for line in output.lines() {
+        let lower = line.to_lowercase();
+        for needle in [
+            "--pool-workers=",
+            "--pool-workers ",
+            "pool-workers:",
+            "pool_workers:",
+            "pool-workers =",
+            "pool_workers =",
+            "suggested workers:",
+            "recommended workers:",
+        ] {
+            if let Some(pos) = lower.find(needle) {
+                let tail = &lower[pos + needle.len()..];
+                if let Some(n) = parse_leading_u32(tail) {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_leading_u32(s: &str) -> Option<u32> {
+    let digits: String = s
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        return None;
+    }
+    digits.parse::<u32>().ok().filter(|v| *v > 0)
+}
+
+/// Consulta `basalt --list-flags` para descubrir qué flags acepta la build instalada.
+pub async fn list_basalt_flags(executable: &str) -> Result<Vec<String>, String> {
+    let exec_path = Path::new(executable.trim());
+    if executable.trim().is_empty() || !exec_path.is_file() {
+        return Err("ruta del ejecutable basalt inválida".to_string());
+    }
+    let (stdout, stderr, exit_code) = run_captured_command(
+        exec_path,
+        &["--list-flags".to_string()],
+        15,
+        "basalt --list-flags",
+    )
+    .await?;
+
+    if exit_code != Some(0) {
+        return Err(format!("basalt --list-flags falló: {}", stderr.trim()));
+    }
+    Ok(stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(ToOwned::to_owned)
+        .collect())
+}
+
+/// Valida un archivo `basalt_config.json` usando `basalt config check FILE --json`.
+pub fn build_config_check_args(config_path: &str, python_path: Option<&str>) -> Vec<String> {
+    let mut args = vec![
+        "config".to_string(),
+        "check".to_string(),
+        config_path.trim().to_string(),
+        "--json".to_string(),
+    ];
+    if let Some(py) = python_path.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--python".to_string());
+        args.push(py.to_string());
+    }
+    args
+}
+
+pub async fn check_config_with_basalt(
+    executable: &str,
+    config_path: &str,
+    python_path: Option<&str>,
+) -> Result<Value, String> {
+    let exec_path = Path::new(executable.trim());
+    if executable.trim().is_empty() || !exec_path.is_file() {
+        return Err("ruta del ejecutable basalt inválida".to_string());
+    }
+    let args = build_config_check_args(config_path, python_path);
+    let (stdout, stderr, exit_code) =
+        run_captured_command(exec_path, &args, 30, "basalt config check").await?;
+
+    if let Some(json_slice) = extract_json_object(&stdout) {
+        if let Ok(val) = serde_json::from_str::<Value>(json_slice) {
+            return Ok(val);
+        }
+    }
+    Ok(serde_json::json!({
+        "ok": exit_code == Some(0),
+        "stdout": stdout.trim(),
+        "stderr": stderr.trim(),
+        "exitCode": exit_code
+    }))
+}
+
+fn extract_json_object(text: &str) -> Option<&str> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    (end >= start).then_some(&text[start..=end])
+}
+
+fn combine_output(stdout: &str, stderr: &str) -> String {
+    match (stdout.trim().is_empty(), stderr.trim().is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => stdout.to_string(),
+        (true, false) => stderr.to_string(),
+        (false, false) => format!("{}\n{}", stdout.trim_end(), stderr.trim_end()),
+    }
+}
+
+/// Elimina secuencias de color ANSI para mostrar logs limpios en la GUI.
+pub fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Clasifica el nivel de una línea de log proveniente de Basalt.
+pub fn classify_log_level(line: &str, stream: LogStream) -> LogLevel {
+    let lower = line.to_lowercase();
+    if lower.contains("fatal")
+        || lower.contains("traceback")
+        || lower.contains("error:")
+        || lower.contains("[error]")
+        || lower.contains("fail:")
+        || lower.contains("exception")
+    {
+        LogLevel::Error
+    } else if lower.contains("warning:")
+        || lower.contains("[warn]")
+        || lower.contains("warn:")
+        || lower.contains("deprecated")
+    {
+        LogLevel::Warn
+    } else if lower.contains("[debug]") || lower.starts_with("debug:") {
+        LogLevel::Debug
+    } else if stream == LogStream::Stderr
+        && !lower.contains("loading")
+        && !lower.contains("ready")
+        && !lower.contains("loaded")
+        && !lower.contains("[server]")
+        && !lower.contains("basalt ")
+        && lower.contains("error")
+    {
+        LogLevel::Error
+    } else {
+        LogLevel::Info
+    }
+}
+
+// =========================================================================
+// Aislamiento y limpieza garantizada del árbol de procesos por plataforma
+// =========================================================================
+
+#[cfg(windows)]
+fn configure_command_isolation(cmd: &mut Command) {
+    // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+}
+
+#[cfg(unix)]
+fn configure_command_isolation(cmd: &mut Command) {
+    // Crea un grupo de procesos independiente para enviar SIGTERM/SIGKILL a todo el árbol.
+    cmd.process_group(0);
+}
+
+#[cfg(windows)]
+struct WinJobObject(usize);
+
+#[cfg(windows)]
+impl WinJobObject {
+    fn terminate(&self) {
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        // SAFETY: self.0 contiene un HANDLE válido creado con CreateJobObjectW.
+        unsafe {
+            TerminateJobObject(self.0 as HANDLE, 0);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WinJobObject {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+        // SAFETY: self.0 se cierra exactamente una vez en Drop.
+        unsafe {
+            CloseHandle(self.0 as HANDLE);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn attach_windows_job(child: &Child) -> Result<WinJobObject, String> {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    let raw_handle = child
+        .raw_handle()
+        .ok_or_else(|| "el proceso no expone handle nativo".to_string())?;
+
+    // SAFETY: se valida que el handle devuelto por CreateJobObjectW no sea nulo
+    // antes de configurar límites y asignar el proceso hijo.
+    unsafe {
+        let job: HANDLE = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err("CreateJobObjectW devolvió null".to_string());
+        }
+        let guard = WinJobObject(job as usize);
+
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+        let ok = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const _,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if ok == 0 {
+            return Err("SetInformationJobObject falló".to_string());
+        }
+
+        let assigned = AssignProcessToJobObject(job, raw_handle as HANDLE);
+        if assigned == 0 {
+            return Err("AssignProcessToJobObject falló".to_string());
+        }
+
+        Ok(guard)
+    }
+}
+
+async fn wait_for_child_exit(child_arc: &Arc<Mutex<Child>>, timeout: Duration) -> bool {
+    tokio::time::timeout(timeout, async {
+        loop {
+            {
+                let mut child = child_arc.lock().await;
+                if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
+async fn terminate_process_tree(entry: &RunningChild) {
+    #[cfg(windows)]
+    {
+        // Intenta primero un cierre ordenado del árbol y espera brevemente.
+        let mut soft = Command::new("taskkill");
+        soft.args(["/T", "/PID", &entry.pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_command_isolation(&mut soft);
+        let _ = tokio::time::timeout(Duration::from_secs(2), soft.status()).await;
+
+        if !wait_for_child_exit(&entry.child, GRACEFUL_STOP_TIMEOUT).await {
+            if let Some(ref job) = entry.job {
+                job.terminate();
+            } else {
+                let mut hard = Command::new("taskkill");
+                hard.args(["/F", "/T", "/PID", &entry.pid.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                configure_command_isolation(&mut hard);
+                let _ = tokio::time::timeout(Duration::from_secs(3), hard.status()).await;
+            }
+            let mut child = entry.child.lock().await;
+            let _ = child.kill().await;
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        let pgid = -(entry.pid as i32);
+        // SAFETY: pgid apunta al grupo de procesos exclusivo creado con process_group(0).
+        unsafe {
+            libc::kill(pgid, libc::SIGTERM);
+        }
+
+        if !wait_for_child_exit(&entry.child, GRACEFUL_STOP_TIMEOUT).await {
+            // SAFETY: fallback forzado si el grupo no atendió SIGTERM en el timeout.
+            unsafe {
+                libc::kill(pgid, libc::SIGKILL);
+            }
+            let mut child = entry.child.lock().await;
+            let _ = child.kill().await;
+        }
+    }
+}
+
+fn terminate_process_tree_blocking(entry: &RunningChild) {
+    #[cfg(windows)]
+    {
+        if let Some(ref job) = entry.job {
+            job.terminate();
+        } else {
+            let mut hard = std::process::Command::new("taskkill");
+            hard.args(["/F", "/T", "/PID", &entry.pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            use std::os::windows::process::CommandExt;
+            hard.creation_flags(0x0800_0000);
+            let _ = hard.status();
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        let pgid = -(entry.pid as i32);
+        // SAFETY: termina el grupo de procesos exclusivo en el cierre de la app.
+        unsafe {
+            libc::kill(pgid, libc::SIGTERM);
+            std::thread::sleep(Duration::from_millis(250));
+            libc::kill(pgid, libc::SIGKILL);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "process_manager_tests.rs"]
+mod tests;

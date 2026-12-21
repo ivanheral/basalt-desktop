@@ -1,0 +1,211 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open as dialogOpen, save as dialogSave } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type {
+  AppInfo,
+  AppSettings,
+  BasaltConfigV2,
+  DetectedAgent,
+  DetectedEnvironment,
+  DoctorReport,
+  HealthStatus,
+  HfBasaltFile,
+  HfCatalogItem,
+  HfDownloadProgress,
+  HfRepoSummary,
+  LaunchAgentRequest,
+  LaunchAgentResult,
+  LogEntry,
+  ModelFileInfo,
+  ProbeResult,
+  ProfileRecord,
+  ServerSnapshot,
+  StartServerOptions,
+} from "@/types/config";
+
+/** Detecta si la app se ejecuta dentro del runtime nativo de Tauri v2. */
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (!isTauriRuntime()) {
+    throw new Error(`El comando '${cmd}' requiere ejecutarse dentro de la app de escritorio Tauri.`);
+  }
+  return invoke<T>(cmd, args);
+}
+
+export const api = {
+  getAppInfo: () => call<AppInfo>("get_app_info"),
+  getSettings: () => call<AppSettings>("get_settings"),
+  saveSettings: (settings: AppSettings) => call<void>("save_settings", { settings }),
+  setMinimizeToTray: (enabled: boolean) => call<void>("set_minimize_to_tray", { enabled }),
+  detectEnvironment: () => call<DetectedEnvironment>("detect_environment"),
+  listModels: (dirs: string[]) => call<ModelFileInfo[]>("list_models", { dir: null, dirs }),
+  getRuntimeConfigPath: () => call<string>("get_runtime_config_path"),
+  readConfigFile: (path: string) => call<BasaltConfigV2>("read_config_file", { path }),
+  writeConfigFile: (path: string, config: BasaltConfigV2) =>
+    call<void>("write_config_file", { path, config }),
+  listProfiles: () => call<ProfileRecord[]>("list_profiles"),
+  saveProfile: (profile: ProfileRecord) => call<ProfileRecord>("save_profile", { profile }),
+  duplicateProfile: (sourceId: string, newName?: string) =>
+    call<ProfileRecord>("duplicate_profile", { sourceId, newName: newName ?? null }),
+  renameProfile: (id: string, newName: string) =>
+    call<ProfileRecord>("rename_profile", { id, newName }),
+  deleteProfile: (id: string) => call<void>("delete_profile", { id }),
+  importProfile: (path: string) => call<ProfileRecord>("import_profile", { path }),
+  exportProfile: (profile: ProfileRecord, path: string) =>
+    call<void>("export_profile", { profile, path }),
+  startServer: (options: StartServerOptions) =>
+    call<ServerSnapshot>("start_server", { options }),
+  stopServer: () => call<ServerSnapshot>("stop_server"),
+  restartServer: (options: StartServerOptions) =>
+    call<ServerSnapshot>("restart_server", { options }),
+  getServerStatus: () => call<ServerSnapshot>("get_server_status"),
+  getRecentLogs: (limit?: number) => call<LogEntry[]>("get_recent_logs", { limit: limit ?? 1000 }),
+  clearLogs: () => call<void>("clear_logs"),
+  exportLogs: (path: string, contentOverride?: string) =>
+    call<void>("export_logs", { path, contentOverride: contentOverride ?? null }),
+  checkHealth: (host: string, port: number) =>
+    call<HealthStatus>("check_health", { host, port }),
+  runDoctor: (params: {
+    executable: string;
+    configPath?: string;
+    modelsDir?: string;
+    pythonPath?: string;
+    extraArgs?: string[];
+  }) =>
+    call<DoctorReport>("run_doctor", {
+      executable: params.executable,
+      configPath: params.configPath ?? null,
+      modelsDir: params.modelsDir ?? null,
+      pythonPath: params.pythonPath ?? null,
+      extraArgs: params.extraArgs ?? null,
+    }),
+  runProbe: (params: {
+    probeExecutable?: string;
+    basaltExecutable?: string;
+    modelPath?: string;
+  }) =>
+    call<ProbeResult>("run_probe", {
+      probeExecutable: params.probeExecutable ?? null,
+      basaltExecutable: params.basaltExecutable ?? null,
+      modelPath: params.modelPath ?? null,
+    }),
+  listBasaltFlags: (executable: string) =>
+    call<string[]>("list_basalt_flags", { executable }),
+  checkConfig: (params: {
+    executable: string;
+    configPath: string;
+    pythonPath?: string;
+  }) =>
+    call<Record<string, unknown>>("check_config", {
+      executable: params.executable,
+      configPath: params.configPath,
+      pythonPath: params.pythonPath ?? null,
+    }),
+  getHfCatalog: () => call<HfCatalogItem[]>("get_hf_catalog"),
+  searchHfRepos: (query: string, token?: string) =>
+    call<HfRepoSummary[]>("search_hf_repos", { query, token: token || null }),
+  listHfBasaltFiles: (repoId: string, destDir?: string, token?: string) =>
+    call<HfBasaltFile[]>("list_hf_basalt_files", {
+      repoId,
+      destDir: destDir || null,
+      token: token || null,
+    }),
+  downloadHfModel: (params: {
+    repoId: string;
+    filePath: string;
+    destDir: string;
+    token?: string;
+  }) =>
+    call<HfDownloadProgress>("download_hf_model", {
+      repoId: params.repoId,
+      filePath: params.filePath,
+      destDir: params.destDir,
+      token: params.token || null,
+    }),
+  cancelHfDownload: (downloadId: string) =>
+    call<boolean>("cancel_hf_download", { downloadId }),
+  detectAgents: () => call<DetectedAgent[]>("detect_agents"),
+  launchAgent: (request: LaunchAgentRequest) =>
+    call<LaunchAgentResult>("launch_agent", { request }),
+};
+
+export async function listenHfProgressEvents(
+  handler: (progress: HfDownloadProgress) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<HfDownloadProgress>("basalt://hf-progress", (event) =>
+    handler(event.payload),
+  );
+}
+
+export async function listenLogEvents(
+  handler: (entry: LogEntry) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<LogEntry>("basalt://log", (event) => handler(event.payload));
+}
+
+export async function listenStatusEvents(
+  handler: (snapshot: ServerSnapshot) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<ServerSnapshot>("basalt://status", (event) => handler(event.payload));
+}
+
+export async function pickFile(options?: {
+  title?: string;
+  filters?: Array<{ name: string; extensions: string[] }>;
+}): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const result = await dialogOpen({
+    title: options?.title,
+    multiple: false,
+    directory: false,
+    filters: options?.filters,
+  });
+  return typeof result === "string" ? result : null;
+}
+
+export async function pickDirectory(title?: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const result = await dialogOpen({
+    title,
+    multiple: false,
+    directory: true,
+  });
+  return typeof result === "string" ? result : null;
+}
+
+export async function pickSavePath(options?: {
+  title?: string;
+  defaultPath?: string;
+  filters?: Array<{ name: string; extensions: string[] }>;
+}): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return dialogSave({
+    title: options?.title,
+    defaultPath: options?.defaultPath,
+    filters: options?.filters,
+  });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await openUrl(url);
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
+export async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}

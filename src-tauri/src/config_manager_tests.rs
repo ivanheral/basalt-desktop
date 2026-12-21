@@ -1,0 +1,86 @@
+use super::*;
+
+fn temp_manager(label: &str) -> ConfigManager {
+    let dir = std::env::temp_dir().join(format!("basalt-gui-test-{label}-{}", Uuid::new_v4()));
+    ConfigManager::new(dir).expect("crear temp manager")
+}
+
+#[test]
+fn strip_comments_preserves_urls_inside_strings() {
+    let raw = r#"{
+  // comentario completo
+  "url": "http://127.0.0.1:8080", // comentario final
+  "version": 2
+}"#;
+    let cleaned = strip_json_line_comments(raw);
+    let parsed: Value = serde_json::from_str(&cleaned).expect("json válido");
+    assert_eq!(parsed["url"], "http://127.0.0.1:8080");
+    assert_eq!(parsed["version"], 2);
+}
+
+#[test]
+fn validate_rejects_api_key_in_json() {
+    let cfg = json!({
+        "version": 2,
+        "models": [{ "model": "models/a.basalt" }],
+        "server": { "api-key": "secret" }
+    });
+    assert!(validate_basic_config(&cfg).is_err());
+}
+
+#[test]
+fn sanitize_profile_id_blocks_path_traversal() {
+    assert!(sanitize_profile_id("../etc/passwd").is_err());
+    assert!(sanitize_profile_id("a\\b").is_err());
+    assert_eq!(sanitize_profile_id("coding-128k").unwrap(), "coding-128k");
+}
+
+#[test]
+fn profile_crud_and_import_raw_config() {
+    let mgr = temp_manager("profiles");
+    mgr.ensure_default_profiles().unwrap();
+    assert_eq!(mgr.list_profiles().unwrap().len(), 3);
+
+    let dup = mgr
+        .duplicate_profile("coding-128k", Some("Mi Preset".into()))
+        .unwrap();
+    assert_eq!(dup.name, "Mi Preset");
+
+    let renamed = mgr.rename_profile(&dup.id, "Preset Renombrado").unwrap();
+    assert_eq!(renamed.name, "Preset Renombrado");
+
+    let raw_cfg_path = mgr.base_dir().join("raw.json");
+    let raw_cfg = json!({
+        "version": 2,
+        "models": [{ "model": "models/qwen.basalt" }]
+    });
+    mgr.write_config_file(&raw_cfg_path, &raw_cfg).unwrap();
+    let imported = mgr.import_profile_from_file(&raw_cfg_path).unwrap();
+    assert_eq!(imported.name, "raw");
+
+    mgr.delete_profile(&dup.id).unwrap();
+    mgr.delete_profile(&imported.id).unwrap();
+    assert_eq!(mgr.list_profiles().unwrap().len(), 3);
+
+    let _ = fs::remove_dir_all(mgr.base_dir());
+}
+
+#[test]
+fn list_models_in_dirs_merges_and_deduplicates() {
+    let mgr = temp_manager("multimodels");
+    let dir_a = mgr.base_dir().join("install-a").join("models");
+    let dir_b = mgr.base_dir().join("install-b").join("models");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+    fs::write(dir_a.join("Qwen4.basalt"), b"qwen").unwrap();
+    fs::write(dir_b.join("Muse.basalt"), b"muse").unwrap();
+
+    let models = mgr
+        .list_models_in_dirs(&[dir_a.clone(), dir_b, dir_a])
+        .expect("listado ok");
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0].file_name, "Muse.basalt");
+    assert_eq!(models[1].file_name, "Qwen4.basalt");
+
+    let _ = fs::remove_dir_all(mgr.base_dir());
+}

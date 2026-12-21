@@ -1,0 +1,277 @@
+/** Estado operativo del servidor Basalt reportado por el backend. */
+export type ServerStatus = "stopped" | "starting" | "loading" | "ready" | "error";
+
+/** Nivel normalizado de una línea de log. */
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+/** Origen de una línea de log. */
+export type LogStream = "stdout" | "stderr" | "system";
+
+/** Entrada de modelo dentro de `basalt_config.json` v2. */
+export interface BasaltModelConfig {
+  model: string;
+  alias?: string;
+  gpu?: string | number | number[];
+  "gpu-mode"?: string;
+  "gpu-share"?: string | number | number[];
+  kv?: string;
+  "kv-pool"?: boolean | string | number;
+  "kv-resident"?: number | string;
+  "max-context"?: number;
+  "max-running"?: number;
+  vision?: string | number | null;
+  "vision-exe"?: string;
+  "media-cache"?: boolean;
+  "fit-max-tokens"?: boolean;
+  grammar?: boolean;
+  "idle-unload"?: number | string;
+  "idle-sleep"?: number | string;
+  "min-free-vram-mib"?: number | string;
+  spec?: number;
+  drafter?: "mtp" | "dflash2" | "dmtp";
+  "ple-io"?: "direct" | "ram" | string;
+  "conversation-cache-disk-mib"?: number;
+  "conversation-cache-dir"?: string;
+  temperature?: number;
+  "top-p"?: number;
+  "top-k"?: number;
+  "min-p"?: number;
+  "reasoning-effort"?: string;
+  [key: string]: unknown;
+}
+
+/** Estructura completa de `basalt_config.json` v2 (extensible con claves custom). */
+export interface BasaltConfigV2 {
+  version: 2;
+  models: BasaltModelConfig[];
+  engine?: Record<string, unknown>;
+  server?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** Preferencias y rutas locales persistidas en el backend Rust. */
+export interface AppSettings {
+  basaltExecutable: string;
+  modelsDir: string;
+  pythonPath: string;
+  probeExecutable: string;
+  minimizeToTray: boolean;
+  lastConfigPath: string;
+  activeProfileId: string | null;
+}
+
+/** Resultado de la autodetección de rutas del entorno. */
+export interface DetectedEnvironment {
+  basaltExecutable: string | null;
+  basaltExecutables: string[];
+  probeExecutable: string | null;
+  modelsDir: string | null;
+  modelsDirs: string[];
+  discoveredModels: ModelFileInfo[];
+  pythonPath: string | null;
+}
+
+/** Archivo `.basalt` encontrado en `modelsDir`. */
+export interface ModelFileInfo {
+  name: string;
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+}
+
+/** Perfil (preset) reutilizable de configuración. */
+export interface ProfileRecord {
+  id: string;
+  name: string;
+  description: string;
+  favorite?: boolean;
+  executable?: string | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+  config: BasaltConfigV2;
+  extraArgs: string[];
+}
+
+/** Línea de log emitida en tiempo real por el backend. */
+export interface LogEntry {
+  id: number;
+  timestampMs: number;
+  stream: LogStream;
+  level: LogLevel;
+  message: string;
+}
+
+/** Snapshot instantáneo del proceso servidor Basalt. */
+export interface ServerSnapshot {
+  status: ServerStatus;
+  pid: number | null;
+  host: string;
+  port: number;
+  configPath: string | null;
+  commandLine: string | null;
+  loadPercent: number | null;
+  message: string | null;
+  exitCode: number | null;
+  lastError: string | null;
+  startedAtMs: number | null;
+  model: string | null;
+  maxContext: number | null;
+  lazyReady: boolean;
+}
+
+/** Opciones enviadas al backend para lanzar o previsualizar `basalt serve`. */
+export interface StartServerOptions {
+  executable: string;
+  pythonPath?: string;
+  configPath?: string;
+  configJson?: BasaltConfigV2;
+  extraArgs: string[];
+  extraArgsRaw?: string;
+  host: string;
+  port: number;
+  workingDir?: string;
+}
+
+/** Vista previa exacta del comando CLI. */
+export interface CliPreview {
+  executable: string;
+  args: string[];
+  commandLine: string;
+}
+
+/** Chequeo individual de `basalt doctor`. */
+export interface DoctorCheck {
+  id: string;
+  status: "ok" | "warn" | "fail" | string;
+  message: string;
+}
+
+export interface DoctorReport {
+  schema: number | null;
+  ok: boolean;
+  usedJson: boolean;
+  exitCode: number | null;
+  python: { version: string | null; executable: string | null } | null;
+  driver: { name: string | null; cuda: string | null } | null;
+  gpus: Array<{
+    index: number;
+    name: string;
+    arch: string | null;
+    vramMib: number | null;
+  }>;
+  cuda: {
+    cublas: { found: boolean; path: string | null; version: string | null } | null;
+  } | null;
+  ram: { totalMib: number | null; availableMib: number | null } | null;
+  disk: { path: string | null; freeBytes: number | null; totalBytes: number | null } | null;
+  checks: DoctorCheck[];
+  rawOutput: string;
+}
+
+export interface ProbeResult {
+  found: boolean;
+  executablePath: string | null;
+  suggestedPoolWorkers: number | null;
+  exitCode: number | null;
+  message: string;
+  rawOutput: string;
+}
+
+export interface HealthStatus {
+  reachable: boolean;
+  httpStatus: number | null;
+  status: ServerStatus;
+  service: string | null;
+  loaded: boolean | null;
+  loading: boolean | null;
+  percent: number | null;
+  progress: number | null;
+  message: string | null;
+  model: string | null;
+  maxContext: number | null;
+  images: boolean | null;
+  apiKeyRequired: boolean | null;
+  error: string | null;
+}
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  os: string;
+  arch: string;
+}
+
+export interface HfCatalogItem {
+  id: string;
+  name: string;
+  repoId: string;
+  modelType: string;
+  maxContext: number;
+  input: string[];
+  description: string;
+}
+
+export interface HfRepoSummary {
+  repoId: string;
+  downloads: number;
+  likes: number;
+  lastModified: string | null;
+  gated: boolean;
+}
+
+export interface HfBasaltFile {
+  repoId: string;
+  path: string;
+  fileName: string;
+  sizeBytes: number | null;
+  downloadUrl: string;
+  alreadyInstalled: boolean;
+  partialBytes: number;
+}
+
+export interface HfDownloadProgress {
+  downloadId: string;
+  repoId: string;
+  fileName: string;
+  destPath: string;
+  status: "starting" | "downloading" | "completed" | "cancelled" | "error";
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  speedBytesPerSec: number;
+  error: string | null;
+}
+
+export interface DetectedAgent {
+  id: string;
+  name: string;
+  protocol: "openai" | "anthropic" | string;
+  description: string;
+  installed: boolean;
+  executablePath: string | null;
+}
+
+export interface LaunchAgentRequest {
+  agentId: string;
+  host: string;
+  port: number;
+  model?: string;
+  maxContext?: number;
+  apiKey?: string;
+  workingDir?: string;
+}
+
+export interface LaunchAgentResult {
+  agentId: string;
+  executablePath: string;
+  endpoint: string;
+  commandPreview: string;
+}
+
+export type AppSection =
+  | "configurator"
+  | "models-hf"
+  | "agents"
+  | "diagnostics"
+  | "profiles"
+  | "monitor";

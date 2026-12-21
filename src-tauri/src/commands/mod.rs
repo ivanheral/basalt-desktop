@@ -1,0 +1,418 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, State};
+
+use crate::agents_manager::{self, DetectedAgent, LaunchAgentRequest, LaunchAgentResult};
+use crate::config_manager::{detect_environment as detect_env_impl, write_atomic, ConfigManager};
+use crate::healthcheck;
+use crate::hf_manager::{
+    self, HfBasaltFile, HfCatalogItem, HfDownloadProgress, HfManager, HfRepoSummary,
+};
+use crate::models::{
+    AppSettings, CliPreview, DetectedEnvironment, DoctorReport, HealthStatus, LogEntry,
+    ModelFileInfo, ProbeResult, ProfileRecord, ServerSnapshot, ServerStatus, StartServerOptions,
+};
+use crate::process_manager::{self, HealthUpdate, ProcessManager};
+
+/// Estado compartido accesible por los comandos IPC y hooks de ciclo de vida.
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<ConfigManager>,
+    pub minimize_to_tray: Arc<AtomicBool>,
+}
+
+/// Metadatos básicos de la aplicación expuestos al frontend.
+#[derive(Debug, Serialize)]
+pub struct AppInfo {
+    pub name: &'static str,
+    pub version: &'static str,
+    pub os: &'static str,
+    pub arch: &'static str,
+}
+
+#[tauri::command]
+pub fn get_app_info() -> AppInfo {
+    AppInfo {
+        name: "Basalt GUI",
+        version: env!("CARGO_PKG_VERSION"),
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+    }
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    let settings = state.config.load_settings()?;
+    state
+        .minimize_to_tray
+        .store(settings.minimize_to_tray, Ordering::Relaxed);
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
+    state.config.save_settings(&settings)?;
+    state
+        .minimize_to_tray
+        .store(settings.minimize_to_tray, Ordering::Relaxed);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_minimize_to_tray(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    state.minimize_to_tray.store(enabled, Ordering::Relaxed);
+    let mut settings = state.config.load_settings()?;
+    settings.minimize_to_tray = enabled;
+    state.config.save_settings(&settings)
+}
+
+#[tauri::command]
+pub fn detect_environment(state: State<'_, AppState>) -> Result<DetectedEnvironment, String> {
+    let current = state.config.load_settings().unwrap_or_default();
+    Ok(detect_env_impl(&current))
+}
+
+#[tauri::command]
+pub fn list_models(
+    state: State<'_, AppState>,
+    dir: Option<String>,
+    dirs: Option<Vec<String>>,
+) -> Result<Vec<ModelFileInfo>, String> {
+    let mut all_dirs = Vec::new();
+    if let Some(d) = dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        all_dirs.push(PathBuf::from(d));
+    }
+    if let Some(extra) = dirs {
+        for d in extra {
+            let trimmed = d.trim();
+            if !trimmed.is_empty() {
+                all_dirs.push(PathBuf::from(trimmed));
+            }
+        }
+    }
+    state.config.list_models_in_dirs(&all_dirs)
+}
+
+#[tauri::command]
+pub fn get_runtime_config_path(state: State<'_, AppState>) -> String {
+    state
+        .config
+        .runtime_config_path()
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[tauri::command]
+pub fn read_config_file(state: State<'_, AppState>, path: String) -> Result<Value, String> {
+    state.config.read_config_file(&PathBuf::from(path.trim()))
+}
+
+#[tauri::command]
+pub fn write_config_file(
+    state: State<'_, AppState>,
+    path: String,
+    config: Value,
+) -> Result<(), String> {
+    state
+        .config
+        .write_config_file(&PathBuf::from(path.trim()), &config)
+}
+
+#[tauri::command]
+pub fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileRecord>, String> {
+    state.config.list_profiles()
+}
+
+#[tauri::command]
+pub fn save_profile(
+    state: State<'_, AppState>,
+    profile: ProfileRecord,
+) -> Result<ProfileRecord, String> {
+    state.config.save_profile(profile)
+}
+
+#[tauri::command]
+pub fn duplicate_profile(
+    state: State<'_, AppState>,
+    source_id: String,
+    new_name: Option<String>,
+) -> Result<ProfileRecord, String> {
+    state.config.duplicate_profile(&source_id, new_name)
+}
+
+#[tauri::command]
+pub fn rename_profile(
+    state: State<'_, AppState>,
+    id: String,
+    new_name: String,
+) -> Result<ProfileRecord, String> {
+    state.config.rename_profile(&id, &new_name)
+}
+
+#[tauri::command]
+pub fn delete_profile(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.config.delete_profile(&id)
+}
+
+#[tauri::command]
+pub fn import_profile(state: State<'_, AppState>, path: String) -> Result<ProfileRecord, String> {
+    state
+        .config
+        .import_profile_from_file(&PathBuf::from(path.trim()))
+}
+
+#[tauri::command]
+pub fn export_profile(
+    state: State<'_, AppState>,
+    profile: ProfileRecord,
+    path: String,
+) -> Result<(), String> {
+    state
+        .config
+        .export_profile_to_file(&profile, &PathBuf::from(path.trim()))
+}
+
+#[tauri::command]
+pub fn build_cli_preview(
+    state: State<'_, AppState>,
+    options: StartServerOptions,
+) -> Result<CliPreview, String> {
+    process_manager::build_cli_preview(&options, &state.config.runtime_config_path())
+}
+
+#[tauri::command]
+pub async fn start_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pm: State<'_, ProcessManager>,
+    options: StartServerOptions,
+) -> Result<ServerSnapshot, String> {
+    pm.start(&app, &state.config, options).await
+}
+
+#[tauri::command]
+pub async fn stop_server(
+    app: AppHandle,
+    pm: State<'_, ProcessManager>,
+) -> Result<ServerSnapshot, String> {
+    pm.stop(&app).await
+}
+
+#[tauri::command]
+pub async fn restart_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pm: State<'_, ProcessManager>,
+    options: StartServerOptions,
+) -> Result<ServerSnapshot, String> {
+    pm.restart(&app, &state.config, options).await
+}
+
+#[tauri::command]
+pub async fn get_server_status(pm: State<'_, ProcessManager>) -> Result<ServerSnapshot, String> {
+    Ok(pm.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn get_recent_logs(
+    pm: State<'_, ProcessManager>,
+    limit: Option<usize>,
+) -> Result<Vec<LogEntry>, String> {
+    Ok(pm.recent_logs(limit).await)
+}
+
+#[tauri::command]
+pub async fn clear_logs(pm: State<'_, ProcessManager>) -> Result<(), String> {
+    pm.clear_logs().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn export_logs(
+    pm: State<'_, ProcessManager>,
+    path: String,
+    content_override: Option<String>,
+) -> Result<(), String> {
+    let target = PathBuf::from(path.trim());
+    let text = match content_override {
+        Some(content) => content,
+        None => pm
+            .recent_logs(None)
+            .await
+            .into_iter()
+            .map(|e| format!("[{}] [{:?}] {}", e.timestamp_ms, e.level, e.message))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    write_atomic(&target, text.as_bytes())
+}
+
+#[tauri::command]
+pub async fn check_health(
+    app: AppHandle,
+    pm: State<'_, ProcessManager>,
+    host: String,
+    port: u16,
+) -> Result<HealthStatus, String> {
+    let health = healthcheck::check_health(&host, port, Some(Duration::from_millis(1500))).await;
+
+    // Si hay un proceso gestionado activo, sincronizar estado y tooltip de la bandeja.
+    if pm.is_running().await {
+        let lazy_ready = health.reachable
+            && health.http_status == Some(200)
+            && health.loaded == Some(false)
+            && health.loading == Some(false);
+        let mapped_status = if health.reachable {
+            health.status
+        } else {
+            // Mientras el servidor aún arranca y todavía no abre el socket, mantenemos Starting.
+            let current = pm.snapshot().await;
+            if current.status == ServerStatus::Starting {
+                ServerStatus::Starting
+            } else {
+                ServerStatus::Loading
+            }
+        };
+        let percent = health
+            .percent
+            .or_else(|| health.progress.map(|p| p * 100.0));
+        pm.update_from_health(
+            &app,
+            HealthUpdate {
+                status: mapped_status,
+                load_percent: percent,
+                message: health.message.clone(),
+                model: health.model.clone(),
+                max_context: health.max_context,
+                lazy_ready,
+            },
+        )
+        .await;
+    }
+
+    Ok(health)
+}
+
+#[tauri::command]
+pub async fn run_doctor(
+    executable: String,
+    config_path: Option<String>,
+    models_dir: Option<String>,
+    python_path: Option<String>,
+    extra_args: Option<Vec<String>>,
+) -> Result<DoctorReport, String> {
+    process_manager::run_doctor(
+        &executable,
+        config_path.as_deref(),
+        models_dir.as_deref(),
+        python_path.as_deref(),
+        extra_args.as_deref().unwrap_or(&[]),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn run_probe(
+    probe_executable: Option<String>,
+    basalt_executable: Option<String>,
+    model_path: Option<String>,
+) -> Result<ProbeResult, String> {
+    process_manager::run_probe(
+        probe_executable.as_deref(),
+        basalt_executable.as_deref(),
+        model_path.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn list_basalt_flags(executable: String) -> Result<Vec<String>, String> {
+    process_manager::list_basalt_flags(&executable).await
+}
+
+#[tauri::command]
+pub async fn check_config(
+    executable: String,
+    config_path: String,
+    python_path: Option<String>,
+) -> Result<Value, String> {
+    process_manager::check_config_with_basalt(&executable, &config_path, python_path.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub fn get_hf_catalog() -> Vec<HfCatalogItem> {
+    hf_manager::curated_catalog()
+}
+
+#[tauri::command]
+pub async fn search_hf_repos(
+    hf: State<'_, HfManager>,
+    query: String,
+    token: Option<String>,
+) -> Result<Vec<HfRepoSummary>, String> {
+    hf_manager::search_repos(hf.client(), &query, token.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn list_hf_basalt_files(
+    hf: State<'_, HfManager>,
+    repo_id: String,
+    dest_dir: Option<String>,
+    token: Option<String>,
+) -> Result<Vec<HfBasaltFile>, String> {
+    hf_manager::list_basalt_files(hf.client(), &repo_id, dest_dir.as_deref(), token.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub async fn download_hf_model(
+    app: AppHandle,
+    hf: State<'_, HfManager>,
+    repo_id: String,
+    file_path: String,
+    dest_dir: String,
+    token: Option<String>,
+) -> Result<HfDownloadProgress, String> {
+    hf.download_file(app, repo_id, file_path, dest_dir, token)
+        .await
+}
+
+#[tauri::command]
+pub async fn cancel_hf_download(
+    hf: State<'_, HfManager>,
+    download_id: String,
+) -> Result<bool, String> {
+    Ok(hf.cancel(&download_id).await)
+}
+
+#[tauri::command]
+pub fn detect_agents() -> Vec<DetectedAgent> {
+    agents_manager::detect_installed_agents()
+}
+
+#[tauri::command]
+pub fn launch_agent(
+    state: State<'_, AppState>,
+    request: LaunchAgentRequest,
+) -> Result<LaunchAgentResult, String> {
+    let runtime_dir = state.config.base_dir().join("runtime");
+    agents_manager::launch_agent_in_terminal(&runtime_dir, &request)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_info_contains_package_version() {
+        let info = get_app_info();
+        assert_eq!(info.name, "Basalt GUI");
+        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+    }
+}

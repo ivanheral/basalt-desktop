@@ -1,0 +1,59 @@
+name: Reporte de error
+description: Informa de un fallo o comportamiento inesperado en Basalt GUI.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Descripción del error
+      description: Describe de forma clara y concisa qué ocurrió.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducir
+      placeholder: |
+        1. Abrir Basalt GUI
+        2. Ir a '...'
+        3. Pulsar '...'
+        4. Ver el error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportamiento esperado
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Sistema operativo
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux (Ubuntu / Debian)
+        - Linux (otra distribución)
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión de Basalt GUI
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: basalt-version
+    attributes:
+      label: Versión de Basalt y GPU
+      placeholder: ej. basalt 0.10.0 / RTX 5090 / CUDA 13.x
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs o salida de `basalt doctor`
+      description: Elimina rutas sensibles o API keys antes de pegar la salida.
+      render: text

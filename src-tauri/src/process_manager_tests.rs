@@ -1,0 +1,134 @@
+use super::*;
+
+#[test]
+fn split_cli_args_handles_quotes_and_escapes() {
+    let parsed =
+        split_cli_args(r#"--api-key "mi clave con espacios" --pool-workers 8 --tag 'a b'"#)
+            .expect("debe parsear");
+    assert_eq!(
+        parsed,
+        vec![
+            "--api-key",
+            "mi clave con espacios",
+            "--pool-workers",
+            "8",
+            "--tag",
+            "a b"
+        ]
+    );
+    assert!(split_cli_args("--api-key \"sin cerrar").is_err());
+}
+
+#[test]
+fn build_serve_args_avoids_duplicate_python_flag() {
+    let cfg = Path::new("/tmp/basalt_config.json");
+    let a = build_serve_args(
+        cfg,
+        Some("/venv/bin/python"),
+        &["--spec".into(), "8".into()],
+    );
+    assert_eq!(
+        a,
+        vec![
+            "serve",
+            "--config",
+            "/tmp/basalt_config.json",
+            "--python",
+            "/venv/bin/python",
+            "--spec",
+            "8"
+        ]
+    );
+
+    let b = build_serve_args(
+        cfg,
+        Some("/venv/bin/python"),
+        &["--python".into(), "/custom/python".into()],
+    );
+    assert_eq!(b.iter().filter(|x| *x == "--python").count(), 1);
+}
+
+#[test]
+fn parse_doctor_json_matches_schema_v1() {
+    let raw = r#"{
+  "schema": 1,
+  "ok": true,
+  "python": {"version": "3.12.4", "executable": "C:/py/python.exe"},
+  "driver": {"name": "610.57.04", "cuda": "13.3"},
+  "gpus": [{"index": 0, "name": "RTX 5090", "arch": "12.0", "vram_mib": 32607}],
+  "cuda": {"cublas": {"found": true, "path": "cublas64_13.dll", "version": "13.6.0"}},
+  "ram": {"total_mib": 65536, "available_mib": 48000},
+  "disk": {"path": "models", "free_bytes": 100000, "total_bytes": 200000},
+  "checks": [{"id": "driver", "status": "ok", "message": "NVIDIA driver OK"}]
+}"#;
+    let report = parse_doctor_output(raw, "", raw, Some(0));
+    assert!(report.used_json);
+    assert!(report.ok);
+    assert_eq!(report.schema, Some(1));
+    assert_eq!(report.gpus.len(), 1);
+    assert_eq!(report.gpus[0].name, "RTX 5090");
+    assert_eq!(report.gpus[0].vram_mib, Some(32607));
+    assert_eq!(report.checks.len(), 1);
+}
+
+#[test]
+fn parse_doctor_fallback_text_detects_warn_and_fail() {
+    let stderr = "driver ok\nwarning: less than 8 GiB RAM\nerror: cublas64_13.dll missing\n";
+    let report = parse_doctor_output("", stderr, stderr, Some(1));
+    assert!(!report.used_json);
+    assert!(!report.ok);
+    assert_eq!(report.checks[0].status, "ok");
+    assert_eq!(report.checks[1].status, "warn");
+    assert_eq!(report.checks[2].status, "fail");
+}
+
+#[test]
+fn parse_probe_workers_supports_text_and_json() {
+    assert_eq!(
+        parse_probe_workers("best run: --pool-workers 12 (84 tok/s)"),
+        Some(12)
+    );
+    assert_eq!(parse_probe_workers("pool-workers: 16"), Some(16));
+    assert_eq!(
+        parse_probe_workers(r#"{"suggested_pool_workers": 10}"#),
+        Some(10)
+    );
+    assert_eq!(parse_probe_workers("sin sugerencia numérica"), None);
+}
+
+#[test]
+fn strip_ansi_removes_escape_sequences() {
+    assert_eq!(strip_ansi_codes("\x1b[32mready\x1b[0m"), "ready");
+}
+
+#[test]
+fn classify_log_levels_correctly() {
+    assert_eq!(
+        classify_log_level("warning: low VRAM reserve", LogStream::Stderr),
+        LogLevel::Warn
+    );
+    assert_eq!(
+        classify_log_level("ERROR: failed to open model", LogStream::Stderr),
+        LogLevel::Error
+    );
+    assert_eq!(
+        classify_log_level("ready on 127.0.0.1:8080", LogStream::Stderr),
+        LogLevel::Info
+    );
+}
+
+#[test]
+fn build_config_check_args_uses_positional_file() {
+    let args = build_config_check_args("basalt_config.json", Some("/venv/bin/python"));
+    assert_eq!(
+        args,
+        vec![
+            "config",
+            "check",
+            "basalt_config.json",
+            "--json",
+            "--python",
+            "/venv/bin/python"
+        ]
+    );
+}

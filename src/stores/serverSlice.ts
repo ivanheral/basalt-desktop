@@ -1,0 +1,376 @@
+import type { StateCreator } from "zustand";
+import { api, isTauriRuntime } from "@/lib/tauri";
+import { extractServerEndpoint, splitCliArgs } from "@/schemas/basaltConfig";
+import type { AppSettings } from "@/types/config";
+import {
+  DEFAULT_SERVER_SNAPSHOT,
+  DEFAULT_SETTINGS,
+  getErrorMessage,
+  MAX_UI_LOGS,
+  type BasaltStore,
+  type ServerSlice,
+} from "./storeTypes";
+
+let toastSeq = 1;
+
+async function runServerLifecycle(
+  action: "start" | "restart",
+  get: () => BasaltStore,
+  set: (partial: Partial<BasaltStore>) => void,
+): Promise<void> {
+  const { settings, config, runtimeConfigPath, extraArgsRaw, jsonError, validationIssues, notify } =
+    get();
+  const verb = action === "start" ? "lanzar" : "reiniciar";
+  if (jsonError || validationIssues.length > 0) {
+    return notify("error", `Corrige los errores de configuración antes de ${verb} Basalt.`);
+  }
+  const { args, error } = splitCliArgs(extraArgsRaw);
+  if (error) return notify("error", error);
+  const { host, port } = extractServerEndpoint(config);
+  set({ busyAction: action });
+  try {
+    const options = {
+      executable: settings.basaltExecutable,
+      pythonPath: settings.pythonPath || undefined,
+      configPath: settings.lastConfigPath || runtimeConfigPath,
+      configJson: config,
+      extraArgs: args,
+      host,
+      port,
+    };
+    const snapshot =
+      action === "start" ? await api.startServer(options) : await api.restartServer(options);
+    set({ serverSnapshot: snapshot, activeSection: "monitor" });
+  } catch (err) {
+    notify("error", `No se pudo ${verb} Basalt: ${getErrorMessage(err)}`);
+  } finally {
+    set({ busyAction: null });
+  }
+}
+
+export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> = (set, get) => ({
+  initialized: false,
+  tauriAvailable: isTauriRuntime(),
+  activeSection: "configurator",
+  settings: DEFAULT_SETTINGS,
+  runtimeConfigPath: "basalt_config.json",
+  models: [],
+  detectedExecutables: [],
+  serverSnapshot: DEFAULT_SERVER_SNAPSHOT,
+  health: null,
+  logs: [],
+  doctorReport: null,
+  doctorRunning: false,
+  probeResult: null,
+  probeRunning: false,
+  supportedFlags: [],
+  hfDownloads: {},
+  busyAction: null,
+  toast: null,
+
+  setActiveSection: (section) => set({ activeSection: section }),
+  notify: (kind, text) => set({ toast: { id: toastSeq++, kind, text } }),
+  dismissToast: () => set({ toast: null }),
+
+  appendLog: (entry) =>
+    set((state) => ({
+      logs:
+        state.logs.length >= MAX_UI_LOGS
+          ? [...state.logs.slice(state.logs.length - MAX_UI_LOGS + 1), entry]
+          : [...state.logs, entry],
+    })),
+
+  setServerSnapshot: (snapshot) => set({ serverSnapshot: snapshot }),
+
+  upsertHfDownload: (progress) =>
+    set((state) => ({
+      hfDownloads: { ...state.hfDownloads, [progress.downloadId]: progress },
+    })),
+
+  bootstrap: async () => {
+    if (!isTauriRuntime()) {
+      set({ initialized: true, tauriAvailable: false });
+      return;
+    }
+    try {
+      const [settings, runtimeConfigPath, profiles, snapshot, recentLogs, detected] =
+        await Promise.all([
+          api.getSettings(),
+          api.getRuntimeConfigPath(),
+          api.listProfiles(),
+          api.getServerStatus(),
+          api.getRecentLogs(1000),
+          api.detectEnvironment(),
+        ]);
+
+      const mergedSettings: AppSettings = {
+        ...settings,
+        basaltExecutable: settings.basaltExecutable || detected.basaltExecutable || "",
+        modelsDir: settings.modelsDir || detected.modelsDir || "",
+        pythonPath: settings.pythonPath || detected.pythonPath || "",
+        probeExecutable: settings.probeExecutable || detected.probeExecutable || "",
+      };
+      if (
+        mergedSettings.basaltExecutable !== settings.basaltExecutable ||
+        mergedSettings.modelsDir !== settings.modelsDir ||
+        mergedSettings.pythonPath !== settings.pythonPath ||
+        mergedSettings.probeExecutable !== settings.probeExecutable
+      ) {
+        await api.saveSettings(mergedSettings);
+      }
+
+      set({
+        initialized: true,
+        tauriAvailable: true,
+        settings: mergedSettings,
+        runtimeConfigPath,
+        profiles,
+        serverSnapshot: snapshot,
+        logs: recentLogs,
+        detectedExecutables: detected.basaltExecutables,
+        models: detected.discoveredModels,
+      });
+
+      const active =
+        profiles.find((p) => p.id === mergedSettings.activeProfileId) ?? profiles[0];
+      if (active) get().applyProfile(active);
+      await get().refreshModels();
+    } catch (err) {
+      set({ initialized: true, tauriAvailable: isTauriRuntime() });
+      get().notify("error", `Error al inicializar Basalt GUI: ${getErrorMessage(err)}`);
+    }
+  },
+
+  updateSettingsLocal: (patch) =>
+    set((state) => ({ settings: { ...state.settings, ...patch } })),
+
+  persistSettings: async (patch) => {
+    const next = { ...get().settings, ...(patch ?? {}) };
+    set({ settings: next });
+    if (!isTauriRuntime()) return;
+    try {
+      await api.saveSettings(next);
+      get().notify("success", "Ajustes del entorno guardados.");
+    } catch (err) {
+      get().notify("error", `No se pudieron guardar los ajustes: ${getErrorMessage(err)}`);
+    }
+  },
+
+  setMinimizeToTray: async (enabled) => {
+    set((state) => ({ settings: { ...state.settings, minimizeToTray: enabled } }));
+    if (!isTauriRuntime()) return;
+    try {
+      await api.setMinimizeToTray(enabled);
+    } catch (err) {
+      get().notify("error", `Error al actualizar bandeja del sistema: ${getErrorMessage(err)}`);
+    }
+  },
+
+  detectEnvironment: async () => {
+    if (!isTauriRuntime()) {
+      return get().notify("warn", "La autodetección solo funciona en la app de escritorio Tauri.");
+    }
+    try {
+      const detected = await api.detectEnvironment();
+      const current = get().settings;
+      const next: AppSettings = {
+        ...current,
+        basaltExecutable: detected.basaltExecutable ?? current.basaltExecutable,
+        modelsDir: detected.modelsDir ?? current.modelsDir,
+        pythonPath: detected.pythonPath ?? current.pythonPath,
+        probeExecutable: detected.probeExecutable ?? current.probeExecutable,
+      };
+      set({
+        settings: next,
+        detectedExecutables: detected.basaltExecutables,
+        models: detected.discoveredModels,
+      });
+      await api.saveSettings(next);
+      await get().refreshModels();
+      if (detected.discoveredModels.length > 0 || detected.basaltExecutables.length > 0) {
+        get().notify(
+          "success",
+          `Detectados ${detected.basaltExecutables.length} ejecutable(s) y ${detected.discoveredModels.length} modelo(s) .basalt.`,
+        );
+      } else {
+        get().notify("warn", "No se detectó basalt automáticamente; selecciónalo manualmente.");
+      }
+    } catch (err) {
+      get().notify("error", `Error en autodetección: ${getErrorMessage(err)}`);
+    }
+  },
+
+  refreshModels: async (dir) => {
+    if (!isTauriRuntime()) return;
+    const targetDir = (dir ?? get().settings.modelsDir).trim();
+    if (!targetDir) return;
+    try {
+      set({ models: await api.listModels([targetDir]) });
+    } catch (err) {
+      get().notify("warn", `No se pudo escanear la carpeta de modelos: ${getErrorMessage(err)}`);
+    }
+  },
+
+  openConfigFile: async (path) => {
+    try {
+      const cfg = await api.readConfigFile(path);
+      get().updateConfig(cfg);
+      await get().persistSettings({ lastConfigPath: path });
+      get().notify("success", `Configuración cargada desde ${path}`);
+    } catch (err) {
+      get().notify("error", `No se pudo abrir el archivo: ${getErrorMessage(err)}`);
+    }
+  },
+
+  saveConfigFile: async (path) => {
+    const { config, jsonError, validationIssues } = get();
+    if (jsonError || validationIssues.length > 0) {
+      return get().notify("error", "Corrige los errores de validación antes de guardar.");
+    }
+    try {
+      await api.writeConfigFile(path, config);
+      await get().persistSettings({ lastConfigPath: path });
+      get().notify("success", `Configuración guardada en ${path}`);
+    } catch (err) {
+      get().notify("error", `Error al guardar el archivo: ${getErrorMessage(err)}`);
+    }
+  },
+
+  startServer: () => runServerLifecycle("start", get, set),
+
+  stopServer: async () => {
+    set({ busyAction: "stop" });
+    try {
+      set({ serverSnapshot: await api.stopServer(), health: null });
+    } catch (err) {
+      get().notify("error", `Error al detener Basalt: ${getErrorMessage(err)}`);
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  restartServer: () => runServerLifecycle("restart", get, set),
+
+  pollHealth: async () => {
+    if (!isTauriRuntime()) return;
+    const { config, serverSnapshot } = get();
+    const { host, port } =
+      serverSnapshot.pid !== null
+        ? { host: serverSnapshot.host, port: serverSnapshot.port }
+        : extractServerEndpoint(config);
+    try {
+      set({ health: await api.checkHealth(host, port) });
+    } catch {
+      // Silencioso en polling periódico para no inundar la UI.
+    }
+  },
+
+  clearLogs: async () => {
+    set({ logs: [] });
+    if (!isTauriRuntime()) return;
+    try {
+      await api.clearLogs();
+    } catch (err) {
+      get().notify("error", `No se pudieron limpiar los logs: ${getErrorMessage(err)}`);
+    }
+  },
+
+  exportLogs: async (path, contentOverride) => {
+    try {
+      await api.exportLogs(path, contentOverride);
+      get().notify("success", `Logs exportados a ${path}`);
+    } catch (err) {
+      get().notify("error", `Error al exportar logs: ${getErrorMessage(err)}`);
+    }
+  },
+
+  runDoctor: async () => {
+    const { settings, extraArgsRaw, notify } = get();
+    if (!settings.basaltExecutable.trim()) {
+      return notify("warn", "Selecciona primero la ruta del ejecutable basalt.");
+    }
+    const { args } = splitCliArgs(extraArgsRaw);
+    set({ doctorRunning: true });
+    try {
+      const report = await api.runDoctor({
+        executable: settings.basaltExecutable,
+        configPath: settings.lastConfigPath || undefined,
+        modelsDir: settings.modelsDir || undefined,
+        pythonPath: settings.pythonPath || undefined,
+        extraArgs: args,
+      });
+      set({ doctorReport: report });
+      notify(
+        report.ok ? "success" : "warn",
+        report.ok
+          ? "basalt doctor completado sin errores."
+          : "basalt doctor detectó advertencias o errores.",
+      );
+    } catch (err) {
+      notify("error", `Error al ejecutar basalt doctor: ${getErrorMessage(err)}`);
+    } finally {
+      set({ doctorRunning: false });
+    }
+  },
+
+  runProbe: async (applyWorkers = true) => {
+    const { settings, config, notify } = get();
+    set({ probeRunning: true });
+    try {
+      const result = await api.runProbe({
+        probeExecutable: settings.probeExecutable || undefined,
+        basaltExecutable: settings.basaltExecutable || undefined,
+        modelPath: config.models[0]?.model,
+      });
+      set({ probeResult: result });
+      if (result.suggestedPoolWorkers && applyWorkers) {
+        get().setEngineField("pool-workers", result.suggestedPoolWorkers);
+        notify("success", `Aplicado --pool-workers ${result.suggestedPoolWorkers} desde basalt-probe.`);
+      } else {
+        notify(result.found ? "info" : "warn", result.message);
+      }
+    } catch (err) {
+      notify("error", `Error al ejecutar basalt-probe: ${getErrorMessage(err)}`);
+    } finally {
+      set({ probeRunning: false });
+    }
+  },
+
+  fetchSupportedFlags: async () => {
+    const { settings, notify } = get();
+    if (!settings.basaltExecutable.trim()) {
+      return notify("warn", "Selecciona primero el ejecutable basalt.");
+    }
+    try {
+      const flags = await api.listBasaltFlags(settings.basaltExecutable);
+      set({ supportedFlags: flags });
+      notify("success", `${flags.length} flags reportados por tu binario de Basalt.`);
+    } catch (err) {
+      notify("warn", `No se pudo leer --list-flags: ${getErrorMessage(err)}`);
+    }
+  },
+
+  runConfigCheck: async () => {
+    const { settings, config, runtimeConfigPath, notify } = get();
+    if (!settings.basaltExecutable.trim()) {
+      return notify("warn", "Selecciona primero el ejecutable basalt.");
+    }
+    const targetPath = settings.lastConfigPath || runtimeConfigPath;
+    try {
+      await api.writeConfigFile(targetPath, config);
+      const res = await api.checkConfig({
+        executable: settings.basaltExecutable,
+        configPath: targetPath,
+        pythonPath: settings.pythonPath || undefined,
+      });
+      notify(
+        res.ok ? "success" : "error",
+        res.ok
+          ? "basalt config check validó la configuración correctamente."
+          : "basalt config check reportó errores en la configuración.",
+      );
+    } catch (err) {
+      notify("error", `Error al validar con basalt: ${getErrorMessage(err)}`);
+    }
+  },
+});

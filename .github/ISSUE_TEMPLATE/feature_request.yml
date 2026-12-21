@@ -1,0 +1,28 @@
+name: Propuesta de mejora
+description: Sugiere una nueva característica o mejora para Basalt GUI.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema o necesidad
+      description: ¿Qué problema quieres resolver o qué flujo deseas mejorar?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Solución propuesta
+      description: Describe la funcionalidad que te gustaría ver en Basalt GUI.
+    validations:
+      required: true
+  - type: input
+    id: basalt-flag
+    attributes:
+      label: Flag o clave de `basalt_config.json` relacionada (opcional)
+      placeholder: ej. --nuevo-flag o engine.nuevo-campo
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas (opcional)

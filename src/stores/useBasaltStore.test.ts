@@ -1,0 +1,73 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_BASALT_CONFIG } from "@/schemas/basaltConfig";
+import { useBasaltStore } from "./useBasaltStore";
+
+describe("useBasaltStore (sincronización GUI ↔ JSON ↔ CLI)", () => {
+  beforeEach(() => {
+    useBasaltStore.getState().updateConfig(DEFAULT_BASALT_CONFIG);
+    useBasaltStore.getState().setExtraArgsRaw("");
+    useBasaltStore.getState().setSelectedModelIndex(0);
+  });
+
+  it("sincroniza cambios del formulario hacia jsonText", () => {
+    useBasaltStore.getState().setModelField(0, "max-context", 131072);
+    useBasaltStore.getState().setEngineField("pool-workers", 12);
+    const { jsonText, config } = useBasaltStore.getState();
+    expect(config.models[0]["max-context"]).toBe(131072);
+    expect(config.engine?.["pool-workers"]).toBe(12);
+    expect(jsonText).toContain('"max-context": 131072');
+    expect(jsonText).toContain('"pool-workers": 12');
+  });
+
+  it("conserva el último config válido cuando el JSON tiene errores y vuelve a sincronizar al corregirlo", () => {
+    useBasaltStore.getState().setModelField(0, "alias", "modelo-valido");
+    useBasaltStore.getState().updateFromJsonText("{ invalido");
+    expect(useBasaltStore.getState().jsonError).toBeTruthy();
+    expect(useBasaltStore.getState().config.models[0].alias).toBe("modelo-valido");
+
+    useBasaltStore.getState().updateFromJsonText(
+      JSON.stringify({
+        version: 2,
+        models: [{ model: "models/nuevo.basalt", alias: "actualizado" }],
+        server: { port: 9000 },
+      }),
+    );
+    expect(useBasaltStore.getState().jsonError).toBeNull();
+    expect(useBasaltStore.getState().validationIssues).toHaveLength(0);
+    expect(useBasaltStore.getState().config.models[0].alias).toBe("actualizado");
+    expect(useBasaltStore.getState().config.server?.port).toBe(9000);
+  });
+
+  it("soporta múltiples modelos y campos JSON arbitrarios", () => {
+    useBasaltStore.getState().addModel("models/segundo.basalt");
+    expect(useBasaltStore.getState().config.models).toHaveLength(2);
+    useBasaltStore.getState().setCustomField("engine", "nuevo-flag-experimental", true);
+    expect(useBasaltStore.getState().config.engine?.["nuevo-flag-experimental"]).toBe(true);
+    useBasaltStore.getState().removeCustomField("engine", "nuevo-flag-experimental");
+    expect(useBasaltStore.getState().config.engine?.["nuevo-flag-experimental"]).toBeUndefined();
+    useBasaltStore.getState().removeModel(1);
+    expect(useBasaltStore.getState().config.models).toHaveLength(1);
+  });
+
+  it("applyProfile aplica el binario del perfil y limpia lastConfigPath externo", () => {
+    useBasaltStore.getState().updateSettingsLocal({
+      basaltExecutable: "C:/global/basalt.exe",
+      lastConfigPath: "C:/external/basalt_config.json",
+    });
+    useBasaltStore.getState().applyProfile({
+      id: "muse-fav",
+      name: "Muse Favorito",
+      description: "Test",
+      favorite: true,
+      executable: "C:/muse/src-v010/bin/basalt.exe",
+      createdAtMs: 1,
+      updatedAtMs: 2,
+      config: DEFAULT_BASALT_CONFIG,
+      extraArgs: [],
+    });
+    const { settings } = useBasaltStore.getState();
+    expect(settings.basaltExecutable).toBe("C:/muse/src-v010/bin/basalt.exe");
+    expect(settings.lastConfigPath).toBe("");
+    expect(settings.activeProfileId).toBe("muse-fav");
+  });
+});

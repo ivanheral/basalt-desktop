@@ -1,0 +1,163 @@
+import type { ConfigValidationIssue } from "@/schemas/basaltConfig";
+import type {
+  AppSection,
+  AppSettings,
+  BasaltConfigV2,
+  DoctorReport,
+  HealthStatus,
+  HfDownloadProgress,
+  LogEntry,
+  ModelFileInfo,
+  ProbeResult,
+  ProfileRecord,
+  ServerSnapshot,
+} from "@/types/config";
+
+export const MAX_UI_LOGS = 5000;
+
+export interface ToastMessage {
+  id: number;
+  kind: "info" | "success" | "warn" | "error";
+  text: string;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  basaltExecutable: "",
+  modelsDir: "",
+  pythonPath: "",
+  probeExecutable: "",
+  minimizeToTray: true,
+  lastConfigPath: "",
+  activeProfileId: null,
+};
+
+export const DEFAULT_SERVER_SNAPSHOT: ServerSnapshot = {
+  status: "stopped",
+  pid: null,
+  host: "127.0.0.1",
+  port: 8080,
+  configPath: null,
+  commandLine: null,
+  loadPercent: null,
+  message: null,
+  exitCode: null,
+  lastError: null,
+  startedAtMs: null,
+  model: null,
+  maxContext: null,
+  lazyReady: false,
+};
+
+export function prettyJson(config: BasaltConfigV2): string {
+  return JSON.stringify(config, null, 2);
+}
+
+export function cleanRecord(obj: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) next[k] = v;
+  }
+  return next;
+}
+
+export function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export interface ConfigSlice {
+  config: BasaltConfigV2;
+  selectedModelIndex: number;
+  jsonText: string;
+  jsonError: string | null;
+  validationIssues: ConfigValidationIssue[];
+  extraArgsRaw: string;
+  extraArgsError: string | null;
+
+  setSelectedModelIndex: (index: number) => void;
+  updateConfig: (next: BasaltConfigV2) => void;
+  updateFromJsonText: (text: string) => void;
+  formatJsonText: () => void;
+  setExtraArgsRaw: (raw: string) => void;
+  setModelField: (index: number, key: string, value: unknown) => void;
+  addModel: (modelPath?: string) => void;
+  duplicateModel: (index: number) => void;
+  removeModel: (index: number) => void;
+  setEngineField: (key: string, value: unknown) => void;
+  setServerField: (key: string, value: unknown) => void;
+  setCustomField: (
+    scope: "root" | "engine" | "server" | "model",
+    key: string,
+    value: unknown,
+    modelIndex?: number,
+  ) => void;
+  removeCustomField: (
+    scope: "root" | "engine" | "server" | "model",
+    key: string,
+    modelIndex?: number,
+  ) => void;
+}
+
+export interface ProfileSlice {
+  profiles: ProfileRecord[];
+
+  loadProfiles: () => Promise<void>;
+  applyProfile: (profile: ProfileRecord) => void;
+  createProfile: (name: string, description?: string, favorite?: boolean) => Promise<void>;
+  toggleFavoriteProfile: (id: string) => Promise<void>;
+  saveCurrentToActiveProfile: () => Promise<void>;
+  duplicateProfile: (sourceId: string, newName?: string) => Promise<void>;
+  renameProfile: (id: string, newName: string) => Promise<void>;
+  deleteProfile: (id: string) => Promise<void>;
+  importProfile: (path: string) => Promise<void>;
+  exportProfile: (profile: ProfileRecord, path: string) => Promise<void>;
+}
+
+export interface ServerSlice {
+  initialized: boolean;
+  tauriAvailable: boolean;
+  activeSection: AppSection;
+  settings: AppSettings;
+  runtimeConfigPath: string;
+  models: ModelFileInfo[];
+  detectedExecutables: string[];
+  serverSnapshot: ServerSnapshot;
+  health: HealthStatus | null;
+  logs: LogEntry[];
+  doctorReport: DoctorReport | null;
+  doctorRunning: boolean;
+  probeResult: ProbeResult | null;
+  probeRunning: boolean;
+  supportedFlags: string[];
+  hfDownloads: Record<string, HfDownloadProgress>;
+  busyAction: string | null;
+  toast: ToastMessage | null;
+
+  setActiveSection: (section: AppSection) => void;
+  notify: (kind: ToastMessage["kind"], text: string) => void;
+  dismissToast: () => void;
+  appendLog: (entry: LogEntry) => void;
+  setServerSnapshot: (snapshot: ServerSnapshot) => void;
+  upsertHfDownload: (progress: HfDownloadProgress) => void;
+
+  bootstrap: () => Promise<void>;
+  updateSettingsLocal: (patch: Partial<AppSettings>) => void;
+  persistSettings: (patch?: Partial<AppSettings>) => Promise<void>;
+  setMinimizeToTray: (enabled: boolean) => Promise<void>;
+  detectEnvironment: () => Promise<void>;
+  refreshModels: (dir?: string) => Promise<void>;
+  openConfigFile: (path: string) => Promise<void>;
+  saveConfigFile: (path: string) => Promise<void>;
+
+  startServer: () => Promise<void>;
+  stopServer: () => Promise<void>;
+  restartServer: () => Promise<void>;
+  pollHealth: () => Promise<void>;
+  clearLogs: () => Promise<void>;
+  exportLogs: (path: string, contentOverride?: string) => Promise<void>;
+  runDoctor: () => Promise<void>;
+  runProbe: (applyWorkers?: boolean) => Promise<void>;
+  fetchSupportedFlags: () => Promise<void>;
+  runConfigCheck: () => Promise<void>;
+}
+
+export type BasaltStore = ConfigSlice & ProfileSlice & ServerSlice;
