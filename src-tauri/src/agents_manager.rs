@@ -401,6 +401,7 @@ fn build_windows_launch_script(
     script.into_bytes()
 }
 
+#[cfg(any(windows, test))]
 fn is_secret_env_var(key: &str) -> bool {
     key.contains("KEY") || key.contains("TOKEN")
 }
