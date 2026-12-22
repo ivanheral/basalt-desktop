@@ -5,6 +5,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::models::{HealthStatus, ServerStatus};
+use crate::platform::{format_host_port, normalize_connect_host};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(1500);
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
@@ -12,8 +13,8 @@ const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 /// Consulta `GET /health` del servidor Basalt sin depender de OpenSSL/TLS externo.
 pub async fn check_health(host: &str, port: u16, timeout: Option<Duration>) -> HealthStatus {
     let connect_host = normalize_connect_host(host);
-    let addr = format_socket_addr(&connect_host, port);
-    let host_header = format_host_header(&connect_host, port);
+    let addr = format_host_port(&connect_host, port);
+    let host_header = addr.clone();
     let dur = timeout.unwrap_or(DEFAULT_TIMEOUT);
 
     let result = tokio::time::timeout(dur, fetch_health_http(&addr, &host_header)).await;
@@ -21,31 +22,6 @@ pub async fn check_health(host: &str, port: u16, timeout: Option<Duration>) -> H
         Ok(Ok((http_status, body))) => parse_health_response(http_status, &body),
         Ok(Err(err)) => unreachable_status(err),
         Err(_) => unreachable_status("tiempo de espera agotado al consultar /health".to_string()),
-    }
-}
-
-fn normalize_connect_host(host: &str) -> String {
-    let trimmed = host.trim().trim_matches(|c| c == '[' || c == ']');
-    match trimmed {
-        "" | "0.0.0.0" => "127.0.0.1".to_string(),
-        "::" => "::1".to_string(),
-        other => other.to_string(),
-    }
-}
-
-fn format_socket_addr(host: &str, port: u16) -> String {
-    if host.contains(':') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    }
-}
-
-fn format_host_header(host: &str, port: u16) -> String {
-    if host.contains(':') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
     }
 }
 
@@ -78,15 +54,28 @@ async fn fetch_health_http(addr: &str, host_header: &str) -> Result<(u16, String
         buf.extend_from_slice(&chunk[..read]);
     }
 
-    let raw = String::from_utf8_lossy(&buf);
-    split_http_response(&raw)
+    split_http_response_bytes(&buf)
 }
 
+#[cfg(test)]
 fn split_http_response(raw: &str) -> Result<(u16, String), String> {
-    let (head, body_raw) = raw
-        .split_once("\r\n\r\n")
-        .or_else(|| raw.split_once("\n\n"))
-        .ok_or_else(|| "respuesta HTTP incompleta".to_string())?;
+    split_http_response_bytes(raw.as_bytes())
+}
+
+fn find_header_end(raw: &[u8]) -> Option<(usize, usize)> {
+    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+        return Some((pos, pos + 4));
+    }
+    raw.windows(2)
+        .position(|w| w == b"\n\n")
+        .map(|pos| (pos, pos + 2))
+}
+
+fn split_http_response_bytes(raw: &[u8]) -> Result<(u16, String), String> {
+    let (head_end, body_start) =
+        find_header_end(raw).ok_or_else(|| "respuesta HTTP incompleta".to_string())?;
+    let head = String::from_utf8_lossy(&raw[..head_end]);
+    let body_raw = &raw[body_start..];
 
     let status_line = head
         .lines()
@@ -104,18 +93,19 @@ fn split_http_response(raw: &str) -> Result<(u16, String), String> {
     });
 
     let body = if is_chunked {
-        decode_chunked_body(body_raw)
+        String::from_utf8_lossy(&decode_chunked_body_bytes(body_raw)).into_owned()
     } else {
-        body_raw.to_string()
+        String::from_utf8_lossy(body_raw).into_owned()
     };
 
     Ok((http_status, body))
 }
 
-fn decode_chunked_body(input: &str) -> String {
-    let mut out = String::new();
+fn decode_chunked_body_bytes(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
     let mut rest = input;
-    while let Some((size_line, after_size)) = rest.split_once("\r\n") {
+    while let Some(crlf_pos) = rest.windows(2).position(|w| w == b"\r\n") {
+        let size_line = String::from_utf8_lossy(&rest[..crlf_pos]);
         let hex_size = size_line.split(';').next().unwrap_or("").trim();
         let Ok(size) = usize::from_str_radix(hex_size, 16) else {
             break;
@@ -123,13 +113,14 @@ fn decode_chunked_body(input: &str) -> String {
         if size == 0 {
             break;
         }
+        let after_size = &rest[crlf_pos + 2..];
         if after_size.len() < size {
-            out.push_str(after_size);
+            out.extend_from_slice(after_size);
             break;
         }
-        out.push_str(&after_size[..size]);
+        out.extend_from_slice(&after_size[..size]);
         rest = after_size[size..]
-            .strip_prefix("\r\n")
+            .strip_prefix(b"\r\n")
             .unwrap_or(&after_size[size..]);
     }
     out
@@ -276,9 +267,21 @@ mod tests {
     }
 
     #[test]
+    fn split_http_chunked_preserves_split_utf8_characters() {
+        // Parte la secuencia UTF-8 de 'ó' (0xC3 0xB3) entre dos chunks HTTP.
+        let mut raw =
+            Vec::from(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".as_slice());
+        raw.extend_from_slice(b"b\r\n{\"msg\":\"le\xc3\r\n");
+        raw.extend_from_slice(b"4\r\n\xb3n\"}\r\n0\r\n\r\n");
+        let (code, body) = split_http_response_bytes(&raw).expect("utf-8 partido válido");
+        assert_eq!(code, 200);
+        assert_eq!(body, "{\"msg\":\"león\"}");
+    }
+
+    #[test]
     fn wildcard_hosts_map_to_loopback() {
         assert_eq!(normalize_connect_host("0.0.0.0"), "127.0.0.1");
         assert_eq!(normalize_connect_host("::"), "::1");
-        assert_eq!(format_socket_addr("::1", 8080), "[::1]:8080");
+        assert_eq!(format_host_port("::1", 8080), "[::1]:8080");
     }
 }

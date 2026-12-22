@@ -2,8 +2,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::config_manager::{find_in_path, home_dir, write_atomic};
+use crate::platform::{format_host_port, normalize_connect_host};
 
 /// Definición de un agente de programación compatible con las APIs de Basalt.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,12 +147,8 @@ pub fn build_launch_plan(req: &LaunchAgentRequest) -> Result<LaunchPlan, String>
         .find(|s| s.id == req.agent_id)
         .ok_or_else(|| format!("agente desconocido: '{}'", req.agent_id))?;
 
-    let host = match req.host.trim() {
-        "" | "0.0.0.0" => "127.0.0.1",
-        "::" => "[::1]",
-        other => other,
-    };
-    let root_url = format!("http://{host}:{}", req.port);
+    let normalized_host = normalize_connect_host(&req.host);
+    let root_url = format!("http://{}", format_host_port(&normalized_host, req.port));
     let openai_url = format!("{root_url}/v1");
     let api_key = req
         .api_key
@@ -356,7 +354,51 @@ fn format_preview(exe: &str, env: &[(String, String)], args: &[String]) -> Strin
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
+fn build_windows_launch_script(
+    script_path: &Path,
+    display_name: &str,
+    exe: &str,
+    working_dir: &Path,
+    env: &[(String, String)],
+    args: &[String],
+) -> Vec<u8> {
+    // BOM UTF-8 para que Windows PowerShell 5.1 interprete rutas y títulos no ASCII correctamente.
+    let mut script = String::from("\u{FEFF}");
+    script.push_str(&format!(
+        "$Host.UI.RawUI.WindowTitle = {}\r\n",
+        ps_quote(&format!("{display_name} — Basalt"))
+    ));
+    for (k, v) in env {
+        script.push_str(&format!("$env:{k} = {}\r\n", ps_quote(v)));
+    }
+    script.push_str(&format!(
+        "Set-Location -LiteralPath {}\r\n",
+        ps_quote(&working_dir.to_string_lossy())
+    ));
+    // Elimina el script temporal para no dejar tokens/API keys persistidos en disco.
+    script.push_str(&format!(
+        "Remove-Item -LiteralPath {} -Force -ErrorAction SilentlyContinue\r\n",
+        ps_quote(&script_path.to_string_lossy())
+    ));
+    script.push_str(&format!(
+        "Write-Host {} -ForegroundColor Cyan\r\n",
+        ps_quote(&format!("Iniciando {display_name} conectado a Basalt..."))
+    ));
+    if args.is_empty() {
+        script.push_str(&format!("& {}\r\n", ps_quote(exe)));
+    } else {
+        let arg_list = args
+            .iter()
+            .map(|a| ps_quote(a))
+            .collect::<Vec<_>>()
+            .join(" ");
+        script.push_str(&format!("& {} {arg_list}\r\n", ps_quote(exe)));
+    }
+    script.into_bytes()
+}
+
+#[cfg(any(windows, test))]
 fn ps_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
@@ -373,38 +415,13 @@ fn spawn_terminal_script(
 ) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
 
-    let mut script = String::new();
-    script.push_str(&format!(
-        "$Host.UI.RawUI.WindowTitle = {}\r\n",
-        ps_quote(&format!("{display_name} — Basalt"))
+    let script_path = runtime_dir.join(format!(
+        "launch-{agent_id}-{}.ps1",
+        &Uuid::new_v4().simple().to_string()[..8]
     ));
-    for (k, v) in env {
-        script.push_str(&format!("$env:{k} = {}\r\n", ps_quote(v)));
-    }
-    script.push_str(&format!(
-        "Set-Location -LiteralPath {}\r\n",
-        ps_quote(&working_dir.to_string_lossy())
-    ));
-    let mut arg_list = String::new();
-    if !args.is_empty() {
-        arg_list = args
-            .iter()
-            .map(|a| ps_quote(a))
-            .collect::<Vec<_>>()
-            .join(" ");
-    }
-    script.push_str(&format!(
-        "Write-Host {} -ForegroundColor Cyan\r\n",
-        ps_quote(&format!("Iniciando {display_name} conectado a Basalt..."))
-    ));
-    if arg_list.is_empty() {
-        script.push_str(&format!("& {}\r\n", ps_quote(exe)));
-    } else {
-        script.push_str(&format!("& {} {arg_list}\r\n", ps_quote(exe)));
-    }
-
-    let script_path = runtime_dir.join(format!("launch-{agent_id}.ps1"));
-    write_atomic(&script_path, script.as_bytes())?;
+    let bytes =
+        build_windows_launch_script(&script_path, display_name, exe, working_dir, env, args);
+    write_atomic(&script_path, &bytes)?;
 
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
     let shell_bin = if find_in_path("pwsh.exe").is_some() {
@@ -449,6 +466,10 @@ fn spawn_terminal_script(
 ) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
 
+    let script_path = runtime_dir.join(format!(
+        "launch-{agent_id}-{}.sh",
+        &Uuid::new_v4().simple().to_string()[..8]
+    ));
     let mut script = String::from("#!/usr/bin/env sh\n");
     for (k, v) in env {
         script.push_str(&format!("export {k}={}\n", sh_quote(v)));
@@ -457,14 +478,16 @@ fn spawn_terminal_script(
         "cd {} || exit 1\n",
         sh_quote(&working_dir.to_string_lossy())
     ));
+    script.push_str(&format!(
+        "rm -f -- {}\n",
+        sh_quote(&script_path.to_string_lossy())
+    ));
     let mut cmd_line = sh_quote(exe);
     for a in args {
         cmd_line.push(' ');
         cmd_line.push_str(&sh_quote(a));
     }
     script.push_str(&format!("{cmd_line}\nexec \"${{SHELL:-sh}}\"\n"));
-
-    let script_path = runtime_dir.join(format!("launch-{agent_id}.sh"));
     write_atomic(&script_path, script.as_bytes())?;
     let perms = std::fs::Permissions::from_mode(0o700);
     let _ = std::fs::set_permissions(&script_path, perms);
@@ -576,5 +599,22 @@ mod tests {
             applescript_quote(r#"sh '/tmp/a "b"\c.sh'"#),
             r#""sh '/tmp/a \"b\"\\c.sh'""#
         );
+    }
+
+    #[test]
+    fn windows_launch_script_includes_utf8_bom_and_self_cleanup() {
+        let path = Path::new(r"C:\tmp\launch-claude-12345678.ps1");
+        let bytes = build_windows_launch_script(
+            path,
+            "Claude Code",
+            r"C:\Users\Iván\claude.exe",
+            Path::new(r"C:\Proyectos\Basalt"),
+            &[("ANTHROPIC_AUTH_TOKEN".into(), "tok".into())],
+            &[],
+        );
+        assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+        let text = String::from_utf8_lossy(&bytes[3..]);
+        assert!(text.contains("Remove-Item -LiteralPath 'C:\\tmp\\launch-claude-12345678.ps1'"));
+        assert!(text.contains(r"C:\Users\Iván\claude.exe"));
     }
 }

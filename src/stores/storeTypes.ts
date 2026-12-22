@@ -1,8 +1,10 @@
-import type { ConfigValidationIssue } from "@/schemas/basaltConfig";
+import { extractServerEndpoint, type ConfigValidationIssue } from "@/schemas/basaltConfig";
 import type {
   AppSection,
   AppSettings,
   BasaltConfigV2,
+  BasaltUpdateInfo,
+  BasaltUpdateProgress,
   DoctorReport,
   HealthStatus,
   HfDownloadProgress,
@@ -11,6 +13,8 @@ import type {
   ProbeResult,
   ProfileRecord,
   ServerSnapshot,
+  SystemInspection,
+  WorkspaceInitResult,
 } from "@/types/config";
 
 export const MAX_UI_LOGS = 5000;
@@ -22,11 +26,14 @@ export interface ToastMessage {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  installRoot: "",
   basaltExecutable: "",
   modelsDir: "",
   pythonPath: "",
   probeExecutable: "",
   minimizeToTray: true,
+  setupCompleted: false,
+  language: "es",
   lastConfigPath: "",
   activeProfileId: null,
 };
@@ -62,6 +69,20 @@ export function cleanRecord(obj: Record<string, unknown>): Record<string, unknow
 
 export function getErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+export function buildStartOptions(state: BasaltStore, args: string[]) {
+  const { settings, config, runtimeConfigPath } = state;
+  const { host, port } = extractServerEndpoint(config);
+  return {
+    executable: settings.basaltExecutable,
+    pythonPath: settings.pythonPath || undefined,
+    configPath: settings.lastConfigPath || runtimeConfigPath,
+    configJson: config,
+    extraArgs: args,
+    host,
+    port,
+  };
 }
 
 export interface ConfigSlice {
@@ -112,6 +133,45 @@ export interface ProfileSlice {
   exportProfile: (profile: ProfileRecord, path: string) => Promise<void>;
 }
 
+export interface WizardSlice {
+  wizardOpen: boolean;
+  systemInspection: SystemInspection | null;
+  systemInspecting: boolean;
+
+  openWizard: () => void;
+  closeWizard: () => void;
+  inspectSystem: (params?: {
+    targetPath?: string;
+    basaltExecutable?: string;
+    pythonPath?: string;
+  }) => Promise<SystemInspection | null>;
+  prepareInstallWorkspace: (installRoot: string) => Promise<WorkspaceInitResult | null>;
+  completeSetup: (options: {
+    installRoot: string;
+    basaltExecutable: string;
+    modelsDir: string;
+    pythonPath: string;
+    probeExecutable: string;
+    minimizeToTray: boolean;
+    profileId?: string;
+    host: string;
+    port: number;
+    markFavorite?: boolean;
+    navigateTo?: AppSection;
+  }) => Promise<void>;
+}
+
+export interface UpdaterSlice {
+  updateInfo: BasaltUpdateInfo | null;
+  updateChecking: boolean;
+  updateProgress: BasaltUpdateProgress | null;
+  updatingBasalt: boolean;
+
+  setUpdateProgress: (progress: BasaltUpdateProgress | null) => void;
+  checkForBasaltUpdate: (silent?: boolean) => Promise<BasaltUpdateInfo | null>;
+  installBasaltUpdate: () => Promise<void>;
+}
+
 export interface ServerSlice {
   initialized: boolean;
   tauriAvailable: boolean;
@@ -160,4 +220,8 @@ export interface ServerSlice {
   runConfigCheck: () => Promise<void>;
 }
 
-export type BasaltStore = ConfigSlice & ProfileSlice & ServerSlice;
+export type BasaltStore = ConfigSlice &
+  ProfileSlice &
+  ServerSlice &
+  WizardSlice &
+  UpdaterSlice;

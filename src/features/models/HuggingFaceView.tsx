@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
-  FolderOpen,
   KeyRound,
   PackageCheck,
   Search,
@@ -21,6 +20,8 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PathField } from "@/components/ui/path-field";
+import { useI18n } from "@/i18n/useI18n";
 import {
   api,
   isTauriRuntime,
@@ -42,6 +43,7 @@ function formatSpeed(bytesPerSec: number): string {
 }
 
 export function HuggingFaceView() {
+  const { t } = useI18n();
   const settings = useBasaltStore((s) => s.settings);
   const hfDownloads = useBasaltStore((s) => s.hfDownloads);
   const refreshModels = useBasaltStore((s) => s.refreshModels);
@@ -166,47 +168,35 @@ export function HuggingFaceView() {
     <div className="space-y-5">
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Download className="h-4 w-4 text-primary" />
-            Instalar modelos `.basalt` desde Hugging Face
+          <CardTitle className="flex items-center gap-2">
+            <Download className="h-3.5 w-3.5 text-muted-foreground" />
+            {t.hf.title}
           </CardTitle>
           <CardDescription>
-            Descarga packs en formato nativo Basalt directamente en tu carpeta unificada de modelos (sin depender de Python ni `huggingface_hub`), con reanudación automática `.part`.
+            {t.hf.subtitle}
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="hf-dest">Carpeta de destino</Label>
-            <div className="flex gap-2">
-              <Input
-                id="hf-dest"
-                className="font-mono text-xs"
-                placeholder="C:\Users\...\basalt\models"
-                value={destDir}
-                onChange={(e) => setDestDir(e.target.value)}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                title="Examinar carpeta destino"
-                onClick={() => void handleBrowseDest()}
-              >
-                <FolderOpen className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
+        <CardContent className="grid gap-x-5 gap-y-4 md:grid-cols-2">
+          <PathField
+            id="hf-dest"
+            label={t.hf.destLabel}
+            value={destDir}
+            placeholder="C:\Users\...\basalt\models"
+            browseTitle="Examinar carpeta destino"
+            onChange={setDestDir}
+            onBrowse={() => void handleBrowseDest()}
+          />
 
           <div className="space-y-1.5">
             <Label htmlFor="hf-token" className="flex items-center gap-1.5">
-              <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
-              HF Token (opcional, solo en memoria)
+              <KeyRound className="h-3 w-3 text-muted-foreground" />
+              {t.hf.tokenLabel}
             </Label>
             <Input
               id="hf-token"
               type="password"
               className="font-mono text-xs"
-              placeholder="hf_... (necesario solo para repos privados o gated)"
+              placeholder="hf_… (repos privados o gated)"
               value={hfToken}
               onChange={(e) => setHfToken(e.target.value)}
             />
@@ -217,17 +207,14 @@ export function HuggingFaceView() {
       {activeDownloads.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Descargas</CardTitle>
+            <CardTitle>Descargas</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="divide-y divide-border/50">
             {activeDownloads.map((dl) => {
               const pct = dl.percent ?? 0;
               const isActive = dl.status === "starting" || dl.status === "downloading";
               return (
-                <div
-                  key={dl.downloadId}
-                  className="space-y-2 rounded-md border border-border bg-muted/25 p-3 text-xs"
-                >
+                <div key={dl.downloadId} className="space-y-2 py-3 text-xs first:pt-1 last:pb-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
                       <span className="font-mono font-medium">{dl.fileName}</span>
@@ -244,6 +231,7 @@ export function HuggingFaceView() {
                                 ? "warning"
                                 : "secondary"
                         }
+                        className="tabular-nums"
                       >
                         {dl.status === "downloading"
                           ? `${pct.toFixed(1)}% · ${formatSpeed(dl.speedBytesPerSec)}`
@@ -258,7 +246,7 @@ export function HuggingFaceView() {
                       {isActive && (
                         <Button
                           size="sm"
-                          variant="outline"
+                          variant="ghost"
                           onClick={() => void handleCancel(dl.downloadId)}
                         >
                           <Square className="h-3 w-3" />
@@ -275,19 +263,19 @@ export function HuggingFaceView() {
                       )}
                     </div>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
                     <div
                       className={`h-full transition-all ${
                         dl.status === "completed"
                           ? "bg-success"
                           : dl.status === "error"
                             ? "bg-destructive"
-                            : "bg-primary"
+                            : "bg-foreground"
                       }`}
                       style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
                     />
                   </div>
-                  <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
+                  <div className="flex justify-between font-mono text-[11px] text-muted-foreground tabular-nums">
                     <span>
                       {formatBytes(dl.downloadedBytes)}
                       {dl.totalBytes ? ` / ${formatBytes(dl.totalBytes)}` : ""}
@@ -301,50 +289,47 @@ export function HuggingFaceView() {
         </Card>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-12">
+      <div className="grid gap-5 lg:grid-cols-12">
         <Card className="lg:col-span-5">
           <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Sparkles className="h-4 w-4 text-primary" />
-              Catálogo y búsqueda
+            <CardTitle className="flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-muted-foreground" />
+              {t.hf.catalogTitle}
             </CardTitle>
-            <CardDescription>
-              Elige un repositorio oficial `.basalt` o busca en Hugging Face.
-            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <form onSubmit={(e) => void handleSearch(e)} className="flex gap-2">
+            <form onSubmit={(e) => void handleSearch(e)} className="flex gap-1.5">
               <Input
                 className="text-xs"
-                placeholder="Buscar en Hugging Face (ej. qwen, gemma)…"
+                placeholder={t.hf.searchPlaceholder}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
               <Button type="submit" size="sm" variant="secondary" disabled={searching}>
                 <Search className="h-3.5 w-3.5" />
-                {searching ? "…" : "Buscar"}
+                {searching ? "…" : t.hf.searchBtn}
               </Button>
             </form>
 
             {searchResults.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                  Resultados Hugging Face ({searchResults.length})
+              <div className="space-y-1">
+                <p className="text-[11px] text-muted-foreground">
+                  Resultados ({searchResults.length})
                 </p>
-                <div className="max-h-52 space-y-1.5 overflow-auto pr-1">
+                <div className="max-h-52 divide-y divide-border/40 overflow-auto border-t border-border/50">
                   {searchResults.map((repo) => (
                     <button
                       key={repo.repoId}
                       type="button"
                       onClick={() => void handleInspectRepo(repo.repoId)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-background/50 px-3 py-2 text-left text-xs hover:border-primary/50"
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 px-1.5 py-2 text-left text-xs transition-colors hover:bg-secondary/40"
                     >
                       <span className="truncate font-mono">{repo.repoId}</span>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
                         {repo.gated && <Badge variant="warning">gated</Badge>}
-                        <Badge variant="outline" className="font-mono">
+                        <span className="font-mono tabular-nums">
                           {repo.downloads.toLocaleString("es-ES")}
-                        </Badge>
+                        </span>
                       </div>
                     </button>
                   ))}
@@ -353,10 +338,8 @@ export function HuggingFaceView() {
             )}
 
             <div className="space-y-1.5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                Repositorios recomendados de Basalt
-              </p>
-              <div className="max-h-[420px] space-y-2 overflow-auto pr-1">
+              <p className="text-[11px] text-muted-foreground">Repositorios recomendados</p>
+              <div className="max-h-[420px] divide-y divide-border/40 overflow-auto border-t border-border/50">
                 {catalog.map((item) => {
                   const selected = repoInput.toLowerCase() === item.repoId.toLowerCase();
                   return (
@@ -364,30 +347,28 @@ export function HuggingFaceView() {
                       key={item.id}
                       type="button"
                       onClick={() => void handleInspectRepo(item.repoId)}
-                      className={`w-full cursor-pointer rounded-md border p-3 text-left transition-colors ${
-                        selected
-                          ? "border-primary bg-primary/10"
-                          : "border-border bg-muted/20 hover:border-primary/40"
+                      className={`w-full cursor-pointer px-2 py-2.5 text-left transition-colors ${
+                        selected ? "bg-secondary/70" : "hover:bg-secondary/35"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold">{item.name}</span>
-                        <Badge variant="outline" className="font-mono text-[10px]">
+                        <span className="text-xs font-medium text-foreground">{item.name}</span>
+                        <span className="font-mono text-[10px] text-muted-foreground">
                           {item.modelType}
-                        </Badge>
+                        </span>
                       </div>
-                      <p className="mt-0.5 truncate font-mono text-[11px] text-primary/90">
+                      <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
                         {item.repoId}
                       </p>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
+                      <p className="mt-1 text-[11px] text-muted-foreground/75">
                         {item.description}
                       </p>
                     </button>
                   );
                 })}
                 {catalog.length === 0 && (
-                  <p className="py-4 text-center text-xs text-muted-foreground">
-                    Disponible dentro de la app de escritorio Tauri.
+                  <p className="py-6 text-center text-xs text-muted-foreground">
+                    Disponible en la app de escritorio Tauri.
                   </p>
                 )}
               </div>
@@ -398,7 +379,7 @@ export function HuggingFaceView() {
         <Card className="lg:col-span-7">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="text-base">Archivos `.basalt` del repositorio</CardTitle>
+              <CardTitle>{t.hf.filesTitle}</CardTitle>
               {repoInput && (
                 <Button
                   size="sm"
@@ -417,7 +398,7 @@ export function HuggingFaceView() {
               )}
             </div>
             <CardDescription>
-              Introduce un slug (`usuario/repositorio`) o URL completa de Hugging Face y pulsa <strong>Listar archivos</strong>.
+              Slug usuario/repositorio o URL de Hugging Face.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -426,7 +407,7 @@ export function HuggingFaceView() {
                 e.preventDefault();
                 void handleInspectRepo();
               }}
-              className="flex gap-2"
+              className="flex gap-1.5"
             >
               <Input
                 className="font-mono text-xs"
@@ -434,17 +415,17 @@ export function HuggingFaceView() {
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
               />
-              <Button type="submit" size="sm" disabled={loadingFiles}>
-                {loadingFiles ? "Cargando…" : "Listar archivos"}
+              <Button type="submit" size="sm" variant="secondary" disabled={loadingFiles}>
+                {loadingFiles ? "…" : t.hf.listFiles}
               </Button>
             </form>
 
             {files.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
-                Selecciona un repositorio del catálogo o pulsa <strong>Listar archivos</strong> para ver sus packs `.basalt` y tamaños.
-              </div>
+              <p className="border-t border-border/50 py-10 text-center text-xs text-muted-foreground">
+                Elige un repositorio o pulsa <span className="text-foreground">Listar archivos</span>.
+              </p>
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-border/40 border-t border-border/50">
                 {files.map((file) => {
                   const id = `${file.repoId}::${file.path}`;
                   const dl = hfDownloads[id];
@@ -454,7 +435,7 @@ export function HuggingFaceView() {
                   return (
                     <div
                       key={file.path}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/20 p-3"
+                      className="flex flex-wrap items-center justify-between gap-3 py-3"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -464,22 +445,21 @@ export function HuggingFaceView() {
                           {file.alreadyInstalled && (
                             <Badge variant="success" className="gap-1">
                               <CheckCircle2 className="h-3 w-3" />
-                              Instalado
+                              {t.hf.installed}
                             </Badge>
                           )}
                           {!file.alreadyInstalled && file.partialBytes > 0 && (
-                            <Badge variant="warning">
-                              Parcial: {formatBytes(file.partialBytes)}
+                            <Badge variant="warning" className="tabular-nums">
+                              Parcial · {formatBytes(file.partialBytes)}
                             </Badge>
                           )}
                         </div>
-                        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                          {file.path} ·{" "}
-                          {file.sizeBytes ? formatBytes(file.sizeBytes) : "Tamaño N/D"}
+                        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground tabular-nums">
+                          {file.path} · {file.sizeBytes ? formatBytes(file.sizeBytes) : "Tamaño N/D"}
                         </p>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {file.alreadyInstalled ? (
                           <Button
                             size="sm"
@@ -491,24 +471,21 @@ export function HuggingFaceView() {
                             }}
                           >
                             <PackageCheck className="h-3.5 w-3.5" />
-                            Usar
+                            {t.hf.use}
                           </Button>
                         ) : isDownloading ? (
                           <Button
                             size="sm"
-                            variant="outline"
+                            variant="ghost"
                             onClick={() => void handleCancel(id)}
                           >
                             <Square className="h-3 w-3" />
                             Pausar
                           </Button>
                         ) : (
-                          <Button
-                            size="sm"
-                            onClick={() => void handleDownload(file)}
-                          >
+                          <Button size="sm" onClick={() => void handleDownload(file)}>
                             <Download className="h-3.5 w-3.5" />
-                            {file.partialBytes > 0 ? "Reanudar" : "Descargar"}
+                            {file.partialBytes > 0 ? t.hf.resume : t.hf.download}
                           </Button>
                         )}
                       </div>

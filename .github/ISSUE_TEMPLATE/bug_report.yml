@@ -1,5 +1,5 @@
 name: Reporte de error
-description: Informa de un fallo o comportamiento inesperado en Basalt GUI.
+description: Informa de un fallo o comportamiento inesperado en Basalt Desktop.
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -15,7 +15,7 @@ body:
     attributes:
       label: Pasos para reproducir
       placeholder: |
-        1. Abrir Basalt GUI
+        1. Abrir Basalt Desktop
         2. Ir a '...'
         3. Pulsar '...'
         4. Ver el error
@@ -42,7 +42,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Versión de Basalt GUI
+      label: Versión de Basalt Desktop
       placeholder: v0.1.0
     validations:
       required: true

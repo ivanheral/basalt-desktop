@@ -1,13 +1,13 @@
 [package]
-name = "basalt-gui"
-version = "0.1.0"
-description = "Interfaz gráfica multiplataforma para el motor de inferencia local Basalt"
-authors = ["Basalt GUI Contributors"]
+name = "basalt-desktop"
+version = "0.2.0"
+description = "Aplicación de escritorio multiplataforma para el motor de inferencia local Basalt"
+authors = ["Basalt Desktop Contributors"]
 license = "MIT"
 edition = "2021"
 
 [lib]
-name = "basalt_gui_lib"
+name = "basalt_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -28,7 +28,9 @@ futures-util = "0.3"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
 

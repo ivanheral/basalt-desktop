@@ -1,5 +1,5 @@
 name: Propuesta de mejora
-description: Sugiere una nueva característica o mejora para Basalt GUI.
+description: Sugiere una nueva característica o mejora para Basalt Desktop.
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
@@ -14,7 +14,7 @@ body:
     id: solution
     attributes:
       label: Solución propuesta
-      description: Describe la funcionalidad que te gustaría ver en Basalt GUI.
+      description: Describe la funcionalidad que te gustaría ver en Basalt Desktop.
     validations:
       required: true
   - type: input

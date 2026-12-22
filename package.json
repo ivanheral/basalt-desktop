@@ -1,8 +1,8 @@
 {
-  "name": "basalt-gui",
+  "name": "basalt-desktop",
   "private": true,
-  "version": "0.1.0",
-  "description": "Interfaz gráfica de escritorio multiplataforma para configurar, lanzar y monitorizar el motor de inferencia local Basalt.",
+  "version": "0.2.0",
+  "description": "Aplicación de escritorio multiplataforma para configurar, lanzar y monitorizar el motor de inferencia local Basalt.",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,6 +1,6 @@
 # Guía de contribución
 
-¡Gracias por contribuir a **Basalt GUI**! Este proyecto es open-source y busca ofrecer una interfaz técnica limpia y fiable para [Basalt](https://github.com/jesdga95/basalt).
+¡Gracias por contribuir a **Basalt Desktop**! Este proyecto es open-source y busca ofrecer una interfaz técnica limpia y fiable para [Basalt](https://github.com/jesdga95/basalt).
 
 ## Flujo de trabajo
 
@@ -31,5 +31,5 @@
 
 Usa las plantillas de Issues en `.github/ISSUE_TEMPLATE/` e incluye:
 - Sistema operativo y versión.
-- Versión de Basalt GUI y de Basalt (`basalt doctor --json` si aplica).
+- Versión de Basalt Desktop y de Basalt (`basalt doctor --json` si aplica).
 - Pasos para reproducir el problema o caso de uso esperado.

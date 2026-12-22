@@ -5,17 +5,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use reqwest::header::{AUTHORIZATION, RANGE, USER_AGENT};
+use reqwest::header::{AUTHORIZATION, RANGE};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
-use tokio::fs::OpenOptions;
-use tokio::io::{AsyncWriteExt, BufWriter};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
+use crate::platform::{build_http_client, compute_percent, create_buffered_writer};
+
 pub const EVENT_HF_PROGRESS: &str = "basalt://hf-progress";
-const APP_USER_AGENT: &str = "basalt-gui/0.1.0";
-const DOWNLOAD_BUFFER_BYTES: usize = 256 * 1024;
 
 /// Entrada del catálogo curado de repositorios `.basalt` en Hugging Face.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,12 +85,8 @@ impl Default for HfManager {
 
 impl HfManager {
     pub fn new() -> Self {
-        let client = Client::builder()
-            .user_agent(APP_USER_AGENT)
-            .build()
-            .unwrap_or_else(|_| Client::new());
         Self {
-            client,
+            client: build_http_client(None),
             active: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -204,7 +199,7 @@ async fn run_streaming_download(
     };
     let _ = app.emit(EVENT_HF_PROGRESS, &progress);
 
-    let mut req = client.get(&url).header(USER_AGENT, APP_USER_AGENT);
+    let mut req = client.get(&url);
     if let Some(tok) = token.map(str::trim).filter(|s| !s.is_empty()) {
         req = req.header(AUTHORIZATION, format!("Bearer {tok}"));
     }
@@ -247,24 +242,7 @@ async fn run_streaming_download(
     let start_offset = if resumed { existing_bytes } else { 0 };
     let total_bytes = parse_total_size(response.headers(), start_offset);
 
-    let mut file = BufWriter::with_capacity(
-        DOWNLOAD_BUFFER_BYTES,
-        if resumed {
-            OpenOptions::new()
-                .append(true)
-                .open(part_path)
-                .await
-                .map_err(|e| format!("no se pudo reanudar '{}': {e}", part_path.display()))?
-        } else {
-            OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(part_path)
-                .await
-                .map_err(|e| format!("no se pudo crear '{}': {e}", part_path.display()))?
-        },
-    );
+    let mut file = create_buffered_writer(part_path, resumed).await?;
 
     let mut downloaded = start_offset;
     let started_at = Instant::now();
@@ -459,10 +437,7 @@ async fn hf_get_json<T: serde::de::DeserializeOwned>(
     token: Option<&str>,
     context: &str,
 ) -> Result<T, String> {
-    let mut req = client
-        .get(url)
-        .timeout(Duration::from_secs(20))
-        .header(USER_AGENT, APP_USER_AGENT);
+    let mut req = client.get(url).timeout(Duration::from_secs(20));
     if let Some(q) = query {
         req = req.query(q);
     }
@@ -688,53 +663,6 @@ fn parse_total_size(headers: &reqwest::header::HeaderMap, start_offset: u64) -> 
         .map(|len| len + start_offset)
 }
 
-fn compute_percent(downloaded: u64, total: Option<u64>) -> Option<f64> {
-    total.and_then(|t| (t > 0).then(|| ((downloaded as f64 / t as f64) * 100.0).min(100.0)))
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn normalize_repo_id_accepts_slug_and_full_url() {
-        assert_eq!(
-            normalize_repo_id("jesdga/Qwen4-35B-A3B-Basalt").unwrap(),
-            "jesdga/Qwen4-35B-A3B-Basalt"
-        );
-        assert_eq!(
-            normalize_repo_id("https://huggingface.co/jesdga/Gemma-4-Basalt/tree/main").unwrap(),
-            "jesdga/Gemma-4-Basalt"
-        );
-        assert!(normalize_repo_id("invalido").is_err());
-        assert!(normalize_repo_id("../mal/repo").is_err());
-    }
-
-    #[test]
-    fn validate_repo_file_path_blocks_traversal() {
-        assert_eq!(
-            validate_repo_file_path("packs/Qwen4-NVFP4.basalt").unwrap(),
-            "packs/Qwen4-NVFP4.basalt"
-        );
-        assert!(validate_repo_file_path("../secret.basalt").is_err());
-        assert!(validate_repo_file_path("a/../b.basalt").is_err());
-    }
-
-    #[test]
-    fn build_hf_download_url_encodes_spaces_and_keeps_slashes() {
-        let url = build_hf_download_url("jesdga/Test-Basalt", "sub dir/My Model.basalt");
-        assert_eq!(
-            url,
-            "https://huggingface.co/jesdga/Test-Basalt/resolve/main/sub%20dir/My%20Model.basalt?download=true"
-        );
-    }
-
-    #[test]
-    fn curated_catalog_contains_official_basalt_repos() {
-        let catalog = curated_catalog();
-        assert!(catalog.len() >= 8);
-        assert!(catalog
-            .iter()
-            .any(|c| c.repo_id == "jesdga/Qwen4-35B-A3B-Basalt"));
-    }
-}
+#[path = "hf_manager_tests.rs"]
+mod tests;

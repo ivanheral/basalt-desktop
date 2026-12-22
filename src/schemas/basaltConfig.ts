@@ -233,6 +233,16 @@ export function splitCliArgs(input: string): { args: string[]; error: string | n
   return { args, error: null };
 }
 
+/** Extrae el valor de `--api-key` desde los argumentos CLI adicionales, si existe. */
+export function extractCliApiKey(extraArgsRaw: string): string | undefined {
+  const { args } = splitCliArgs(extraArgsRaw);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--api-key" && args[i + 1]) return args[i + 1];
+    if (args[i].startsWith("--api-key=")) return args[i].slice("--api-key=".length);
+  }
+  return undefined;
+}
+
 function quoteCliArg(arg: string): string {
   if (!arg || /[\s"]/.test(arg)) {
     return `"${arg.replace(/"/g, '\\"')}"`;
@@ -262,6 +272,12 @@ export function buildCliCommandPreview(params: {
   };
 }
 
+function normalizeDisplayHost(rawHost: string): string {
+  if (rawHost === "0.0.0.0") return "127.0.0.1";
+  if (rawHost === "::") return "[::1]";
+  return rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
+}
+
 /** Calcula host y puerto efectivos de `server` para `/health` y enlaces rápidos. */
 export function extractServerEndpoint(config: BasaltConfigV2): {
   host: string;
@@ -285,8 +301,8 @@ export function extractServerEndpoint(config: BasaltConfigV2): {
       ? srv["web-host"].trim()
       : rawHost;
 
-  const displayHost = rawHost === "0.0.0.0" ? "127.0.0.1" : rawHost === "::" ? "[::1]" : rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
-  const displayWebHost = rawWebHost === "0.0.0.0" ? "127.0.0.1" : rawWebHost === "::" ? "[::1]" : rawWebHost.includes(":") && !rawWebHost.startsWith("[") ? `[${rawWebHost}]` : rawWebHost;
+  const displayHost = normalizeDisplayHost(rawHost);
+  const displayWebHost = normalizeDisplayHost(rawWebHost);
 
   return {
     host: rawHost,

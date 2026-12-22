@@ -1,0 +1,102 @@
+use super::*;
+
+#[test]
+fn parse_and_compare_semver_handles_prefixes_and_hashes() {
+    assert_eq!(
+        extract_version_string("basalt 0.10.2 (abc1234)").as_deref(),
+        Some("0.10.2")
+    );
+    assert_eq!(parse_semver("v0.11.0-rc1"), Some((0, 11, 0)));
+    assert!(is_newer_version("0.10.2", "v0.10.3"));
+    assert!(is_newer_version("0.10.2", "0.11.0"));
+    assert!(!is_newer_version("0.10.2", "0.10.2"));
+    assert!(!is_newer_version("0.11.0", "0.10.9"));
+}
+
+#[test]
+fn select_release_asset_matches_os_and_arch() {
+    let assets = vec![
+        GithubAsset {
+            name: "basalt-v0.11.0-linux-x64.tar.gz".into(),
+            browser_download_url: "https://github.com/jesdga95/basalt/releases/download/v0.11.0/basalt-v0.11.0-linux-x64.tar.gz".into(),
+            size: 100,
+        },
+        GithubAsset {
+            name: "basalt-v0.11.0-windows-x64.zip".into(),
+            browser_download_url: "https://github.com/jesdga95/basalt/releases/download/v0.11.0/basalt-v0.11.0-windows-x64.zip".into(),
+            size: 200,
+        },
+        GithubAsset {
+            name: "basalt-v0.11.0-windows-arm64.zip".into(),
+            browser_download_url: "https://github.com/jesdga95/basalt/releases/download/v0.11.0/basalt-v0.11.0-windows-arm64.zip".into(),
+            size: 200,
+        },
+    ];
+
+    assert_eq!(
+        select_release_asset(&assets, "windows", "x86_64")
+            .unwrap()
+            .name,
+        "basalt-v0.11.0-windows-x64.zip"
+    );
+    assert_eq!(
+        select_release_asset(&assets, "windows", "aarch64")
+            .unwrap()
+            .name,
+        "basalt-v0.11.0-windows-arm64.zip"
+    );
+    assert_eq!(
+        select_release_asset(&assets, "linux", "x86_64")
+            .unwrap()
+            .name,
+        "basalt-v0.11.0-linux-x64.tar.gz"
+    );
+    assert!(select_release_asset(&assets, "macos", "aarch64").is_none());
+}
+
+#[test]
+fn install_preserves_user_models_and_configs() {
+    let base = std::env::temp_dir().join(format!("basalt-upd-test-{}", Uuid::new_v4()));
+    let staged = base.join("staged");
+    let root = base.join("install");
+    fs::create_dir_all(staged.join("bin")).unwrap();
+    fs::create_dir_all(staged.join("models")).unwrap();
+    fs::write(staged.join("bin").join("basalt.exe"), b"NEW").unwrap();
+    fs::write(staged.join("models").join("fake.basalt"), b"OVERWRITE").unwrap();
+    fs::write(staged.join("basalt_config.json"), b"{}").unwrap();
+
+    fs::create_dir_all(root.join("bin")).unwrap();
+    fs::create_dir_all(root.join("models")).unwrap();
+    fs::write(root.join("bin").join("basalt.exe"), b"OLD").unwrap();
+    fs::write(root.join("models").join("mine.basalt"), b"KEEP").unwrap();
+    fs::write(root.join("basalt_config.json"), b"{\"keep\":true}").unwrap();
+
+    install_from_staged(&staged, &root).expect("instalación ok");
+    assert_eq!(
+        fs::read(root.join("bin").join("basalt.exe")).unwrap(),
+        b"NEW"
+    );
+    assert_eq!(
+        fs::read(root.join("models").join("mine.basalt")).unwrap(),
+        b"KEEP"
+    );
+    assert!(!root.join("models").join("fake.basalt").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("basalt_config.json")).unwrap(),
+        "{\"keep\":true}"
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn resolve_install_root_handles_bin_and_flat_layouts() {
+    assert_eq!(
+        resolve_install_root(Path::new("/opt/basalt/bin/basalt")).unwrap(),
+        PathBuf::from("/opt/basalt")
+    );
+    assert_eq!(
+        resolve_install_root(Path::new("/opt/basalt/basalt")).unwrap(),
+        PathBuf::from("/opt/basalt")
+    );
+}

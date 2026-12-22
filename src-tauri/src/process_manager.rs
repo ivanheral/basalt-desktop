@@ -14,9 +14,9 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::config_manager::{find_in_path, ConfigManager};
 use crate::models::{
-    now_epoch_ms, CliPreview, DoctorCheck, DoctorCuda, DoctorDisk, DoctorDriver, DoctorGpu,
-    DoctorPython, DoctorRam, DoctorReport, LogEntry, LogLevel, LogStream, ProbeResult,
-    ServerSnapshot, ServerStatus, StartServerOptions,
+    now_epoch_ms, DoctorCheck, DoctorCuda, DoctorDisk, DoctorDriver, DoctorGpu, DoctorPython,
+    DoctorRam, DoctorReport, LogEntry, LogLevel, LogStream, ProbeResult, ServerSnapshot,
+    ServerStatus, StartServerOptions,
 };
 use crate::tray;
 
@@ -468,41 +468,6 @@ pub fn build_serve_args(
 
     args.extend(extra_args.iter().cloned());
     args
-}
-
-/// Construye la vista previa CLI exacta desde las mismas reglas que `start`.
-pub fn build_cli_preview(
-    options: &StartServerOptions,
-    fallback_config_path: &Path,
-) -> Result<CliPreview, String> {
-    let executable = if options.executable.trim().is_empty() {
-        if cfg!(windows) {
-            "basalt.exe".to_string()
-        } else {
-            "basalt".to_string()
-        }
-    } else {
-        options.executable.trim().to_string()
-    };
-
-    let config_path = match options
-        .config_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(p) => PathBuf::from(p),
-        None => fallback_config_path.to_path_buf(),
-    };
-
-    let extra_args = merge_extra_args(&options.extra_args, options.extra_args_raw.as_deref())?;
-    let args = build_serve_args(&config_path, options.python_path.as_deref(), &extra_args);
-    let command_line = format_command_line(&executable, &args);
-    Ok(CliPreview {
-        executable,
-        args,
-        command_line,
-    })
 }
 
 pub fn merge_extra_args(list: &[String], raw: Option<&str>) -> Result<Vec<String>, String> {

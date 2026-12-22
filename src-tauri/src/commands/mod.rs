@@ -8,16 +8,19 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use crate::agents_manager::{self, DetectedAgent, LaunchAgentRequest, LaunchAgentResult};
+use crate::chat_manager::{ChatManager, ChatMetrics, ChatStreamRequest};
 use crate::config_manager::{detect_environment as detect_env_impl, write_atomic, ConfigManager};
 use crate::healthcheck;
 use crate::hf_manager::{
     self, HfBasaltFile, HfCatalogItem, HfDownloadProgress, HfManager, HfRepoSummary,
 };
 use crate::models::{
-    AppSettings, CliPreview, DetectedEnvironment, DoctorReport, HealthStatus, LogEntry,
-    ModelFileInfo, ProbeResult, ProfileRecord, ServerSnapshot, ServerStatus, StartServerOptions,
+    AppSettings, DetectedEnvironment, DoctorReport, HealthStatus, LogEntry, ModelFileInfo,
+    ProbeResult, ProfileRecord, ServerSnapshot, ServerStatus, StartServerOptions,
 };
 use crate::process_manager::{self, HealthUpdate, ProcessManager};
+use crate::system_inspector::{self, SystemInspection, WorkspaceInitResult};
+use crate::updater::{self, BasaltUpdateInfo, BasaltUpdateProgress, UpdateBasaltRequest};
 
 /// Estado compartido accesible por los comandos IPC y hooks de ciclo de vida.
 #[derive(Clone)]
@@ -38,7 +41,7 @@ pub struct AppInfo {
 #[tauri::command]
 pub fn get_app_info() -> AppInfo {
     AppInfo {
-        name: "Basalt GUI",
+        name: "Basalt Desktop",
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
@@ -175,14 +178,6 @@ pub fn export_profile(
     state
         .config
         .export_profile_to_file(&profile, &PathBuf::from(path.trim()))
-}
-
-#[tauri::command]
-pub fn build_cli_preview(
-    state: State<'_, AppState>,
-    options: StartServerOptions,
-) -> Result<CliPreview, String> {
-    process_manager::build_cli_preview(&options, &state.config.runtime_config_path())
 }
 
 #[tauri::command]
@@ -405,6 +400,72 @@ pub fn launch_agent(
     agents_manager::launch_agent_in_terminal(&runtime_dir, &request)
 }
 
+#[tauri::command]
+pub async fn inspect_system(
+    target_path: Option<String>,
+    basalt_executable: Option<String>,
+    python_path: Option<String>,
+) -> Result<SystemInspection, String> {
+    Ok(system_inspector::inspect_system(
+        target_path.as_deref(),
+        basalt_executable.as_deref(),
+        python_path.as_deref(),
+    )
+    .await)
+}
+
+#[tauri::command]
+pub fn prepare_install_workspace(install_root: String) -> Result<WorkspaceInitResult, String> {
+    system_inspector::prepare_install_workspace(&install_root)
+}
+
+#[tauri::command]
+pub async fn chat_stream(
+    app: AppHandle,
+    chat: State<'_, ChatManager>,
+    request: ChatStreamRequest,
+) -> Result<ChatMetrics, String> {
+    chat.stream_chat(app, request).await
+}
+
+#[tauri::command]
+pub async fn cancel_chat_stream(
+    chat: State<'_, ChatManager>,
+    request_id: String,
+) -> Result<bool, String> {
+    Ok(chat.cancel(&request_id).await)
+}
+
+#[tauri::command]
+pub async fn check_basalt_update(executable: String) -> Result<BasaltUpdateInfo, String> {
+    updater::check_basalt_update(&executable).await
+}
+
+#[tauri::command]
+pub async fn update_basalt_engine(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pm: State<'_, ProcessManager>,
+    request: UpdateBasaltRequest,
+) -> Result<BasaltUpdateProgress, String> {
+    updater::update_basalt_engine(&app, &state.config, &pm, request).await
+}
+
+#[tauri::command]
+pub async fn set_app_language(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pm: State<'_, ProcessManager>,
+    language: String,
+) -> Result<(), String> {
+    let mut settings = state.config.load_settings()?;
+    settings.language = language.trim().to_string();
+    state.config.save_settings(&settings)?;
+    let status = pm.snapshot().await.status;
+    crate::tray::set_tray_language(&app, &settings.language, status);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,7 +473,7 @@ mod tests {
     #[test]
     fn app_info_contains_package_version() {
         let info = get_app_info();
-        assert_eq!(info.name, "Basalt GUI");
+        assert_eq!(info.name, "Basalt Desktop");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
     }
 }

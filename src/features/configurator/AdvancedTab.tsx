@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,7 +12,7 @@ type JsonScope = "engine" | "server" | "model" | "root";
 type ValueType = "string" | "number" | "boolean" | "json";
 
 const QUICK_CLI_FLAGS = [
-  "--api-key \"CAMBIA_ESTA_CLAVE\"",
+  '--api-key "CAMBIA_ESTA_CLAVE"',
   "--api-key-file api.key",
   "--debug",
   "--stats",
@@ -102,14 +101,14 @@ export function AdvancedTab() {
     <div className="space-y-6">
       <div className="space-y-3">
         <SectionTitle
-          title="Argumentos CLI adicionales (`basalt serve`)"
-          description="Soporta al instante cualquier flag nuevo de Basalt o flags exclusivos de línea de comandos como --api-key (no permitidos en JSON)."
+          title="Argumentos CLI adicionales"
+          description="Cualquier flag nuevo de basalt serve o exclusivos de CLI como --api-key."
         />
 
         <div className="space-y-2">
-          <Label htmlFor="extra-cli-args">Flags extra</Label>
           <Textarea
             id="extra-cli-args"
+            aria-label="Flags extra"
             rows={3}
             className="font-mono text-xs"
             placeholder='--api-key "mi-clave" --nuevo-flag valor --debug'
@@ -119,13 +118,13 @@ export function AdvancedTab() {
           {extraArgsError && (
             <p className="text-xs text-destructive">{extraArgsError}</p>
           )}
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1">
             {QUICK_CLI_FLAGS.map((flag) => (
               <button
                 key={flag}
                 type="button"
                 onClick={() => appendCliFlag(flag)}
-                className="cursor-pointer rounded border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                className="cursor-pointer rounded bg-secondary/60 px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
               >
                 + {flag}
               </button>
@@ -136,8 +135,8 @@ export function AdvancedTab() {
 
       <div className="space-y-4">
         <SectionTitle
-          title="Campos JSON arbitrarios (`basalt_config.json` v2)"
-          description="Añade o elimina cualquier par clave-valor en `engine`, `server`, el modelo activo o la raíz del JSON sin esperar actualizaciones de la GUI."
+          title="Campos JSON arbitrarios"
+          description="Añade o elimina claves en engine, server, el modelo activo o la raíz."
         />
 
         <form onSubmit={handleAddField} className="grid gap-3 md:grid-cols-12">
@@ -178,7 +177,7 @@ export function AdvancedTab() {
               <option value="string">string</option>
               <option value="number">number</option>
               <option value="boolean">boolean</option>
-              <option value="json">json (array/obj)</option>
+              <option value="json">json</option>
             </Select>
           </div>
 
@@ -194,37 +193,35 @@ export function AdvancedTab() {
           </div>
 
           <div className="flex items-end md:col-span-2">
-            <Button type="submit" className="w-full" size="sm">
+            <Button type="submit" variant="secondary" className="w-full" size="sm">
               <Plus className="h-3.5 w-3.5" />
               Añadir
             </Button>
           </div>
         </form>
 
-        <div className="space-y-2 rounded-md border border-border bg-muted/20 p-3">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-xs text-muted-foreground">
-              Claves actuales en <strong className="text-foreground">{scope === "model" ? `models[${safeIdx}]` : scope}</strong>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <span className="font-mono">
+              {scope === "model" ? `models[${safeIdx}]` : scope}
             </span>
-            <Badge variant="outline" className="font-mono">
-              {currentEntries.length}
-            </Badge>
+            <span className="font-mono tabular-nums">{currentEntries.length}</span>
           </div>
           {currentEntries.length === 0 ? (
-            <p className="py-3 text-center text-xs text-muted-foreground">
-              Sin claves en esta sección todavía.
+            <p className="border-t border-border/50 py-5 text-center text-xs text-muted-foreground">
+              Sin claves en esta sección.
             </p>
           ) : (
-            <div className="max-h-56 space-y-1.5 overflow-auto pr-1">
+            <div className="max-h-56 divide-y divide-border/40 overflow-auto border-t border-border/50">
               {currentEntries.map(([k, v]) => (
                 <div
                   key={k}
-                  className="flex items-center justify-between gap-3 rounded border border-border/70 bg-background/60 px-2.5 py-1.5 font-mono text-xs"
+                  className="flex items-center justify-between gap-3 py-1.5 font-mono text-xs transition-colors hover:bg-secondary/25 px-1"
                 >
                   <div className="min-w-0 flex-1 truncate">
-                    <span className="text-sky-300">{k}</span>
-                    <span className="text-muted-foreground"> = </span>
-                    <span className="text-emerald-300">{JSON.stringify(v)}</span>
+                    <span className="text-zinc-200">{k}</span>
+                    <span className="text-muted-foreground/50"> : </span>
+                    <span className="text-emerald-300/80">{JSON.stringify(v)}</span>
                   </div>
                   <Button
                     type="button"

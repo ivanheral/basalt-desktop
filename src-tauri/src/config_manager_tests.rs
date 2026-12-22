@@ -1,7 +1,7 @@
 use super::*;
 
 fn temp_manager(label: &str) -> ConfigManager {
-    let dir = std::env::temp_dir().join(format!("basalt-gui-test-{label}-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("basalt-desktop-test-{label}-{}", Uuid::new_v4()));
     ConfigManager::new(dir).expect("crear temp manager")
 }
 

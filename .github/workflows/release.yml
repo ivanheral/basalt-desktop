@@ -43,7 +43,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "Basalt GUI ${{ steps.meta.outputs.tag }}"
+          name: "Basalt Desktop ${{ steps.meta.outputs.tag }}"
           draft: true
           prerelease: false
           generate_release_notes: true
@@ -110,7 +110,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ needs.prepare-release.outputs.tag }}
-          releaseName: "Basalt GUI ${{ needs.prepare-release.outputs.tag }}"
+          releaseName: "Basalt Desktop ${{ needs.prepare-release.outputs.tag }}"
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

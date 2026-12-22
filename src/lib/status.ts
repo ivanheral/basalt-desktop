@@ -1,4 +1,10 @@
-import type { ServerStatus } from "@/types/config";
+import { extractServerEndpoint } from "@/schemas/basaltConfig";
+import type {
+  BasaltConfigV2,
+  HealthStatus,
+  ServerSnapshot,
+  ServerStatus,
+} from "@/types/config";
 
 export const SERVER_STATUS_META: Record<
   ServerStatus,
@@ -20,4 +26,26 @@ export function modelAliasFromPath(path: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-");
   return stem || "basalt-local";
+}
+
+/** Resuelve endpoint, modelo activo y estado Online compartidos entre Chat y Agentes. */
+export function resolveActiveServer(
+  config: BasaltConfigV2,
+  snapshot: ServerSnapshot,
+  health: HealthStatus | null,
+) {
+  const endpoint = extractServerEndpoint(config);
+  const targetHost = snapshot.pid !== null ? snapshot.host : endpoint.host;
+  const targetPort = snapshot.pid !== null ? snapshot.port : endpoint.port;
+  const displayHost = targetHost === "0.0.0.0" ? "127.0.0.1" : targetHost === "::" ? "[::1]" : targetHost;
+  const first = config.models[0];
+  const activeModel =
+    health?.model ??
+    snapshot.model ??
+    first?.alias ??
+    (first?.model ? modelAliasFromPath(first.model) : "basalt-local");
+  const activeContext = health?.maxContext ?? snapshot.maxContext ?? first?.["max-context"];
+  const serverOnline =
+    snapshot.status === "ready" || Boolean(health?.reachable && health.status === "ready");
+  return { targetHost, targetPort, displayHost, activeModel, activeContext, serverOnline };
 }

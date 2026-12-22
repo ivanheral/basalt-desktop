@@ -1,0 +1,560 @@
+export type Locale = "es" | "en" | "fr" | "de" | "pt" | "ja" | "zh";
+
+export interface LocaleOption {
+  code: Locale;
+  label: string;
+}
+
+export const LOCALE_OPTIONS: LocaleOption[] = [
+  { code: "es", label: "Español" },
+  { code: "en", label: "English" },
+  { code: "fr", label: "Français" },
+  { code: "de", label: "Deutsch" },
+  { code: "pt", label: "Português (BR)" },
+  { code: "ja", label: "日本語" },
+  { code: "zh", label: "简体中文" },
+];
+
+export interface TranslationDict {
+  nav: {
+    configurator: string;
+    chat: string;
+    modelsHf: string;
+    agents: string;
+    profiles: string;
+    diagnostics: string;
+    monitor: string;
+  };
+  status: {
+    stopped: string;
+    starting: string;
+    loading: string;
+    ready: string;
+    error: string;
+  };
+  header: {
+    launch: string;
+    restart: string;
+    stop: string;
+    update: string;
+    updating: string;
+    extracting: string;
+    stopping: string;
+    installing: string;
+    restarting: string;
+    language: string;
+  };
+  wizard: {
+    headerTitle: string;
+    stepLabel: string;
+    of: string;
+    closeAria: string;
+    skip: string;
+    back: string;
+    next: string;
+    finish: string;
+    finishHf: string;
+    saving: string;
+    steps: {
+      welcome: string;
+      paths: string;
+      gpu: string;
+      runtime: string;
+      preferences: string;
+      summary: string;
+    };
+    welcomeBadge: string;
+    welcomeTitle: string;
+    welcomeDesc: string;
+    languageLabel: string;
+    platform: string;
+    cpuThreads: string;
+    runtime: string;
+    desktopRuntime: string;
+    browserPreview: string;
+  };
+  configurator: {
+    title: string;
+    subtitle: string;
+    viewForm: string;
+    viewSplit: string;
+    viewJson: string;
+  };
+  chat: {
+    title: string;
+    send: string;
+    stop: string;
+    clear: string;
+    params: string;
+    goMonitor: string;
+    online: string;
+    offline: string;
+    placeholder: string;
+    systemPrompt: string;
+    reasoningEffort: string;
+    defaultOption: string;
+    copy: string;
+    decode: string;
+    prefill: string;
+    ttft: string;
+    tokens: string;
+    total: string;
+    emptyPrefix: string;
+    emptyDesc: string;
+    thinking: string;
+    generating: string;
+    waitingFirstToken: string;
+  };
+  diagnostics: {
+    routesTitle: string;
+    routesDesc: string;
+    wizardBtn: string;
+    autoDetect: string;
+    savePaths: string;
+    languageTitle: string;
+    languageDesc: string;
+    trayTitle: string;
+    trayDesc: string;
+    updateTitle: string;
+    updateUpToDate: string;
+    updateCheck: string;
+    updateChecking: string;
+    updateInstall: string;
+    updateInstallRestart: string;
+    updateInstalled: string;
+    updateLatest: string;
+    updatePackage: string;
+    doctorTitle: string;
+    runDoctor: string;
+  };
+  monitor: {
+    statusTitle: string;
+    quickActions: string;
+    launchAgent: string;
+    openDashboard: string;
+    openDocs: string;
+    logsTitle: string;
+    filterPlaceholder: string;
+    autoScroll: string;
+    exportLogs: string;
+    clearLogs: string;
+    noLogs: string;
+  };
+  profiles: {
+    createTitle: string;
+    createDesc: string;
+    importBtn: string;
+    updateActive: string;
+    nameLabel: string;
+    descLabel: string;
+    createBtn: string;
+    searchPlaceholder: string;
+    loadBtn: string;
+    editBtn: string;
+  };
+  agents: {
+    title: string;
+    subtitle: string;
+    detectBtn: string;
+    detectingBtn: string;
+    workdirLabel: string;
+    endpointLabel: string;
+    modelLabel: string;
+    detectedLabel: string;
+    launchPrefix: string;
+  };
+  hf: {
+    title: string;
+    subtitle: string;
+    destLabel: string;
+    tokenLabel: string;
+    catalogTitle: string;
+    searchPlaceholder: string;
+    searchBtn: string;
+    filesTitle: string;
+    listFiles: string;
+    download: string;
+    resume: string;
+    use: string;
+    installed: string;
+  };
+  extra: {
+    wizardPreviewNote: string;
+    wizardCard1Title: string;
+    wizardCard1Desc: string;
+    wizardCard2Title: string;
+    wizardCard2Desc: string;
+    wizardCard3Title: string;
+    wizardCard3Desc: string;
+    wizardCard4Title: string;
+    wizardCard4Desc: string;
+    chatQuick1: string;
+    chatQuick2: string;
+    chatQuick3: string;
+    profilesNamePh: string;
+    profilesDescPh: string;
+    profilesEmpty: string;
+    profilesSingular: string;
+    profilesPlural: string;
+    monitorModel: string;
+    monitorContext: string;
+    monitorNoResponse: string;
+    monitorLevelAll: string;
+    monitorStreamAll: string;
+    diagExeLabel: string;
+    diagModelsLabel: string;
+    diagPythonLabel: string;
+    diagProbeLabel: string;
+    diagProbePh: string;
+    diagDoctorDesc: string;
+    diagDoctorEmptyPrefix: string;
+    diagDoctorEmptySuffix: string;
+    diagProbeDesc: string;
+    diagProbeRun: string;
+    diagProbeRunning: string;
+    diagFlagsTitle: string;
+    diagFlagsDesc: string;
+    diagFlagsBtn: string;
+    cfgTabModels: string;
+    cfgTabHardware: string;
+    cfgTabServer: string;
+    cfgTabSampling: string;
+    cfgTabAdvanced: string;
+    jsonValid: string;
+    jsonSyntax: string;
+    jsonErrors: string;
+    jsonFormat: string;
+    jsonOpen: string;
+    jsonSave: string;
+    jsonCopy: string;
+    modelsAdd: string;
+    modelsChooseDetected: string;
+    modelsIdTitle: string;
+    modelsIdDesc: string;
+    modelsFile: string;
+    modelsAlias: string;
+    modelsAliasHint: string;
+    modelsCtx: string;
+    modelsGpuTitle: string;
+    modelsGpuDesc: string;
+    modelsGpuHint: string;
+    modelsGpuMode: string;
+    modelsGpuModeHint: string;
+    modelsShare: string;
+    modelsShareHint: string;
+    modelsKv: string;
+    modelsKvHint: string;
+    modelsSlots: string;
+    modelsSlotsHint: string;
+    modelsKvPool: string;
+    modelsKvPoolHint: string;
+    modelsKvResident: string;
+    modelsKvResidentHint: string;
+    modelsVision: string;
+    modelsVisionHint: string;
+    modelsIdleUnload: string;
+    modelsIdleUnloadHint: string;
+    modelsIdleSleep: string;
+    modelsIdleSleepHint: string;
+    modelsMinVram: string;
+    modelsMinVramHint: string;
+    selectDefault: string;
+    modePeer: string;
+    modeSplit: string;
+    modePool: string;
+  };
+}
+
+const es: TranslationDict = {
+  nav: {
+    configurator: "Configurador",
+    chat: "Chat",
+    modelsHf: "Modelos HF",
+    agents: "Agentes",
+    profiles: "Perfiles",
+    diagnostics: "Entorno y Doctor",
+    monitor: "Monitor y Logs",
+  },
+  status: {
+    stopped: "Detenido",
+    starting: "Iniciando…",
+    loading: "Cargando pesos",
+    ready: "Listo",
+    error: "Error",
+  },
+  header: {
+    launch: "Lanzar",
+    restart: "Reiniciar",
+    stop: "Detener",
+    update: "Actualizar",
+    updating: "Actualizando…",
+    extracting: "Extrayendo…",
+    stopping: "Deteniendo…",
+    installing: "Instalando…",
+    restarting: "Reiniciando…",
+    language: "Idioma",
+  },
+  wizard: {
+    headerTitle: "Instalación y configuración inicial",
+    stepLabel: "Paso",
+    of: "de",
+    closeAria: "Cerrar asistente",
+    skip: "Saltar asistente",
+    back: "Anterior",
+    next: "Siguiente",
+    finish: "Guardar y empezar",
+    finishHf: "Guardar e ir a Modelos HF",
+    saving: "Guardando…",
+    steps: {
+      welcome: "Bienvenida",
+      paths: "Rutas",
+      gpu: "GPU",
+      runtime: "Python y CUDA",
+      preferences: "Preferencias",
+      summary: "Resumen",
+    },
+    welcomeBadge: "Configuración inicial",
+    welcomeTitle: "Prepara tu entorno para Basalt Desktop",
+    welcomeDesc:
+      "Este asistente multiplataforma te guía paso a paso para elegir dónde guardar modelos y configuraciones, detectar tu GPU, comprobar si necesitas Python o CUDA 13 y dejar listo tu primer perfil sin instalar nada en silencio.",
+    languageLabel: "Idioma",
+    platform: "Plataforma",
+    cpuThreads: "Hilos CPU",
+    runtime: "Runtime",
+    desktopRuntime: "App de escritorio Tauri",
+    browserPreview: "Vista previa web",
+  },
+  configurator: {
+    title: "Configurador",
+    subtitle: "Sincronización en tiempo real sobre basalt_config.json v2.",
+    viewForm: "Formulario",
+    viewSplit: "Dividida",
+    viewJson: "JSON v2",
+  },
+  chat: {
+    title: "Chat con el modelo cargado",
+    send: "Enviar",
+    stop: "Detener",
+    clear: "Limpiar",
+    params: "Parámetros",
+    goMonitor: "Ir a Monitor",
+    online: "Online",
+    offline: "Offline",
+    placeholder: "Escribe tu mensaje… (Enter para enviar, Shift+Enter para salto de línea)",
+    systemPrompt: "System prompt (opcional)",
+    reasoningEffort: "Reasoning effort",
+    defaultOption: "Por defecto",
+    copy: "Copiar",
+    decode: "Decode",
+    prefill: "Prefill",
+    ttft: "TTFT",
+    tokens: "Tokens",
+    total: "Total",
+    emptyPrefix: "Envía un mensaje para probar",
+    emptyDesc:
+      "El streaming pasa por el backend Rust (sin CORS) y mide decode tok/s, prefill y TTFT en vivo.",
+    thinking: "Razonamiento",
+    generating: "Generando respuesta…",
+    waitingFirstToken: "Esperando primer token (prefill)…",
+  },
+  diagnostics: {
+    routesTitle: "Rutas del entorno local",
+    routesDesc: "Autodetección de Basalt, modelos .basalt y entorno Python.",
+    wizardBtn: "Asistente inicial",
+    autoDetect: "Autodetectar",
+    savePaths: "Guardar rutas",
+    languageTitle: "Idioma de la interfaz",
+    languageDesc: "Cambia el idioma de Basalt Desktop y de la bandeja del sistema al instante.",
+    trayTitle: "Minimizar a la bandeja",
+    trayDesc: "Mantiene Basalt ejecutándose en segundo plano al cerrar la ventana.",
+    updateTitle: "Actualización de Basalt",
+    updateUpToDate: "Al día",
+    updateCheck: "Comprobar",
+    updateChecking: "Comprobando…",
+    updateInstall: "Actualizar a",
+    updateInstallRestart: "y reiniciar",
+    updateInstalled: "Instalada",
+    updateLatest: "Última release",
+    updatePackage: "Paquete",
+    doctorTitle: "Diagnóstico (basalt doctor)",
+    runDoctor: "Ejecutar doctor",
+  },
+  monitor: {
+    statusTitle: "Estado en vivo del servidor",
+    quickActions: "Accesos rápidos",
+    launchAgent: "Detectar y lanzar agente",
+    openDashboard: "Abrir dashboard web",
+    openDocs: "Documentación /docs",
+    logsTitle: "Consola de logs en vivo",
+    filterPlaceholder: "Filtrar…",
+    autoScroll: "Auto-scroll",
+    exportLogs: "Exportar",
+    clearLogs: "Limpiar",
+    noLogs: "Sin salida todavía. Lanza Basalt para ver los logs en vivo.",
+  },
+  profiles: {
+    createTitle: "Guardar configuración actual como perfil",
+    createDesc: "Presets reutilizables e importación / exportación JSON.",
+    importBtn: "Importar",
+    updateActive: "Actualizar activo",
+    nameLabel: "Nombre",
+    descLabel: "Descripción",
+    createBtn: "Crear perfil",
+    searchPlaceholder: "Buscar perfil…",
+    loadBtn: "Cargar",
+    editBtn: "Editar",
+  },
+  agents: {
+    title: "Agentes de programación conectados a Basalt",
+    subtitle:
+      "Lanza tus CLIs en una nueva terminal apuntando al servidor activo, sin alterar tu configuración global.",
+    detectBtn: "Detectar",
+    detectingBtn: "Detectando…",
+    workdirLabel: "Carpeta de proyecto (opcional)",
+    endpointLabel: "Endpoint",
+    modelLabel: "Modelo",
+    detectedLabel: "Detectados",
+    launchPrefix: "Lanzar",
+  },
+  hf: {
+    title: "Instalar modelos .basalt desde Hugging Face",
+    subtitle: "Descarga nativa con reanudación automática .part, sin Python ni huggingface_hub.",
+    destLabel: "Carpeta de destino",
+    tokenLabel: "HF Token (opcional, solo en memoria)",
+    catalogTitle: "Catálogo y búsqueda",
+    searchPlaceholder: "Buscar en Hugging Face…",
+    searchBtn: "Buscar",
+    filesTitle: "Archivos .basalt del repositorio",
+    listFiles: "Listar archivos",
+    download: "Descargar",
+    resume: "Reanudar",
+    use: "Usar",
+    installed: "Instalado",
+  },
+  extra: {
+    wizardPreviewNote: "Estás en modo navegador. La autodetección de GPU, Python, CUDA y creación de carpetas funciona al ejecutar la aplicación de escritorio Tauri.",
+    wizardCard1Title: "1. Rutas e instalación",
+    wizardCard1Desc: "Elige el workspace para modelos .basalt, configs y binario Basalt.",
+    wizardCard2Title: "2. GPU y memoria",
+    wizardCard2Desc: "Detecta NVIDIA Blackwell/CUDA, VRAM, RAM y espacio en disco.",
+    wizardCard3Title: "3. Python y CUDA 13",
+    wizardCard3Desc: "Comprueba dependencias y ofrece comandos exactos para tu SO.",
+    wizardCard4Title: "4. Perfil y agentes",
+    wizardCard4Desc: "Sugiere un perfil óptimo y revisa CLIs de programación locales.",
+    chatQuick1: "Explica brevemente qué es el prefill y el decode en un LLM.",
+    chatQuick2: "Escribe un ejemplo idiomático de quicksort en Rust.",
+    chatQuick3: "Resume las ventajas de la cuantización KV int8 frente a fp16.",
+    profilesNamePh: "Ej. Coding Qwen4 256K",
+    profilesDescPh: "Notas breves de uso o hardware",
+    profilesEmpty: "Ningún perfil coincide con el filtro.",
+    profilesSingular: "perfil",
+    profilesPlural: "perfiles",
+    monitorModel: "Modelo",
+    monitorContext: "Contexto",
+    monitorNoResponse: "Sin respuesta",
+    monitorLevelAll: "Nivel: todos",
+    monitorStreamAll: "Stream: todos",
+    diagExeLabel: "Ejecutable Basalt",
+    diagModelsLabel: "Carpeta de modelos",
+    diagPythonLabel: "Intérprete Python (.venv / uv)",
+    diagProbeLabel: "basalt-probe (opcional)",
+    diagProbePh: "Se busca junto a basalt y en PATH",
+    diagDoctorDesc: "GPU, driver NVIDIA, CUDA 13 / cuBLAS, Python, RAM y disco.",
+    diagDoctorEmptyPrefix: "Pulsa",
+    diagDoctorEmptySuffix: "para analizar tu entorno.",
+    diagProbeDesc: "Ejecuta basalt-probe para sugerir --pool-workers.",
+    diagProbeRun: "Ejecutar basalt-probe",
+    diagProbeRunning: "Analizando…",
+    diagFlagsTitle: "Flags del binario",
+    diagFlagsDesc: "Inspecciona las opciones que soporta tu build.",
+    diagFlagsBtn: "Consultar --list-flags",
+    cfgTabModels: "Modelos",
+    cfgTabHardware: "Hardware y MoE",
+    cfgTabServer: "Servidor y API",
+    cfgTabSampling: "Muestreo y Thinking",
+    cfgTabAdvanced: "Avanzado / Custom",
+    jsonValid: "Válido",
+    jsonSyntax: "Sintaxis",
+    jsonErrors: "error(es)",
+    jsonFormat: "Formatear",
+    jsonOpen: "Abrir",
+    jsonSave: "Guardar",
+    jsonCopy: "Copiar",
+    modelsAdd: "Añadir",
+    modelsChooseDetected: "Elegir detectado…",
+    modelsIdTitle: "Identificación",
+    modelsIdDesc: "Selecciona un archivo .basalt detectado o examina el disco.",
+    modelsFile: "Archivo .basalt",
+    modelsAlias: "Alias",
+    modelsAliasHint: "Nombre expuesto en /v1/models.",
+    modelsCtx: "Contexto máximo",
+    modelsGpuTitle: "GPU y memoria KV",
+    modelsGpuDesc: "Con 2 o más tarjetas debes definir gpu-mode (peer, split o pool).",
+    modelsGpuHint: "Índice nvidia-smi: \"0\", \"0,1\" o \"all\".",
+    modelsGpuMode: "Modo multi-GPU",
+    modelsGpuModeHint: "Solo con 2 o más tarjetas.",
+    modelsShare: "Reparto",
+    modelsShareHint: "Proporción relativa, ej. \"3,1\".",
+    modelsKv: "Cuantización KV",
+    modelsKvHint: "El modelo rechaza valores no soportados.",
+    modelsSlots: "Slots concurrentes",
+    modelsSlotsHint: "Peticiones simultáneas (1–64).",
+    modelsKvPool: "Pool KV",
+    modelsKvPoolHint: "\"full\", número de tokens o true.",
+    modelsKvResident: "KV en VRAM",
+    modelsKvResidentHint: "Celdas en VRAM; resto en RAM fijada.",
+    modelsVision: "Visión",
+    modelsVisionHint: "\"dynamic\", \"cpu\", GPU o vacío (off).",
+    modelsIdleUnload: "Descarga inactiva",
+    modelsIdleUnloadHint: "Segundos antes de liberar VRAM.",
+    modelsIdleSleep: "Reposo",
+    modelsIdleSleepHint: "Segundos (solo Linux), mantiene RAM.",
+    modelsMinVram: "VRAM libre mínima",
+    modelsMinVramHint: "MiB libres requeridos al cargar.",
+    selectDefault: "Por defecto",
+    modePeer: "peer (expertos distribuidos)",
+    modeSplit: "split (capas divididas)",
+    modePool: "pool (réplicas de servicio)",
+  },
+};
+
+const LOCALE_LOADERS: Record<Exclude<Locale, "es">, () => Promise<{ default: TranslationDict }>> = {
+  en: () => import("./locales/en"),
+  fr: () => import("./locales/fr"),
+  de: () => import("./locales/de"),
+  pt: () => import("./locales/pt"),
+  ja: () => import("./locales/ja"),
+  zh: () => import("./locales/zh"),
+};
+
+const dictCache: Partial<Record<Locale, TranslationDict>> = { es };
+
+export function getLocaleDict(locale: Locale): TranslationDict {
+  return dictCache[locale] ?? es;
+}
+
+export async function loadLocaleDict(locale: Locale): Promise<TranslationDict> {
+  const cached = dictCache[locale];
+  if (cached) return cached;
+  const mod = await LOCALE_LOADERS[locale as Exclude<Locale, "es">]();
+  dictCache[locale] = mod.default;
+  return mod.default;
+}
+
+export const DEFAULT_LOCALE_DICT: TranslationDict = es;
+
+export function normalizeLocale(raw?: string | null): Locale {
+  const lower = (raw ?? "").trim().toLowerCase();
+  if (lower.startsWith("en")) return "en";
+  if (lower.startsWith("fr")) return "fr";
+  if (lower.startsWith("de")) return "de";
+  if (lower.startsWith("pt")) return "pt";
+  if (lower.startsWith("ja")) return "ja";
+  if (lower.startsWith("zh")) return "zh";
+  return "es";
+}
+
+export function detectBrowserLocale(): Locale {
+  if (typeof navigator === "undefined") return "es";
+  return normalizeLocale(navigator.language);
+}

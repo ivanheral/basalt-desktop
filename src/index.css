@@ -24,6 +24,7 @@
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-brand: var(--brand);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -36,36 +37,68 @@
 .dark {
   color-scheme: dark;
   --radius: 0.5rem;
-  --background: #0b0d10;
-  --foreground: #e6ebf2;
-  --card: #12161c;
-  --card-foreground: #e6ebf2;
-  --popover: #161b22;
-  --popover-foreground: #e6ebf2;
-  --primary: #ea7a3d;
-  --primary-foreground: #0b0d10;
-  --secondary: #1c222b;
-  --secondary-foreground: #d3dae4;
-  --muted: #171c23;
-  --muted-foreground: #8b96a6;
-  --accent: #222934;
-  --accent-foreground: #f2f5f9;
+  --background: #09090b;
+  --foreground: #f4f4f5;
+  --card: #0e0f12;
+  --card-foreground: #f4f4f5;
+  --popover: #111216;
+  --popover-foreground: #f4f4f5;
+  --primary: #f4f4f5;
+  --primary-foreground: #09090b;
+  --secondary: #18191e;
+  --secondary-foreground: #d4d4d8;
+  --muted: #141519;
+  --muted-foreground: #858994;
+  --accent: #1c1e24;
+  --accent-foreground: #f4f4f5;
   --destructive: #ef4444;
-  --destructive-foreground: #ffffff;
-  --success: #22c55e;
-  --warning: #f59e0b;
-  --border: #252c37;
-  --input: #252c37;
-  --ring: #ea7a3d;
+  --destructive-foreground: #fafafa;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --brand: #e07a42;
+  --border: #1e2027;
+  --input: #23252d;
+  --ring: #52525b;
 }
 
 @layer base {
   * {
     @apply border-border;
   }
+
   body {
-    @apply bg-background text-foreground font-sans;
+    @apply bg-background text-foreground font-sans antialiased;
     margin: 0;
     min-height: 100vh;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Barras de desplazamiento sutiles */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #27272a transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #27272a;
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #3f3f46;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--brand) 28%, transparent);
+    color: var(--foreground);
   }
 }

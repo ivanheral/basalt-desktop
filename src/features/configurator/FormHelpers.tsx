@@ -7,18 +7,24 @@ import { Switch } from "@/components/ui/switch";
 interface FieldWrapperProps {
   id: string;
   label: string;
+  keyName?: string;
   hint?: string;
   children: ReactNode;
 }
 
-export function FieldWrapper({ id, label, hint, children }: FieldWrapperProps) {
+export function FieldWrapper({ id, label, keyName, hint, children }: FieldWrapperProps) {
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-baseline justify-between gap-2">
         <Label htmlFor={id}>{label}</Label>
+        {keyName && (
+          <span className="truncate font-mono text-[10px] text-muted-foreground/55">
+            {keyName}
+          </span>
+        )}
       </div>
       {children}
-      {hint && <p className="text-[11px] leading-snug text-muted-foreground">{hint}</p>}
+      {hint && <p className="text-[11px] leading-snug text-muted-foreground/80">{hint}</p>}
     </div>
   );
 }
@@ -26,6 +32,7 @@ export function FieldWrapper({ id, label, hint, children }: FieldWrapperProps) {
 export function TextField({
   id,
   label,
+  keyName,
   hint,
   value,
   placeholder,
@@ -34,6 +41,7 @@ export function TextField({
 }: {
   id: string;
   label: string;
+  keyName?: string;
   hint?: string;
   value: unknown;
   placeholder?: string;
@@ -47,7 +55,7 @@ export function TextField({
         ? value.join(",")
         : String(value);
   return (
-    <FieldWrapper id={id} label={label} hint={hint}>
+    <FieldWrapper id={id} label={label} keyName={keyName} hint={hint}>
       <Input
         id={id}
         value={str}
@@ -62,6 +70,7 @@ export function TextField({
 export function NumberField({
   id,
   label,
+  keyName,
   hint,
   value,
   placeholder,
@@ -73,6 +82,7 @@ export function NumberField({
 }: {
   id: string;
   label: string;
+  keyName?: string;
   hint?: string;
   value: unknown;
   placeholder?: string;
@@ -84,7 +94,7 @@ export function NumberField({
 }) {
   const str = value === undefined || value === null ? "" : String(value);
   return (
-    <FieldWrapper id={id} label={label} hint={hint}>
+    <FieldWrapper id={id} label={label} keyName={keyName} hint={hint}>
       <Input
         id={id}
         type="number"
@@ -93,7 +103,7 @@ export function NumberField({
         step={step ?? (integer ? 1 : "any")}
         value={str}
         placeholder={placeholder}
-        className="font-mono text-xs"
+        className="font-mono text-xs tabular-nums"
         onChange={(e) => {
           const raw = e.target.value.trim();
           if (raw === "") return onChange(undefined);
@@ -108,14 +118,16 @@ export function NumberField({
 export function SelectField({
   id,
   label,
+  keyName,
   hint,
   value,
   options,
-  placeholder = "(Por defecto)",
+  placeholder = "Por defecto",
   onChange,
 }: {
   id: string;
   label: string;
+  keyName?: string;
   hint?: string;
   value: unknown;
   options: Array<{ value: string; label: string }>;
@@ -124,7 +136,7 @@ export function SelectField({
 }) {
   const str = value === undefined || value === null ? "" : String(value);
   return (
-    <FieldWrapper id={id} label={label} hint={hint}>
+    <FieldWrapper id={id} label={label} keyName={keyName} hint={hint}>
       <Select
         id={id}
         value={str}
@@ -145,26 +157,36 @@ export function SelectField({
 export function SwitchField({
   id,
   label,
+  keyName,
   hint,
   checked,
   onChange,
 }: {
   id: string;
   label: string;
+  keyName?: string;
   hint?: string;
   checked: boolean;
   onChange: (val: boolean | undefined) => void;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-muted/25 px-3 py-2.5">
-      <div className="space-y-0.5">
-        <Label htmlFor={id} className="cursor-pointer">
-          {label}
-        </Label>
-        {hint && <p className="text-[11px] leading-snug text-muted-foreground">{hint}</p>}
+    <div className="flex items-start justify-between gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-secondary/40">
+      <div className="min-w-0 space-y-0.5">
+        <div className="flex flex-wrap items-baseline gap-1.5">
+          <Label htmlFor={id} className="cursor-pointer">
+            {label}
+          </Label>
+          {keyName && (
+            <span className="font-mono text-[10px] text-muted-foreground/55">
+              {keyName}
+            </span>
+          )}
+        </div>
+        {hint && <p className="text-[11px] leading-snug text-muted-foreground/80">{hint}</p>}
       </div>
       <Switch
         id={id}
+        className="mt-0.5"
         checked={checked}
         onCheckedChange={(next) => onChange(next ? true : undefined)}
       />
@@ -174,11 +196,11 @@ export function SwitchField({
 
 export function SectionTitle({ title, description }: { title: string; description?: string }) {
   return (
-    <div className="border-b border-border/70 pb-2">
-      <h3 className="text-xs font-semibold uppercase tracking-wider text-primary/90">
-        {title}
-      </h3>
-      {description && <p className="mt-0.5 text-[11px] text-muted-foreground">{description}</p>}
+    <div className="border-b border-border/50 pb-2">
+      <h3 className="text-xs font-medium text-foreground">{title}</h3>
+      {description && (
+        <p className="mt-0.5 text-[11px] text-muted-foreground/80">{description}</p>
+      )}
     </div>
   );
 }

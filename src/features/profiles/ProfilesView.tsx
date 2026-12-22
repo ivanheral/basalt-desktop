@@ -11,7 +11,6 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -22,11 +21,13 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useI18n } from "@/i18n/useI18n";
 import { pickFile, pickSavePath } from "@/lib/tauri";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { ProfileRecord } from "@/types/config";
 
 export function ProfilesView() {
+  const { t } = useI18n();
   const profiles = useBasaltStore((s) => s.profiles);
   const activeId = useBasaltStore((s) => s.settings.activeProfileId);
   const applyProfile = useBasaltStore((s) => s.applyProfile);
@@ -91,24 +92,24 @@ export function ProfilesView() {
     <div className="space-y-5">
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
-          <div className="space-y-1">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <FolderKanban className="h-4 w-4 text-primary" />
-              Guardar configuración actual como perfil
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <FolderKanban className="h-3.5 w-3.5 text-muted-foreground" />
+              {t.profiles.createTitle}
             </CardTitle>
-            <CardDescription>
-              Crea presets reutilizables (p.ej. &quot;Coding 128K&quot;, &quot;Bajo VRAM&quot;, &quot;Multi-GPU&quot;) e impórtalos o expórtalos en JSON.
+            <CardDescription className="mt-1">
+              {t.profiles.createDesc}
             </CardDescription>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => void handleImport()}>
+          <div className="flex flex-wrap gap-1.5">
+            <Button variant="ghost" size="sm" onClick={() => void handleImport()}>
               <Upload className="h-3.5 w-3.5" />
-              Importar .json
+              {t.profiles.importBtn}
             </Button>
             {activeId && (
               <Button variant="secondary" size="sm" onClick={() => void saveCurrentToActiveProfile()}>
                 <Save className="h-3.5 w-3.5" />
-                Guardar cambios al activo
+                {t.profiles.updateActive}
               </Button>
             )}
           </div>
@@ -116,27 +117,27 @@ export function ProfilesView() {
         <CardContent>
           <form onSubmit={(e) => void handleCreate(e)} className="grid gap-3 md:grid-cols-5">
             <div className="space-y-1.5 md:col-span-2">
-              <Label htmlFor="profile-new-name">Nombre del perfil</Label>
+              <Label htmlFor="profile-new-name">{t.profiles.nameLabel}</Label>
               <Input
                 id="profile-new-name"
-                placeholder="Ej. Coding Qwen4 256K"
+                placeholder={t.extra.profilesNamePh}
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
               />
             </div>
             <div className="space-y-1.5 md:col-span-2">
-              <Label htmlFor="profile-new-desc">Descripción</Label>
+              <Label htmlFor="profile-new-desc">{t.profiles.descLabel}</Label>
               <Input
                 id="profile-new-desc"
-                placeholder="Notas breves de hardware o caso de uso"
+                placeholder={t.extra.profilesDescPh}
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
               />
             </div>
             <div className="flex items-end">
               <Button type="submit" className="w-full" disabled={!newName.trim()}>
-                <Plus className="h-4 w-4" />
-                Crear perfil
+                <Plus className="h-3.5 w-3.5" />
+                {t.profiles.createBtn}
               </Button>
             </div>
           </form>
@@ -146,19 +147,19 @@ export function ProfilesView() {
       <div className="flex items-center justify-between gap-3">
         <Input
           className="max-w-xs"
-          placeholder="Buscar perfil…"
+          placeholder={t.profiles.searchPlaceholder}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        <span className="font-mono text-xs text-muted-foreground">
-          {filtered.length} perfiles
+        <span className="font-mono text-xs text-muted-foreground tabular-nums">
+          {filtered.length} {filtered.length === 1 ? t.extra.profilesSingular : t.extra.profilesPlural}
         </span>
       </div>
 
       {filtered.length === 0 ? (
         <Card>
-          <CardContent className="p-8 text-center text-sm text-muted-foreground">
-            No hay perfiles que coincidan con el filtro.
+          <CardContent className="py-10 text-center text-xs text-muted-foreground">
+            {t.extra.profilesEmpty}
           </CardContent>
         </Card>
       ) : (
@@ -168,12 +169,19 @@ export function ProfilesView() {
             const firstModel = profile.config.models?.[0];
             const modelCount = profile.config.models?.length ?? 0;
 
+            const metaParts = [
+              `${modelCount} ${modelCount === 1 ? "modelo" : "modelos"}`,
+              firstModel?.kv ? `kv:${String(firstModel.kv)}` : null,
+              firstModel?.["max-context"] ? `ctx:${String(firstModel["max-context"])}` : null,
+              firstModel?.gpu !== undefined ? `gpu:${String(firstModel.gpu)}` : null,
+            ].filter(Boolean);
+
             return (
               <Card
                 key={profile.id}
-                className={isActive ? "border-primary/60 bg-card" : "hover:border-border/80"}
+                className={isActive ? "border-foreground/30 bg-card" : "hover:border-border"}
               >
-                <CardHeader className="space-y-2 pb-3">
+                <CardHeader className="space-y-1.5 pb-3">
                   <div className="flex items-start justify-between gap-2">
                     {renamingId === profile.id ? (
                       <div className="flex flex-1 gap-1.5">
@@ -185,81 +193,70 @@ export function ProfilesView() {
                             if (e.key === "Escape") setRenamingId(null);
                           }}
                           autoFocus
-                          className="h-8 text-xs"
+                          className="h-7.5 text-xs"
                         />
                         <Button
                           size="icon"
                           variant="secondary"
-                          className="h-8 w-8 shrink-0"
+                          className="h-7.5 w-7.5 shrink-0"
                           onClick={() => void handleCommitRename(profile.id)}
                         >
                           <Check className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     ) : (
-                      <CardTitle className="flex items-center gap-1.5 text-sm">
+                      <CardTitle className="flex items-center gap-1.5 text-xs font-medium">
                         {profile.favorite && (
-                          <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                          <Star className="h-3 w-3 shrink-0 fill-brand/85 text-brand/85" />
                         )}
-                        <span>{profile.name}</span>
+                        <span className="truncate">{profile.name}</span>
+                        {isActive && (
+                          <span className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-success" title="Perfil activo" />
+                        )}
                       </CardTitle>
                     )}
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void toggleFavoriteProfile(profile.id)}
-                        className="cursor-pointer rounded p-1 text-muted-foreground hover:text-amber-400"
-                        title={profile.favorite ? "Quitar de favoritos" : "Añadir a favoritos"}
-                        aria-label={profile.favorite ? "Quitar de favoritos" : "Añadir a favoritos"}
-                      >
-                        <Star
-                          className={`h-3.5 w-3.5 ${
-                            profile.favorite ? "fill-amber-400 text-amber-400" : ""
-                          }`}
-                        />
-                      </button>
-                      {isActive && <Badge variant="default">Activo</Badge>}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void toggleFavoriteProfile(profile.id)}
+                      className="cursor-pointer rounded p-0.5 text-muted-foreground/70 transition-colors hover:text-brand"
+                      title={profile.favorite ? "Quitar de favoritos" : "Añadir a favoritos"}
+                      aria-label={profile.favorite ? "Quitar de favoritos" : "Añadir a favoritos"}
+                    >
+                      <Star
+                        className={`h-3.5 w-3.5 ${
+                          profile.favorite ? "fill-brand/85 text-brand/85" : ""
+                        }`}
+                      />
+                    </button>
                   </div>
-                  <CardDescription className="line-clamp-2 text-xs">
+                  <CardDescription className="line-clamp-2 text-[11px]">
                     {profile.description || "Sin descripción."}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
-                    <Badge variant="outline">
-                      {modelCount} {modelCount === 1 ? "modelo" : "modelos"}
-                    </Badge>
-                    {firstModel?.kv && <Badge variant="outline">kv:{String(firstModel.kv)}</Badge>}
-                    {firstModel?.["max-context"] && (
-                      <Badge variant="outline">ctx:{String(firstModel["max-context"])}</Badge>
-                    )}
-                    {firstModel?.gpu !== undefined && (
-                      <Badge variant="outline">gpu:{String(firstModel.gpu)}</Badge>
-                    )}
-                    {profile.executable && (
-                      <Badge variant="secondary" title={profile.executable}>
-                        bin:{profile.executable.split(/[\\/]/).slice(-3, -1).join("/")}
-                      </Badge>
-                    )}
-                  </div>
+                  <p className="truncate font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {metaParts.join(" · ")}
+                    {profile.executable
+                      ? ` · bin:${profile.executable.split(/[\\/]/).slice(-3, -1).join("/")}`
+                      : ""}
+                  </p>
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <div className="flex items-center gap-1 border-t border-border/50 pt-3">
                     <Button
                       size="sm"
-                      variant={isActive ? "secondary" : "default"}
-                      className="flex-1"
+                      variant={isActive ? "ghost" : "secondary"}
+                      className="flex-1 justify-center"
                       onClick={() => {
                         applyProfile(profile);
                         setActiveSection("configurator");
                       }}
                     >
-                      Cargar
+                      {isActive ? t.profiles.editBtn : t.profiles.loadBtn}
                     </Button>
                     <Button
                       size="icon"
-                      variant="outline"
-                      className="h-8 w-8"
+                      variant="ghost"
+                      className="h-7.5 w-7.5"
                       title="Renombrar"
                       onClick={() => {
                         setRenamingId(profile.id);
@@ -270,8 +267,8 @@ export function ProfilesView() {
                     </Button>
                     <Button
                       size="icon"
-                      variant="outline"
-                      className="h-8 w-8"
+                      variant="ghost"
+                      className="h-7.5 w-7.5"
                       title="Duplicar"
                       onClick={() => void duplicateProfile(profile.id)}
                     >
@@ -279,8 +276,8 @@ export function ProfilesView() {
                     </Button>
                     <Button
                       size="icon"
-                      variant="outline"
-                      className="h-8 w-8"
+                      variant="ghost"
+                      className="h-7.5 w-7.5"
                       title="Exportar .json"
                       onClick={() => void handleExport(profile)}
                     >
@@ -288,8 +285,8 @@ export function ProfilesView() {
                     </Button>
                     <Button
                       size="icon"
-                      variant="outline"
-                      className="h-8 w-8 text-destructive hover:bg-destructive/15"
+                      variant="ghost"
+                      className="h-7.5 w-7.5 text-muted-foreground hover:text-destructive"
                       title="Eliminar"
                       onClick={() => void deleteProfile(profile.id)}
                     >

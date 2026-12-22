@@ -25,10 +25,12 @@ impl ServerStatus {
     }
 }
 
-/// Preferencias y rutas locales guardadas por Basalt GUI.
+/// Preferencias y rutas locales guardadas por Basalt Desktop.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
+    #[serde(default)]
+    pub install_root: String,
     #[serde(default)]
     pub basalt_executable: String,
     #[serde(default)]
@@ -39,6 +41,10 @@ pub struct AppSettings {
     pub probe_executable: String,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub setup_completed: bool,
+    #[serde(default)]
+    pub language: String,
     #[serde(default)]
     pub last_config_path: String,
     #[serde(default)]
@@ -52,11 +58,14 @@ fn default_true() -> bool {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            install_root: String::new(),
             basalt_executable: String::new(),
             models_dir: String::new(),
             python_path: String::new(),
             probe_executable: String::new(),
             minimize_to_tray: true,
+            setup_completed: false,
+            language: String::new(),
             last_config_path: String::new(),
             active_profile_id: None,
         }
@@ -212,15 +221,6 @@ fn default_host() -> String {
 
 fn default_port() -> u16 {
     8080
-}
-
-/// Vista previa exacta de la invocación CLI que ejecutará el backend.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CliPreview {
-    pub executable: String,
-    pub args: Vec<String>,
-    pub command_line: String,
 }
 
 /// Resultado de un chequeo individual de `basalt doctor`.

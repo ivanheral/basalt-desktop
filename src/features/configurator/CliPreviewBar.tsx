@@ -1,11 +1,10 @@
 import { Check, Copy, Terminal } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { buildCliCommandPreview } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 
-/** Barra sincronizada con el comando CLI exacto que ejecutará el backend Rust. */
+/** Barra minimalista con el comando CLI exacto que ejecutará el backend Rust. */
 export function CliPreviewBar() {
   const settings = useBasaltStore((s) => s.settings);
   const runtimeConfigPath = useBasaltStore((s) => s.runtimeConfigPath);
@@ -27,23 +26,28 @@ export function CliPreviewBar() {
   };
 
   return (
-    <div className="rounded-lg border border-border bg-card p-3">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Terminal className="h-3.5 w-3.5 text-primary" />
-          <span className="text-xs font-medium">Vista previa CLI exacta</span>
-          {preview.error && <Badge variant="destructive">Error de comillas</Badge>}
-        </div>
-        <Button size="sm" variant="outline" onClick={() => void handleCopy()}>
-          {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
-          Copiar comando
+    <div className="space-y-1.5 border-t border-border/60 pt-4">
+      <div className="flex items-center gap-2 rounded-lg bg-card px-3 py-2 ring-1 ring-border/70">
+        <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs text-foreground/85">
+          {preview.commandLine}
+        </code>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 shrink-0 px-2"
+          onClick={() => void handleCopy()}
+        >
+          {copied ? (
+            <Check className="h-3.5 w-3.5 text-success" />
+          ) : (
+            <Copy className="h-3.5 w-3.5" />
+          )}
+          Copiar
         </Button>
       </div>
-      <div className="overflow-x-auto rounded-md border border-border bg-[#07090c] px-3 py-2 font-mono text-xs text-emerald-300">
-        {preview.commandLine}
-      </div>
       {preview.error && (
-        <p className="mt-1.5 text-xs text-destructive">{preview.error}</p>
+        <p className="px-1 text-xs text-destructive">{preview.error}</p>
       )}
     </div>
   );

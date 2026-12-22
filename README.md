@@ -1,272 +1,330 @@
 <div align="center">
 
-<img src="public/basalt-gui.svg" alt="Logotipo de Basalt GUI" width="84" height="84" />
+<img src="public/basalt-desktop.svg" alt="Basalt Desktop logo" width="88" height="88" />
 
-# Basalt GUI
+# Basalt Desktop
 
-**Interfaz gráfica de escritorio open-source y multiplataforma para configurar, descargar modelos, diagnosticar, lanzar y monitorizar el motor de inferencia local [Basalt](https://github.com/jesdga95/basalt).**
+**Open-source, cross-platform desktop control center for configuring, updating, chatting with, and monitoring the local [Basalt](https://github.com/jesdga95/basalt) LLM inference engine.**
 
-*Local LLM Server Manager · NVIDIA Blackwell · CUDA 13 · `basalt_config.json` v2 · Hugging Face `.basalt` Downloader · AI Coding Agents Launcher*
+*Local LLM Server Manager · NVIDIA Blackwell · CUDA 13 · `basalt_config.json` v2 · Live Chat (`tok/s` & `prefill`) · Hugging Face `.basalt` Downloader · AI Coding Agents Launcher*
 
-[![CI](https://github.com/ivanheral/basalt-gui/actions/workflows/ci.yml/badge.svg)](https://github.com/ivanheral/basalt-gui/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/ivanheral/basalt-gui?include_prereleases&sort=semver)](https://github.com/ivanheral/basalt-gui/releases/latest)
+[English](#-what-is-basalt-desktop) · [Español](#-resumen-en-español)
+
+[![CI](https://github.com/ivanheral/basalt-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/ivanheral/basalt-desktop/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ivanheral/basalt-desktop?include_prereleases&sort=semver)](https://github.com/ivanheral/basalt-desktop/releases/latest)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
 [![Rust](https://img.shields.io/badge/Backend-Rust-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![React 19](https://img.shields.io/badge/Frontend-React%2019-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind%20CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![Plataformas](https://img.shields.io/badge/SO-Windows%20%7C%20Linux%20%7C%20macOS-4b5563)](#-instalación)
-[![Licencia MIT](https://img.shields.io/badge/Licencia-MIT-green.svg)](LICENSE)
+[![OS](https://img.shields.io/badge/OS-Windows%20%7C%20Linux%20%7C%20macOS-4b5563)](#-installation)
+[![Languages](https://img.shields.io/badge/Languages-7-orange)](#-10-multi-language-support-7-languages)
+[![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 </div>
 
 ---
 
-## Tabla de contenidos
+## Table of Contents
 
-- [¿Qué es Basalt GUI?](#-qué-es-basalt-gui)
-- [¿Por qué usar Basalt GUI?](#-por-qué-usar-basalt-gui)
-- [Características principales](#-características-principales)
-- [Capturas de pantalla](#-capturas-de-pantalla)
-- [Requisitos](#-requisitos)
-- [Instalación](#-instalación)
-- [Guía rápida de uso](#-guía-rápida-de-uso)
-- [Arquitectura técnica](#-arquitectura-técnica)
-- [Seguridad y buenas prácticas](#-seguridad-y-buenas-prácticas)
-- [Desarrollo local y validación](#-desarrollo-local-y-validación)
-- [CI/CD y publicación de releases](#-cicd-y-publicación-de-releases)
-- [Preguntas frecuentes (FAQ)](#-preguntas-frecuentes-faq)
-- [Contribuir](#-contribuir)
-- [Tags y Topics SEO](#-tags-y-topics-seo)
-- [Licencia](#-licencia)
-
----
-
-## ¿Qué es Basalt GUI?
-
-**Basalt GUI** es un launcher, configurador visual y monitor en tiempo real diseñado específicamente para **[Basalt](https://github.com/jesdga95/basalt)**, el motor de inferencia de modelos de lenguaje locales (LLMs) optimizado para arquitecturas **NVIDIA Blackwell** y **CUDA 13**.
-
-Basalt incluye de serie un servidor CLI (`basalt serve --config basalt_config.json`), utilidades de diagnóstico (`basalt doctor`) y una interfaz web que solo se abre *después* de arrancar el servidor. **Basalt GUI** cubre todo el flujo previo y operativo desde una única ventana nativa ligera:
-
-1. **Detecta** automáticamente dónde tienes instalado Basalt (incluso múltiples builds o forks en carpetas `basalt*`), tu entorno Python (`.venv`) y tus modelos `.basalt`.
-2. **Descarga** nuevos modelos `.basalt` directamente desde **Hugging Face** (con reanudación `.part` y progreso en tiempo real).
-3. **Configura** *cualquier* parámetro de `basalt_config.json` v2 y flags CLI adicionales antes de lanzar el servidor, con validación **Zod** en vivo.
-4. **Gestiona** perfiles y **★ Favoritos** en 1 clic (incluyendo binario específico por perfil).
-5. **Lanza, reinicia y detiene** el servidor limpiamente sin procesos zombis, con logs en streaming, healthcheck `/health` y bandeja del sistema.
-6. **Conecta y lanza** agentes de programación CLI instalados (**Claude Code**, **OpenCode**, **Hermes Agent**, **Codex CLI**, **Pi Agent**, **Qwen Code**, **Aider**, **Goose**) directamente contra tu instancia local de Basalt.
+- [What is Basalt Desktop?](#-what-is-basalt-desktop)
+- [Why Use Basalt Desktop?](#-why-use-basalt-desktop)
+- [Screenshots](#-screenshots)
+- [Full Feature Breakdown](#-full-feature-breakdown)
+- [Requirements](#-requirements)
+- [Installation](#-installation)
+- [Quick Start](#-quick-start)
+- [Architecture & Project Structure](#-architecture--project-structure)
+- [Security & Reliability](#-security--reliability)
+- [Local Development & Validation](#-local-development--validation)
+- [CI/CD & Releases](#-cicd--releases)
+- [FAQ](#-faq)
+- [Resumen en español](#-resumen-en-español)
+- [Contributing](#-contributing)
+- [Discovery Topics](#-discovery-topics)
+- [License](#-license)
 
 ---
 
-## ¿Por qué usar Basalt GUI?
+## What is Basalt Desktop?
 
-| Flujo manual habitual | Con Basalt GUI |
+**Basalt Desktop** is a native, lightweight desktop application built with **Tauri v2**, **Rust**, and **React 19** for **[Basalt](https://github.com/jesdga95/basalt)** — the local LLM inference engine optimized for **NVIDIA Blackwell** GPUs and **CUDA 13**.
+
+Basalt ships as a CLI server (`basalt serve --config basalt_config.json`) with diagnostics (`basalt doctor`) and a web UI that only becomes available *after* the engine is running. **Basalt Desktop** covers the entire lifecycle before, during, and after inference from a single dark-mode desktop interface:
+
+1. **Guides first-time setup** across Windows, Linux, and macOS with a 6-step wizard that prepares folders, detects GPUs, checks Python and CUDA 13 / `cuBLAS 13`, and suggests a starter profile.
+2. **Downloads `.basalt` packs** directly from Hugging Face in pure Rust with pause/resume support (no Python or `huggingface_hub` required).
+3. **Configures every parameter** of `basalt_config.json` v2 and extra CLI flags with real-time **GUI ↔ JSON ↔ CLI** sync and **Zod** validation.
+4. **Updates and restarts the Basalt engine** from GitHub Releases with automatic `bin/` backup and rollback while preserving user models and configs.
+5. **Chats live with the loaded model** through a CORS-free Rust SSE stream showing **decode `tok/s`**, **prefill `tok/s`**, **TTFT**, token usage, cache hits, and collapsible thinking blocks.
+6. **Manages processes, logs, profiles, and coding agents** (Claude Code, OpenCode, Hermes Agent, Codex CLI, Pi Agent, Qwen Code, Aider, Goose) with zero zombie processes and a localized system tray.
+
+---
+
+## Why Use Basalt Desktop?
+
+| Manual CLI Workflow | With Basalt Desktop |
 | --- | --- |
-| Editar archivos `basalt_config*.json` a mano y descubrir errores solo al arrancar | Formulario visual + editor JSON con resaltado y validación **Zod** en tiempo real |
-| Mantener múltiples scripts `.bat` / `.sh` por modelo o versión de binario | **★ Favoritos** en la barra superior con `executable` opcional por perfil |
-| Ejecutar comandos `huggingface_hub` o scripts Python para bajar packs | Pestaña **Modelos HF** nativa en Rust con catálogo oficial, pausa y reanudación `Range` |
-| Cerrar procesos huérfanos (`basalt.exe`, Python, `basalt-vision`) manualmente | Limpieza garantizada del árbol de procesos (**Windows Job Object** / **Unix process group**) |
-| Configurar variables de entorno a mano para Claude Code, OpenCode o Hermes | Pestaña **Agentes** que detecta los CLIs instalados y los abre en terminal listos para usar |
+| Hand-editing `basalt_config*.json` and discovering mistakes on startup | Visual form + highlighted JSON v2 editor + live **Zod** validation |
+| Guessing whether Python, drivers, or `cuBLAS 13` are missing | Built-in **6-step Setup Wizard** + `nvidia-smi` detector + `basalt doctor --json` |
+| Maintaining separate `.bat` / `.sh` scripts per model or engine fork | **★ Favorites** bar with optional per-profile `executable` binary override |
+| Manually downloading & extracting new `jesdga95/basalt` releases | One-click **Update & Restart** button with backup/rollback and user-data protection |
+| Running Python scripts to fetch multi-GB `.basalt` packs | Native Rust **HF Models** downloader with `.part` HTTP `Range` resume |
+| Writing curl commands or fighting browser CORS to benchmark `tok/s` | Built-in **Chat** tab powered by Rust SSE streaming with live `tok/s` & `prefill` telemetry |
+| Killing orphaned `basalt.exe` / Python / `basalt-vision` processes | Automatic process-tree cleanup (**Windows Job Object** / **Unix process group**) |
+| Configuring env vars by hand for coding CLIs | **Agents** tab launches installed CLIs pointed at Basalt without touching global configs |
 
 ---
 
-## Características principales
+## Screenshots
 
-### 1. Entorno, autodetección y diagnóstico (`basalt doctor`)
-- **Autodetección inteligente:** busca `basalt` / `basalt.exe` en `PATH` y rutas habituales (`~/basalt`, `~/basalt-*`, `*/bin`, `C:\basalt\bin`, `/usr/local/bin`, `/opt/basalt/bin`), junto con `models/`, `.venv` y `basalt-probe` opcional.
-- **Cambio rápido entre binarios:** si tienes varias builds de Basalt instaladas (por ejemplo distintas versiones para distintos packs), puedes alternar entre ellas en 1 clic.
-- **Diagnóstico integrado (`basalt doctor --json`):** parsea el esquema JSON oficial (`schema: 1`) —con fallback automático a salida de texto para builds antiguas— y muestra tarjetas visuales para GPU/arquitectura Blackwell, VRAM, driver NVIDIA, CUDA 13 / `cublas64_13.dll` (`libcublas.so.13`), Python, RAM disponible, espacio en disco y los mensajes de solución exactos del binario.
-- **Herramientas extra:** auto-tuning opcional de CPU con **`basalt-probe`** (rellena `--pool-workers` automáticamente), validación real mediante **`basalt config check FILE --json`** y consulta de flags soportados con **`basalt --list-flags`**.
+> Captured directly from the production frontend build (`vite preview`, English UI at `1440×900`). Views that inspect local binaries, Hugging Face APIs, or saved profiles populate automatically inside the Tauri desktop runtime.
 
-### 2. Configurador total (GUI ↔ JSON ↔ CLI)
-Sincronización bidireccional en tiempo real entre tres vistas (**Formulario**, **Dividida** o **JSON v2**):
-- **Modelos (multi-modelo):** selector de archivos `.basalt` escaneados en tu carpeta de modelos o explorador de disco, `alias`, `max-context` con presets rápidos (`8K` a `1M`), `gpu`, `gpu-mode` (`peer`, `split`, `pool`), `gpu-share`, `kv` (`fp16`, `fp8`, `int8`, `nvfp4`, `k8v4`, `k8v5`, `f32`), `kv-pool`, `kv-resident`, `max-running` (1–64), `vision`, `media-cache`, `fit-max-tokens`, `grammar`, `idle-unload`, `idle-sleep` y `min-free-vram-mib`.
-- **Hardware y MoE:** `pool-workers` (con botón rápido `basalt-probe`), `pool-affinity` (`auto`, `p-cores`, `all`), offload de expertos MoE a RAM (`resident-experts`, `resident-budget-gib`, `mmap-experts`, `resident-cpu-experts`, `peer-exclusive`), reservas VRAM/RAM/peer, tabla n-gram (`ple-io`, `ple-row-cache`), prefill, swaps adaptativos, speculative/draft decoding (`spec`, `drafter`, `suffix-draft`, `mtp-window`, `relaxed-drafting`), `expert-profile-save` y caché de conversaciones en disco.
-- **Servidor y API:** `host`, `port`, `web-host`/`web-port`, `health-loading` (`200`/`503`), `max-loaded-models`, `max-queue`, `queue-timeout`, `stall-seconds`, `max-payload-mib`, `cors-origin`, `allowed-host`, `session-headers`, `totals-file`, `more-samplers`, `gbnf-grammar`, `open`, `lazy`, `debug` y `request-lines`.
-- **Muestreo y Thinking:** `reasoning-effort`, `reasoning-budget-tokens`, `reasoning-wrap-up`, `thinking-loop-tokens`, `thinking-max-codeblocks`, `answer-room`, `script-filter`, `force-call-on-reopen`, parámetros de muestreo por defecto (`temperature`, `thinking-temperature`, `top-p`, `top-k`, `min-p`, penalties, `seed`) y samplers extendidos (`tfs`, `typical`, `top-a`, `xtc-*`, `dynatemp-*`, `smoothing-*`).
-- **Avanzado / Custom (extensibilidad total):**
-  - Editor clave-valor para añadir campos JSON arbitrarios (`string`, `number`, `boolean`, `json`) en `engine`, `server`, `models[i]` o la raíz gracias al esquema **Zod `.passthrough()`**.
-  - Campo de **Argumentos CLI adicionales** (`--flag valor`) con atajos rápidos (`--api-key`, `--api-key-file`, `--debug`, `--stats`, `--reproducible`, `--decode-timing`, `--trace-ring`) para soportar al instante futuras versiones de Basalt sin actualizar la GUI.
-- **Editor `basalt_config.json` v2:** resaltado léxico ligero sin dependencias pesadas, números de línea, soporte de comentarios `//`, validación Zod en vivo, formateo, apertura, guardado y copiado.
-- **Vista previa CLI exacta:** muestra y copia el comando exacto que ejecutará el backend Rust.
-
-### 3. Instalador nativo de modelos `.basalt` (Hugging Face)
-- **Catálogo curado integrado** con los repositorios de la documentación oficial de Basalt (`Qwen4-35B-A3B`, `Qwen3.8-Flash-Next`, `Qwen3.8-27B`, `Qwen3.6-35B-A3B`, `Gemma-4`, `DeepSeek-V4.1-Flash`, `Mistral-5-Nano`, `Hy4-flash`, `Inkling-2-Mini`, `ERNIE-5.5-Flash`).
-- **Búsqueda en Hugging Face API** y lectura directa por `usuario/repositorio` o URL completa.
-- **Sin dependencias de Python:** implementado 100% en Rust con `reqwest` + `rustls-tls` (sin OpenSSL) y cliente HTTP compartido.
-- **Descargas grandes fiables (15–35+ GiB):** escritura con `BufWriter` de 256 KiB, archivo temporal `.part`, **pausa y reanudación por HTTP `Range`**, indicador de velocidad `MB/s` y porcentaje en tiempo real, detección de packs ya instalados y botón **Usar en Configurador**.
-- **Soporte de repos privados/gated:** HF Token opcional que vive únicamente en memoria durante la sesión.
-
-### 4. Lanzador de agentes de programación (Agentes)
-- Detecta automáticamente en `PATH` y rutas habituales (`~/.local/bin`, `%APPDATA%\npm`, `~/.pi/agent/bin`, `%LOCALAPPDATA%\hermes\bin`, `/opt/homebrew/bin`, etc.) **Claude Code**, **OpenCode**, **Hermes Agent**, **Codex CLI**, **Pi Agent**, **Qwen Code**, **Aider** y **Goose**.
-- Abre el agente seleccionado en una nueva terminal apuntando al endpoint (`/v1` OpenAI o raíz Anthropic), modelo y contexto activos de Basalt **sin modificar tus archivos de configuración globales**.
-- Permite elegir carpeta de proyecto, muestra el estado `Online`/`Offline` del servidor y ofrece vista previa copiable del comando (enmascarando tokens/API keys).
-
-### 5. Perfiles (presets) y ★ Favoritos
-- CRUD completo: crear, guardar cambios, duplicar, renombrar, eliminar, buscar, importar (acepta perfil completo o `basalt_config.json` v2 crudo) y exportar `.json`.
-- Incluye presets iniciales: **`Coding 128K`**, **`Bajo VRAM`** y **`Multi-GPU`**.
-- **★ Favoritos en la barra superior:** fija tus combinaciones habituales y asocia un binario `executable` opcional a cada perfil para alternar entre modelos y versiones de Basalt en 1 clic.
-
-### 6. Ciclo de vida, monitorización en vivo y System Tray
-- Controles persistentes **Lanzar**, **Reiniciar** y **Detener** en la cabecera.
-- Streaming en tiempo real de `stdout` y `stderr` con limpieza de códigos ANSI, buffer circular de 5.000 líneas, auto-scroll pausable, filtros por texto/nivel/stream, limpiar y exportar logs.
-- Polling ligero a `GET /health` mostrando `Detenido`, `Iniciando`, `Cargando pesos (%)`, `Listo`, `Error` y badge **`Externo · Listo`** si ya había un servidor Basalt iniciado fuera de la GUI.
-- Accesos rápidos para abrir el dashboard web de Basalt, `/docs` (Swagger/OpenAPI) y copiar la URL base `/v1`.
-- **Bandeja del sistema (System Tray):** minimizar a la bandeja manteniendo Basalt en ejecución y menú contextual (`Mostrar Basalt GUI`, `Detener servidor`, `Salir`).
-
----
-
-## Capturas de pantalla
-
-> Vistas renderizadas desde el frontend de producción (`vite preview`). Las pantallas dependientes del runtime nativo Tauri (**Modelos HF** y **Agentes**) muestran el catálogo y los binarios locales al ejecutar la app de escritorio.
-
-| Configurador GUI ↔ JSON v2 | Entorno y Doctor |
+| Configurator (Form ↔ JSON v2 ↔ CLI) | 6-Step Cross-Platform Setup Wizard |
 | --- | --- |
-| ![Configurador total de Basalt GUI](docs/screenshots/configurator.png) | ![Entorno y diagnóstico de Basalt GUI](docs/screenshots/diagnostics.png) |
+| ![Basalt Desktop Configurator](docs/screenshots/configurator.png) | ![Basalt Desktop Setup Wizard](docs/screenshots/setup-wizard.png) |
 
-| Monitor y Logs en vivo |
-| --- |
-| ![Monitor y consola de logs de Basalt GUI](docs/screenshots/monitor.png) |
+| Live Chat (`tok/s`, `prefill` & `TTFT`) | Environment, Doctor & Engine Updater |
+| --- | --- |
+| ![Basalt Desktop Chat](docs/screenshots/chat.png) | ![Basalt Desktop Environment and Doctor](docs/screenshots/diagnostics.png) |
+
+| Live Monitor & Log Console | Profiles & ★ Favorites |
+| --- | --- |
+| ![Basalt Desktop Monitor and Logs](docs/screenshots/monitor.png) | ![Basalt Desktop Profiles](docs/screenshots/profiles.png) |
 
 ---
 
-## Requisitos
+## Full Feature Breakdown
 
-### Para ejecutar Basalt GUI
-- Una instalación local de **[Basalt](https://github.com/jesdga95/basalt)** (`basalt` / `basalt.exe`).
-- GPU NVIDIA compatible (ej. serie Blackwell RTX 50 / DGX Spark) y driver compatible con CUDA 13 (verificable desde **Entorno y Doctor**).
-- En Windows: WebView2 Runtime (incluido en Windows 11).
+### 1. Multi-Step Cross-Platform Setup Wizard
+Opens automatically on first launch (`!setupCompleted`) across **Windows, Linux, and macOS** — and can be re-opened anytime from **Environment & Doctor → Setup wizard**:
+1. **Welcome:** language selector, detected OS/architecture, CPU thread count, and runtime mode.
+2. **Paths & Workspace:** choose the base workspace directory (creates `models/` and `configs/` safely without overwriting existing files), inspect live free disk space on the target volume, pick `.basalt` models folder, `basalt` binary (with direct GitHub link if missing), Python `.venv`, and optional `basalt-probe`.
+3. **GPU & Hardware Detector:** real `nvidia-smi` inspection (GPU model, VRAM, driver, compute capability, **Blackwell `sm_100`/`sm_120`** compatibility, plus informative Apple Silicon / Metal detection on macOS), system RAM, free disk space, and automatic profile recommendation based on VRAM and GPU count.
+4. **Python & CUDA 13 Check:** verifies a working Python 3.10+ interpreter (skipping Windows Store stubs), NVIDIA driver CUDA level, `cublas64_13.dll` / `libcublas.so.13`, and `nvcc`; displays copyable OS-specific install commands, official download links, and one-click `basalt doctor`. *(Never installs privileged software silently.)*
+5. **Preferences & Starter Profile:** recommended starter preset, default host/port (warns on `0.0.0.0` without `--api-key`), minimize-to-tray toggle, pin-to-**★ Favorites**, and preview of detected coding agents.
+6. **Summary:** saves `installRoot` and `setupCompleted: true`, with a shortcut to jump straight to **HF Models** if you have not downloaded a `.basalt` model yet.
 
-### Para compilar desde el código fuente
-- **Node.js** 20+ y **npm** 10+
-- **Rust** estable (`rustup`) con Cargo, `rustfmt` y `clippy`
+### 2. Total Configurator (`Form ↔ JSON v2 ↔ CLI`)
+Real-time bidirectional sync between **Form**, **Split**, and **JSON v2** views:
+- **Models (multi-model):** pick scanned `.basalt` files or browse disk, `alias`, `max-context` presets (`8K`–`1M`), `gpu`, `gpu-mode` (`peer`, `split`, `pool`), `gpu-share`, `kv` (`fp16`, `fp8`, `int8`, `nvfp4`, `k8v4`, `k8v5`, `f32`), `kv-pool`, `kv-resident`, `max-running` (1–64), `vision`, `media-cache`, `fit-max-tokens`, `grammar`, `idle-unload`, `idle-sleep`, and `min-free-vram-mib`.
+- **Hardware & MoE:** `pool-workers` (with `basalt-probe` auto-tune button), `pool-affinity`, `expert-cache`, MoE offload (`resident-experts`, `resident-budget-gib`, `mmap-experts`, `resident-cpu-experts`, `peer-exclusive`), VRAM/RAM/peer reserves, n-gram table (`ple-io`, `ple-row-cache`), prefill chunking, adaptive swaps, speculative decoding (`spec`, `drafter`, `suffix-draft`, `mtp-window`, `relaxed-drafting`), `expert-profile-save`, and disk conversation cache.
+- **Server & API:** `host`, `port`, `web-host`/`web-port`, `health-loading` (`200`/`503`), `max-loaded-models`, `max-queue`, `queue-timeout`, `stall-seconds`, `max-payload-mib`, `cors-origin`, `allowed-host`, `session-headers`, `totals-file`, `more-samplers`, `gbnf-grammar`, `open`, `lazy`, `debug`, and `request-lines`.
+- **Sampling & Thinking:** `reasoning-effort`, `reasoning-budget-tokens`, `reasoning-wrap-up`, `thinking-loop-tokens`, `thinking-max-codeblocks`, `answer-room`, `script-filter`, `force-call-on-reopen`, default sampling (`temperature`, `thinking-temperature`, `top-p`, `top-k`, `min-p`, penalties, `seed`), and extended samplers (`tfs`, `typical`, `top-a`, `xtc-*`, `dynatemp-*`, `smoothing-*`).
+- **Advanced / Custom:** arbitrary key-value editor for `engine`, `server`, `models[i]`, or root powered by **Zod `.passthrough()`**, plus an **Extra CLI Arguments** field with quick chips (`--api-key`, `--api-key-file`, `--debug`, `--stats`, `--reproducible`, `--decode-timing`, `--trace-ring`).
+- **JSON v2 Editor:** lightweight syntax highlighter, line numbers, `//` comment stripping (matching Basalt), live Zod validation, format, open, save, and copy.
+- **CLI Preview Bar:** exact copyable `basalt serve` invocation generated locally with zero IPC latency.
+
+### 3. Live Chat with `tok/s` & `prefill` Telemetry
+- **CORS-free Rust SSE streaming:** sends `/v1/chat/completions` through `reqwest` (`rustls-tls`) in the Rust backend, supports `--api-key` automatically, allows instant cancellation, and measures timestamps with high-resolution `std::time::Instant`.
+- **Per-turn & live metrics strip:** **Decode (`tok/s`)**, **Prefill (`tok/s`)**, **TTFT (`ms`)**, **Tokens (`prompt → completion` + `cache` hits)**, and **Total duration**. Prefers exact server `timings` when Basalt reports them (`server` badge), falling back cleanly to SSE estimates (`~` prefix during streaming).
+- **Thinking & parameters:** collapsible **`reasoning_content`** blocks, adjustable `system prompt`, `temperature`, `top_p`, `max_tokens`, `reasoning_effort`, quick prompts, copy button, and persistent conversation history across tab switches.
+
+### 4. Native Hugging Face `.basalt` Downloader (`HF Models`)
+- **Curated catalog** matching Basalt's documented repositories (`Qwen4-35B-A3B`, `Qwen3.8-Flash-Next`, `Qwen3.8-27B`, `Qwen3.6-35B-A3B`, `Gemma-4`, `DeepSeek-V4.1-Flash`, `Mistral-5-Nano`, `Hy4-flash`, `Inkling-2-Mini`, `ERNIE-5.5-Flash`).
+- **Search & direct inspect** via Hugging Face API using `owner/repo` slugs or full URLs.
+- **Pure Rust & resumable:** `reqwest` + `rustls-tls` + shared 256 KiB `BufWriter`, temporary `.part` files, pause & resume via HTTP `Range`, live MB/s speed and percentage, installed detection, one-click **Use** in Configurator, and ephemeral in-memory HF Token for private/gated repos.
+
+### 5. AI Coding Agents Launcher (`Agents`)
+- Auto-detects **Claude Code**, **OpenCode**, **Hermes Agent**, **Codex CLI**, **Pi Agent**, **Qwen Code**, **Aider**, and **Goose** in `PATH` and standard user locations (`~/.local/bin`, `%APPDATA%\npm`, `~/.pi/agent/bin`, `%LOCALAPPDATA%\hermes\bin`, `/opt/homebrew/bin`, etc.).
+- Opens the chosen CLI in a new terminal pointed at Basalt's Anthropic root or OpenAI `/v1` endpoint, active model, and context **without modifying global agent config files**.
+- Generates uniquely named `.ps1` (with **UTF-8 BOM** for Windows PowerShell 5.1) / `.sh` scripts with strict quoting that **delete themselves right after loading env vars** so API keys/tokens never linger on disk, plus a masked command preview.
+
+### 6. Environment Auto-Detection & Diagnostics (`Environment & Doctor`)
+- Discovers `basalt` / `basalt.exe` across `PATH` and common directories (`~/basalt`, `~/basalt-*`, `*/bin`, `C:\basalt\bin`, `/usr/local/bin`, `/opt/basalt/bin`) while excluding both `basalt-gui` and `basalt-desktop` source folders, plus `.venv` Python, `models/`, and optional `basalt-probe`.
+- **Multi-build switcher:** switch between multiple local Basalt builds in one click.
+- **Integrated `basalt doctor --json`:** parses schema v1 (with automatic text fallback for legacy builds) into cards for GPUs/VRAM, driver/CUDA 13/cuBLAS, RAM, disk, and check messages.
+- **Extra tools:** `basalt-probe` CPU auto-tuner (fills `--pool-workers`), `basalt config check` (writes to internal `runtimeConfigPath` without overwriting external user files), and `basalt --list-flags`.
+
+### 7. One-Click Basalt Engine Updater
+- Checks `basalt --version` silently on startup (and on demand via **Check**) against `https://api.github.com/repos/jesdga95/basalt/releases/latest`.
+- When a newer version is available, a compact **Update vX.Y.Z** alert button appears in the top header alongside the full **Basalt Update** card in **Environment & Doctor**.
+- Downloads the official platform archive (`windows-x64.zip`, `windows-arm64.zip`, `linux-x64.tar.gz`, `linux-arm64.tar.gz`; opens the release page on macOS), verifies download size and `bin/basalt(.exe)` presence, extracts without shell using native `tar` (with PowerShell `Expand-Archive` fallback on Windows), creates a backup of `bin/` with **automatic rollback on error**, strictly skips `models/`, `.venv/`, `configs/`, `*.basalt`, `*.prof`, and `basalt_config*.json`, and **stops & restarts the server automatically** if it was running.
+
+### 8. Profiles (Presets) & ★ Favorites
+- Full CRUD: create, update active, duplicate, rename, delete, search, import (full profile or raw `basalt_config.json` v2), and export `.json`.
+- Ships with starter presets: **`Coding 128K`**, **`Bajo VRAM`**, and **`Multi-GPU`**.
+- **★ Favorites bar:** pin frequent presets to the header with optional per-profile `executable` binary override to switch models and engine builds in one click.
+
+### 9. Server Lifecycle, Live Monitor & System Tray
+- Persistent **Launch**, **Restart**, and **Stop** controls in the header.
+- Real-time ANSI-stripped `stdout`/`stderr` log stream (5,000-line ring buffer), pausable auto-scroll, text/level/stream filters, clear, and export.
+- Lightweight byte-safe HTTP/1.1 `GET /health` polling (handles chunked UTF-8 safely) showing `Stopped`, `Starting`, `Loading weights (%)`, `Ready`, `Error`, and **`External · Ready`** if an external Basalt instance is already listening.
+- Quick links to the web dashboard, `/docs` (OpenAPI), and copyable `/v1` base URL.
+- **System Tray:** optional minimize-to-tray keeping Basalt alive, with dynamically localized menu (`Show Basalt Desktop`, `Stop server`, `Quit`) and reactive status tooltip.
+
+### 10. Multi-Language Support (7 Languages)
+Auto-detects the OS language on first run and switches immediately from the **header**, **Setup Wizard**, or **Environment & Doctor** — updating the Rust **System Tray** in real time. Non-default locale chunks (`7.8–9.0 kB` each) are lazy-loaded on demand.
+
+| Code | Language | WiX (`.msi`) | NSIS (`.exe`) | App UI & Tray |
+| --- | --- | --- | --- | --- |
+| `es` | Español | `es-ES` | `Spanish` | Yes (default) |
+| `en` | English | `en-US` | `English` | Yes (lazy chunk) |
+| `fr` | Français | `fr-FR` | `French` | Yes (lazy chunk) |
+| `de` | Deutsch | `de-DE` | `German` | Yes (lazy chunk) |
+| `pt` | Português (BR) | `pt-BR` | `PortugueseBR` | Yes (lazy chunk) |
+| `ja` | 日本語 | `ja-JP` | `Japanese` | Yes (lazy chunk) |
+| `zh` | 简体中文 | `zh-CN` | `SimpChinese` | Yes (lazy chunk) |
+
+---
+
+## Requirements
+
+### Running Basalt Desktop
+- A local **[Basalt](https://github.com/jesdga95/basalt)** binary (`basalt` / `basalt.exe`).
+- A compatible NVIDIA GPU (e.g., Blackwell RTX 50 series / DGX Spark) and CUDA 13-capable driver (verifiable in the Setup Wizard and **Environment & Doctor**).
+- Python 3.10+ (for `basalt serve`; not needed for downloading `.basalt` models).
+- On Windows: WebView2 Runtime (preinstalled on Windows 11).
+
+### Building from Source
+- **Node.js** 20+ and **npm** 10+
+- **Rust** stable (`rustup`) with `cargo`, `rustfmt`, and `clippy`
 - **Windows:** Visual Studio Build Tools (C++)
 - **Linux (Ubuntu/Debian):** `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libgtk-3-dev`, `libssl-dev`, `patchelf`, `pkg-config`
 - **macOS:** Xcode Command Line Tools
 
 ---
 
-## Instalación
+## Installation
 
-Los instaladores nativos se generan automáticamente en GitHub Releases al publicar un tag `v*.*.*`:
+Native installers are published automatically to GitHub Releases on every `v*.*.*` tag:
 
-| Sistema operativo | Formatos | Notas |
+| Operating System | Formats | Notes |
 | --- | --- | --- |
-| **Windows (x64)** | `.msi` (`es-ES` / `en-US`) y `.exe` (NSIS) | El instalador NSIS instala en modo `currentUser` sin permisos de administrador |
-| **Linux (x64)** | `.AppImage` y `.deb` | Dependencias declaradas para WebKitGTK 4.1 y AppIndicator3 |
-| **macOS** | `.dmg` | Compatible desde macOS 11.0+ |
+| **Windows (x64)** | `.msi` (`es-ES`, `en-US`, `fr-FR`, `de-DE`, `pt-BR`, `ja-JP`, `zh-CN`) & `.exe` (NSIS) | NSIS uses `installMode: "both"` (choose current user / all users, install directory, and language selector across all 7 languages) |
+| **Linux (x64)** | `.AppImage` & `.deb` | Declares WebKitGTK 4.1 & AppIndicator3 dependencies; guided 6-step Setup Wizard runs on first launch |
+| **macOS** | `.dmg` | macOS 11.0+; guided 6-step Setup Wizard runs on first launch |
 
-Cada release incluye `SHA256SUMS.txt` para verificar la integridad de todos los artefactos.
-
----
-
-## Guía rápida de uso
-
-1. Abre **Basalt GUI** y ve a **Entorno y Doctor** para confirmar las rutas detectadas (o pulsa **Autodetectar**).
-2. Ejecuta **Ejecutar doctor** para comprobar GPU, CUDA 13 / cuBLAS, Python, RAM y disco.
-3. Si aún no tienes un pack `.basalt`, abre **Modelos HF**, elige un repositorio (o busca en Hugging Face) y descárgalo en tu carpeta de modelos.
-4. En **Configurador**, ajusta modelo, contexto, KV cache y hardware (o carga un perfil en **Perfiles** y márcalo con ★ para fijarlo arriba).
-5. Pulsa **Lanzar**: la app te lleva a **Monitor y Logs** con estado `/health` y salida en vivo.
-6. Cuando el servidor esté en **`Listo`**, abre **Agentes** (o el botón rápido *Detectar y lanzar agente*) para iniciar Claude Code, OpenCode, Hermes o Codex apuntando directamente a Basalt.
+Every release includes `SHA256SUMS.txt` for artifact integrity verification.
 
 ---
 
-## Arquitectura técnica
+## Quick Start
+
+1. Launch **Basalt Desktop** and complete the **6-step Setup Wizard** (pick workspace directory, inspect GPU/VRAM, check Python & CUDA 13, choose a starter profile).
+2. If you do not have a `.basalt` pack yet, open **HF Models**, select or search a repository, and download it into your models folder.
+3. Fine-tune context length, KV cache, MoE offload, or custom flags in **Configurator** (or pick a preset in **Profiles** and star it for the top bar).
+4. Click **Launch** — the app switches to **Monitor & Logs** showing live `/health` progress and logs.
+5. Once status hits **Ready**, test inference and `tok/s` / `prefill` in **Chat**, or open **Agents** to launch Claude Code, OpenCode, Hermes, Codex, or other coding CLIs directly against Basalt.
+
+---
+
+## Architecture & Project Structure
 
 ```mermaid
 flowchart LR
-    subgraph UI["Frontend (React 19 + TS + Tailwind v4)"]
-        Config["Configurador\nGUI ↔ JSON ↔ CLI"]
-        HF["Modelos HF"]
-        Agents["Agentes"]
-        Profiles["Perfiles y ★ Favoritos"]
-        Diag["Entorno y Doctor"]
-        Monitor["Monitor y Logs"]
-        Store["Zustand Slices\n+ Zod v2 (.passthrough)"]
+    subgraph UI["Frontend (React 19 + TS + Tailwind v4 · Lazy-Loaded)"]
+        Config["Configurator\nForm ↔ JSON ↔ CLI"]
+        Chat["Chat\ntok/s · prefill · TTFT"]
+        HF["HF Models"]
+        Agents["Agents"]
+        Profiles["Profiles & ★ Favorites"]
+        Diag["Environment & Doctor"]
+        Monitor["Monitor & Logs"]
+        Wizard["6-Step Setup Wizard"]
+        I18n["i18n (7 locales, lazy)"]
+        Store["Zustand Slices\nconfig · profile · server\nwizard · updater · chat"]
     end
 
-    subgraph Backend["Backend Rust (Tauri v2 · 36 comandos IPC)"]
-        CM["config_manager.rs\nAjustes, perfiles, JSON v2"]
+    subgraph Backend["Backend Rust (Tauri v2 · 42 IPC commands)"]
+        CM["config_manager.rs\nSettings, profiles, JSON v2"]
         PM["process_manager.rs\nserve, doctor, probe, Job Object / PGID"]
-        HC["healthcheck.rs\nHTTP/1.1 ligero (/health)"]
-        HFM["hf_manager.rs\nreqwest + rustls + BufWriter (.part)"]
-        AM["agents_manager.rs\nDetección y terminal segura"]
-        TR["tray.rs\nSystem Tray"]
+        SI["system_inspector.rs\nGPU, CUDA 13, Python, RAM, disk"]
+        CH["chat_manager.rs\nSSE streaming, tok/s & prefill"]
+        UP["updater.rs\nEngine updates, backup & restart"]
+        HFM["hf_manager.rs\nreqwest + rustls (.part resume)"]
+        AM["agents_manager.rs\nCLI detection & temp scripts"]
+        HC["healthcheck.rs\nByte-safe HTTP/1.1 (/health)"]
+        PL["platform.rs\nShared HTTP, loopback & I/O helpers"]
+        TR["tray.rs\nLocalized System Tray"]
     end
 
     Store <--> CM
     Store <--> PM
-    Store <--> HC
+    Store <--> SI
+    Store <--> UP
+    Chat <--> CH
     HF <--> HFM
     Agents <--> AM
+    Store <--> HC
     PM --> Basalt["basalt serve / doctor / probe"]
     HFM --> Hub["Hugging Face Hub API"]
+    UP --> GH["GitHub Releases (jesdga95/basalt)"]
+    CH --> Basalt
     AM --> CLIs["Claude / OpenCode / Hermes / Codex / Pi / Qwen / Aider / Goose"]
     PM --> TR
 ```
 
-### Estructura del repositorio
-
 ```text
-basalt-gui/
+basalt-desktop/
 ├── .github/
-│   ├── ISSUE_TEMPLATE/         # Plantillas bug_report.yml y feature_request.yml
-│   └── workflows/              # ci.yml (PR/push) y release.yml (tags v*.*.*)
-├── public/                     # Logotipo SVG
-├── src/                        # Frontend React 19 + TypeScript
+│   ├── ISSUE_TEMPLATE/         # bug_report.yml & feature_request.yml
+│   └── workflows/              # ci.yml & release.yml
+├── docs/screenshots/           # Captured UI screenshots (1440×900)
+├── public/basalt-desktop.svg   # Vector app logo
+├── src/                        # React 19 + TypeScript frontend
 │   ├── components/
-│   │   ├── layout/AppShell.tsx # Cabecera persistente, nav y barra ★ Favoritos
-│   │   └── ui/                 # Primitivos shadcn/ui (Radix + Tailwind v4)
+│   │   ├── layout/AppShell.tsx # Header, nav, language switcher, update button & ★ Favorites
+│   │   └── ui/                 # shadcn/ui primitives + reusable PathField
 │   ├── features/
-│   │   ├── agents/             # Detección y lanzamiento de agentes
-│   │   ├── configurator/       # 5 pestañas + JsonHighlightEditor + CliPreviewBar
-│   │   ├── diagnostics/        # Entorno, autodetección, doctor, probe y flags
-│   │   ├── models/             # Descargador nativo Hugging Face (.basalt)
-│   │   ├── monitor/            # Estado /health, accesos rápidos y logs en vivo
-│   │   └── profiles/           # CRUD, ★ Favoritos, importar y exportar .json
-│   ├── lib/                    # api Tauri, cn(), status.ts y useCopyFeedback.ts
-│   ├── schemas/                # Esquema Zod v2, comentarios // y tests
-│   ├── stores/                 # Zustand slices: config, profile, server y storeTypes
-│   └── types/                  # Contratos TypeScript alineados con Rust
-└── src-tauri/                  # Backend Rust (Tauri v2)
-    ├── capabilities/           # Permisos mínimos de seguridad Tauri v2
-    ├── icons/                  # PNG (32/128/256/512), ICO e ICNS
+│   │   ├── agents/             # Coding agents detection & terminal launcher
+│   │   ├── chat/               # Live SSE chat with tok/s, prefill, TTFT & reasoning
+│   │   ├── configurator/       # 5 tabs, JsonHighlightEditor & CliPreviewBar
+│   │   ├── diagnostics/        # Paths, language, updater, doctor, probe & flags
+│   │   ├── models/             # Native Hugging Face (.basalt) downloader
+│   │   ├── monitor/            # /health status, quick actions & ANSI-clean logs
+│   │   ├── profiles/           # CRUD, ★ Favorites, import/export .json
+│   │   └── setup/              # 6-step cross-platform Setup Wizard
+│   ├── i18n/                   # Spanish base + lazy-loaded en/fr/de/pt/ja/zh chunks
+│   ├── lib/                    # Tauri IPC wrappers, resolveActiveServer & helpers
+│   ├── schemas/                # Zod v2 schema (.passthrough), CLI tokenizer & tests
+│   ├── stores/                 # Zustand slices: config, profile, server, wizard, updater, chat
+│   └── types/                  # TypeScript contracts mirrored with Rust serde structs
+└── src-tauri/                  # Tauri v2 Rust backend
+    ├── capabilities/           # Minimal window permission manifest
+    ├── icons/                  # PNG, ICO & ICNS app icons
     └── src/
-        ├── commands/mod.rs     # 36 comandos IPC expuestos al frontend
-        ├── agents_manager.rs   # Detección multiplataforma y scripts escapados
-        ├── config_manager.rs   # Ajustes, autodetección, JSON v2 y perfiles (+ tests)
-        ├── healthcheck.rs      # Cliente HTTP/1.1 sin OpenSSL para /health
-        ├── hf_manager.rs       # Catálogo, búsqueda y descargas resumibles HF
-        ├── models.rs           # Structs serde compartidos
-        ├── process_manager.rs  # Ciclo de vida sin zombis, logs, doctor y probe (+ tests)
-        └── tray.rs             # Bandeja del sistema
+        ├── commands/mod.rs     # 42 IPC commands exposed to the frontend
+        ├── agents_manager.rs   # Cross-platform agent detection & self-cleaning scripts
+        ├── chat_manager.rs     # Rust SSE streaming + timings (+ chat_manager_tests.rs)
+        ├── config_manager.rs   # Settings, auto-detect, JSON v2, profiles (+ tests)
+        ├── healthcheck.rs      # Byte-safe HTTP/1.1 /health client (+ tests)
+        ├── hf_manager.rs       # HF catalog, search & resumable downloads (+ tests)
+        ├── models.rs           # Shared serde structs
+        ├── platform.rs         # Shared HTTP client, User-Agent, loopback, no-window & BufWriter
+        ├── process_manager.rs  # Zombie-free process lifecycle, doctor & probe (+ tests)
+        ├── system_inspector.rs # GPU, CUDA 13, Python, RAM & disk inspection (+ tests)
+        ├── tray.rs             # Dynamically localized System Tray (+ tests)
+        └── updater.rs          # Basalt engine release updater & rollback (+ tests)
 ```
 
 ---
 
-## Seguridad y buenas prácticas
+## Security & Reliability
 
-- **Cero secretos en JSON:** `api-key` y `api-key-file` están bloqueados tanto en la validación Zod del frontend como en `config_manager.rs`; úsalos únicamente como flags CLI en *Avanzado / Custom*.
-- **Token HF efímero:** el token opcional de Hugging Face solo se mantiene en memoria y no se guarda en disco ni en logs.
-- **Sin inyección de shell:** `basalt`, `basalt-probe` y `taskkill` se ejecutan directamente con argumentos vectorizados; los lanzadores de agentes generan scripts `.ps1`/`.sh` con escape estricto (`ps_quote`, `sh_quote`, `applescript_quote`).
-- **Prevención de *path traversal*:** validación estricta en IDs de perfiles, rutas remotas de Hugging Face y `owner/repo` (bloqueando `.` y `..`).
-- **CSP restrictiva:** la WebView solo permite conexiones locales (`127.0.0.1:*` y `localhost:*`); las descargas externas de Hugging Face ocurren en el backend Rust.
-- **Limpieza de procesos:** Windows **Job Object** (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) + `taskkill /T` y grupos de procesos Unix (`SIGTERM` → `SIGKILL`).
+- **No secrets in JSON:** `api-key` and `api-key-file` are rejected by both Zod validation and `config_manager.rs`; pass them only via CLI arguments.
+- **Ephemeral credentials:** HF tokens stay strictly in memory; agent launch scripts use unique UUID filenames, include UTF-8 BOM on Windows PowerShell 5.1, and delete themselves immediately after exporting env vars.
+- **No shell injection:** `basalt`, `basalt-probe`, `taskkill`, `nvidia-smi`, `python`, `nvcc`, and `tar` are spawned with vectorized arguments and no shell (and `CREATE_NO_WINDOW` on Windows).
+- **Path traversal & symlink protection:** strict validation on profile IDs, workspace paths, HF repo slugs/file paths, and updater staging copies (symlinks ignored, user `models/`/`.venv`/`configs`/`basalt_config*.json` skipped).
+- **Trusted update origins:** the engine updater only accepts downloads from `https://github.com/` and `https://objects.githubusercontent.com/`, verifies non-empty exact byte size and presence of `bin/basalt(.exe)`, and rolls back `bin/` on copy errors.
+- **Byte-safe chunked HTTP:** `healthcheck.rs` decodes `Transfer-Encoding: chunked` on raw bytes before UTF-8 conversion to prevent panics on split multi-byte characters.
+- **Restrictive CSP & zombie-free cleanup:** WebView allows only `127.0.0.1:*` / `localhost:*` connections; external network I/O stays in Rust. Child process trees are cleaned up via Windows Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) and Unix process groups (`SIGTERM` → `SIGKILL`).
 
 ---
 
-## Desarrollo local y validación
+## Local Development & Validation
 
 ```bash
-# Instalar dependencias de frontend
+# Install frontend dependencies
 npm ci
 
-# Vista previa web (modo navegador, degradación segura sin runtime Tauri)
+# Web preview (safe degradation outside Tauri runtime)
 npm run dev
 
-# Ejecutar aplicación de escritorio Tauri en modo desarrollo
+# Run the native Tauri desktop app in dev mode
 npm run tauri dev
 
-# Validaciones completas equivalentes a CI
+# Full validation suite matching CI
 npm run lint
 npm run typecheck
 npm test
@@ -275,67 +333,84 @@ cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 
-# Compilar instaladores nativos de tu sistema operativo
+# Build native installers for your OS
 npm run tauri build
-# Ejemplo explícito en Windows:
+# Explicit Windows example:
 npm run tauri build -- --bundles msi,nsis
 ```
 
 ---
 
-## CI/CD y publicación de releases
+## CI/CD & Releases
 
-- **`ci.yml`:** en cada `push` a `main` y `pull_request` ejecuta lint, typecheck, tests Vitest y build del frontend, además de `cargo fmt --check`, `cargo clippy -D warnings` y `cargo test` en `ubuntu-latest` y `windows-latest`.
-- **`release.yml`:** al publicar un tag `v*.*.*` (o `workflow_dispatch`) crea primero un **Draft Release** con notas automáticas, compila instaladores nativos con `tauri-apps/tauri-action@v0` en **Windows**, **Ubuntu 22.04** y **macOS**, y añade **`SHA256SUMS.txt`**.
-
----
-
-## Preguntas frecuentes (FAQ)
-
-<details>
-<summary><strong>¿Necesito tener Python o <code>huggingface_hub</code> para descargar modelos?</strong></summary>
-
-No. El descargador de **Modelos HF** está implementado directamente en Rust con `reqwest` + `rustls-tls`. Python solo es necesario para el propio servidor `basalt serve` (y Basalt GUI autodetecta tu `.venv`).
-</details>
-
-<details>
-<summary><strong>¿Puedo usar distintas versiones compiladas de Basalt según el modelo?</strong></summary>
-
-Sí. Guarda cada modelo como perfil/favorito y asigna su binario específico en `executable` (o alterna desde **Entorno y Doctor**). Al cambiar de **★ Favorito** se cambian modelo, configuración y binario automáticamente.
-</details>
-
-<details>
-<summary><strong>¿Qué ocurre si ya tenía un servidor Basalt ejecutándose en el puerto 8080?</strong></summary>
-
-Basalt GUI no lo detiene ni lo interfiere: **Monitor y Logs** muestra un badge **`Externo · Listo`** con la respuesta real de `/health` y el modelo cargado.
-</details>
-
-<details>
-<summary><strong>¿Por qué no aparece un flag nuevo que acaba de añadir Basalt?</strong></summary>
-
-En la pestaña **Avanzado / Custom** puedes añadir cualquier clave JSON arbitraria en `basalt_config.json` v2 o cualquier flag en **Argumentos CLI adicionales** sin esperar una actualización de la GUI.
-</details>
+- **`ci.yml`:** runs on every `push` to `main` and `pull_request` — frontend lint, typecheck, Vitest (`18` tests), Vite production build (`452.50 kB` initial JS chunk, code-split by tab and locale), plus `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (`41` tests) on `ubuntu-latest` and `windows-latest`.
+- **`release.yml`:** on `v*.*.*` tags (or manual dispatch), creates a **Draft Release** with generated notes, builds native installers via `tauri-apps/tauri-action@v0` across **Windows**, **Ubuntu 22.04**, and **macOS**, and uploads **`SHA256SUMS.txt`**.
 
 ---
 
-## Contribuir
+## FAQ
 
-Las contribuciones, reportes de errores y propuestas son bienvenidos. Consulta [CONTRIBUTING.md](CONTRIBUTING.md) y utiliza las plantillas en `.github/ISSUE_TEMPLATE/`.
+<details>
+<summary><strong>Does the "Update" button update Basalt Desktop or the Basalt engine?</strong></summary>
+
+It checks and updates the **Basalt inference engine** (`jesdga95/basalt`) by comparing `basalt --version` with the latest GitHub Release, replacing engine files safely with backup/rollback while preserving your models and configs, and restarting the server if it was running.
+</details>
+
+<details>
+<summary><strong>I upgraded from Basalt GUI — where are my old settings and profiles?</strong></summary>
+
+The Tauri app identifier changed from `io.github.basalt-gui.desktop` to `io.github.ivanheral.basalt-desktop`. Copy your existing `settings.json` and `profiles/` folder from the old `app_data_dir` into the new one to keep them.
+</details>
+
+<details>
+<summary><strong>Do I need Python or <code>huggingface_hub</code> to download models?</strong></summary>
+
+No. The **HF Models** downloader is implemented natively in Rust with `reqwest` + `rustls-tls`. Python is only needed when running `basalt serve`.
+</details>
+
+<details>
+<summary><strong>What happens if a Basalt server is already running on port 8080?</strong></summary>
+
+Basalt Desktop leaves it untouched and displays an **`External · Ready`** badge in **Monitor & Logs** with live `/health` status, model name, and context length.
+</details>
+
+<details>
+<summary><strong>Why is the Chat tab powered by Rust instead of browser <code>fetch()</code>?</strong></summary>
+
+Routing SSE streams through Rust avoids CORS errors when `cors-origin` is not configured, safely attaches `--api-key`, enables instant cancellation, and captures accurate `TTFT`, `prefill`, and `decode tok/s` timestamps using `std::time::Instant`.
+</details>
 
 ---
 
-## Tags y Topics SEO
+## Resumen en español
 
-**GitHub Topics recomendados** *(máximo 20 permitidos por GitHub — Settings → General → Topics)*:
+**Basalt Desktop** es una aplicación de escritorio open-source y multiplataforma (**Tauri v2 + Rust + React 19 + TypeScript + Tailwind v4**) diseñada para gestionar de principio a fin el motor de inferencia local **[Basalt](https://github.com/jesdga95/basalt)**.
+
+- **Asistente inicial multi-paso (6 etapas):** selección de workspace (`models/` y `configs/`), detector real de GPU (`nvidia-smi` / Blackwell / aviso Apple Silicon), comprobación de Python 3.10+ y CUDA 13 / `cuBLAS 13`, perfil sugerido según VRAM y resumen final.
+- **Configurador total (`Formulario ↔ JSON v2 ↔ CLI`):** validación Zod en vivo, resaltado JSON con soporte de comentarios `//`, campos arbitrarios y flags CLI extra.
+- **Chat en vivo:** streaming SSE desde Rust (sin CORS) con métricas de **decode (`tok/s`)**, **prefill (`tok/s`)**, **TTFT (`ms`)**, tokens/caché y bloques de razonamiento (`reasoning_content`) desplegables.
+- **Modelos HF y Agentes:** descargador nativo `.basalt` con reanudación `.part` por HTTP `Range` y lanzador seguro en terminal para Claude Code, OpenCode, Hermes Agent, Codex CLI, Pi Agent, Qwen Code, Aider y Goose.
+- **Actualizador del motor Basalt:** botón de aviso en la cabecera y tarjeta en *Entorno y Doctor* que descarga la última release oficial, respalda `bin/`, protege tus modelos/configs y reinicia el servidor automáticamente.
+- **7 idiomas** en instaladores Windows (`.msi` y `.exe` NSIS `installMode: "both"`), app (con carga diferida por idioma) y menú/tooltip de la bandeja del sistema: `es`, `en`, `fr`, `de`, `pt-BR`, `ja`, `zh-CN`.
+
+Consulta [CONTRIBUTING.md](CONTRIBUTING.md) y [CHANGELOG.md](CHANGELOG.md) para más detalles.
+
+---
+
+## Contributing
+
+Contributions, bug reports, and feature ideas are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and use the templates in `.github/ISSUE_TEMPLATE/`.
+
+---
+
+## Discovery Topics
 
 ```text
-basalt basalt-gui local-llm llm-inference llm-server tauri tauri-v2 rust react typescript tailwindcss nvidia-blackwell cuda huggingface openai-compatible claude-code opencode hermes-agent cross-platform open-source
+basalt basalt-desktop local-llm llm-inference llm-server tauri tauri-v2 rust react typescript tailwindcss nvidia-blackwell cuda huggingface openai-compatible claude-code opencode hermes-agent cross-platform open-source
 ```
-
-**Palabras clave de descubrimiento:** interfaz gráfica para Basalt, configurador visual `basalt_config.json` v2, launcher local de LLMs para NVIDIA Blackwell y CUDA 13, gestor multiplataforma de modelos `.basalt` desde Hugging Face, lanzador de agentes de IA locales (Claude Code, OpenCode, Hermes Agent, Codex CLI, Pi Agent, Qwen Code, Aider, Goose).
 
 ---
 
-## Licencia
+## License
 
-Distribuido bajo la licencia [MIT](LICENSE).
+Released under the [MIT License](LICENSE).

@@ -1,8 +1,10 @@
 import type { StateCreator } from "zustand";
+import { detectBrowserLocale } from "@/i18n/translations";
 import { api, isTauriRuntime } from "@/lib/tauri";
 import { extractServerEndpoint, splitCliArgs } from "@/schemas/basaltConfig";
 import type { AppSettings } from "@/types/config";
 import {
+  buildStartOptions,
   DEFAULT_SERVER_SNAPSHOT,
   DEFAULT_SETTINGS,
   getErrorMessage,
@@ -18,26 +20,16 @@ async function runServerLifecycle(
   get: () => BasaltStore,
   set: (partial: Partial<BasaltStore>) => void,
 ): Promise<void> {
-  const { settings, config, runtimeConfigPath, extraArgsRaw, jsonError, validationIssues, notify } =
-    get();
+  const { extraArgsRaw, jsonError, validationIssues, notify } = get();
   const verb = action === "start" ? "lanzar" : "reiniciar";
   if (jsonError || validationIssues.length > 0) {
     return notify("error", `Corrige los errores de configuración antes de ${verb} Basalt.`);
   }
   const { args, error } = splitCliArgs(extraArgsRaw);
   if (error) return notify("error", error);
-  const { host, port } = extractServerEndpoint(config);
   set({ busyAction: action });
   try {
-    const options = {
-      executable: settings.basaltExecutable,
-      pythonPath: settings.pythonPath || undefined,
-      configPath: settings.lastConfigPath || runtimeConfigPath,
-      configJson: config,
-      extraArgs: args,
-      host,
-      port,
-    };
+    const options = buildStartOptions(get(), args);
     const snapshot =
       action === "start" ? await api.startServer(options) : await api.restartServer(options);
     set({ serverSnapshot: snapshot, activeSection: "monitor" });
@@ -109,14 +101,19 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
         modelsDir: settings.modelsDir || detected.modelsDir || "",
         pythonPath: settings.pythonPath || detected.pythonPath || "",
         probeExecutable: settings.probeExecutable || detected.probeExecutable || "",
+        language: settings.language || detectBrowserLocale(),
       };
       if (
         mergedSettings.basaltExecutable !== settings.basaltExecutable ||
         mergedSettings.modelsDir !== settings.modelsDir ||
         mergedSettings.pythonPath !== settings.pythonPath ||
-        mergedSettings.probeExecutable !== settings.probeExecutable
+        mergedSettings.probeExecutable !== settings.probeExecutable ||
+        mergedSettings.language !== settings.language
       ) {
         await api.saveSettings(mergedSettings);
+      }
+      if (mergedSettings.language) {
+        void api.setAppLanguage(mergedSettings.language).catch(() => {});
       }
 
       set({
@@ -129,15 +126,19 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
         logs: recentLogs,
         detectedExecutables: detected.basaltExecutables,
         models: detected.discoveredModels,
+        wizardOpen: !mergedSettings.setupCompleted,
       });
 
       const active =
         profiles.find((p) => p.id === mergedSettings.activeProfileId) ?? profiles[0];
       if (active) get().applyProfile(active);
       await get().refreshModels();
+      if (mergedSettings.basaltExecutable.trim()) {
+        void get().checkForBasaltUpdate(true);
+      }
     } catch (err) {
       set({ initialized: true, tauriAvailable: isTauriRuntime() });
-      get().notify("error", `Error al inicializar Basalt GUI: ${getErrorMessage(err)}`);
+      get().notify("error", `Error al inicializar Basalt Desktop: ${getErrorMessage(err)}`);
     }
   },
 
@@ -355,12 +356,12 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     if (!settings.basaltExecutable.trim()) {
       return notify("warn", "Selecciona primero el ejecutable basalt.");
     }
-    const targetPath = settings.lastConfigPath || runtimeConfigPath;
+    // Escribe siempre en runtimeConfigPath para validar el estado actual sin sobrescribir archivos externos.
     try {
-      await api.writeConfigFile(targetPath, config);
+      await api.writeConfigFile(runtimeConfigPath, config);
       const res = await api.checkConfig({
         executable: settings.basaltExecutable,
-        configPath: targetPath,
+        configPath: runtimeConfigPath,
         pythonPath: settings.pythonPath || undefined,
       });
       notify(

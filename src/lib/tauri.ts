@@ -6,6 +6,11 @@ import type {
   AppInfo,
   AppSettings,
   BasaltConfigV2,
+  BasaltUpdateInfo,
+  BasaltUpdateProgress,
+  ChatMetrics,
+  ChatStreamEvent,
+  ChatStreamRequest,
   DetectedAgent,
   DetectedEnvironment,
   DoctorReport,
@@ -22,6 +27,9 @@ import type {
   ProfileRecord,
   ServerSnapshot,
   StartServerOptions,
+  SystemInspection,
+  UpdateBasaltRequest,
+  WorkspaceInitResult,
 } from "@/types/config";
 
 /** Detecta si la app se ejecuta dentro del runtime nativo de Tauri v2. */
@@ -131,7 +139,47 @@ export const api = {
   detectAgents: () => call<DetectedAgent[]>("detect_agents"),
   launchAgent: (request: LaunchAgentRequest) =>
     call<LaunchAgentResult>("launch_agent", { request }),
+  inspectSystem: (params?: {
+    targetPath?: string;
+    basaltExecutable?: string;
+    pythonPath?: string;
+  }) =>
+    call<SystemInspection>("inspect_system", {
+      targetPath: params?.targetPath || null,
+      basaltExecutable: params?.basaltExecutable || null,
+      pythonPath: params?.pythonPath || null,
+    }),
+  prepareInstallWorkspace: (installRoot: string) =>
+    call<WorkspaceInitResult>("prepare_install_workspace", { installRoot }),
+  chatStream: (request: ChatStreamRequest) =>
+    call<ChatMetrics>("chat_stream", { request }),
+  cancelChatStream: (requestId: string) =>
+    call<boolean>("cancel_chat_stream", { requestId }),
+  checkBasaltUpdate: (executable: string) =>
+    call<BasaltUpdateInfo>("check_basalt_update", { executable }),
+  updateBasaltEngine: (request: UpdateBasaltRequest) =>
+    call<BasaltUpdateProgress>("update_basalt_engine", { request }),
+  setAppLanguage: (language: string) =>
+    call<void>("set_app_language", { language }),
 };
+
+export async function listenUpdateProgressEvents(
+  handler: (progress: BasaltUpdateProgress) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<BasaltUpdateProgress>("basalt://update-progress", (event) =>
+    handler(event.payload),
+  );
+}
+
+export async function listenChatEvents(
+  handler: (event: ChatStreamEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<ChatStreamEvent>("basalt://chat-event", (event) =>
+    handler(event.payload),
+  );
+}
 
 export async function listenHfProgressEvents(
   handler: (progress: HfDownloadProgress) => void,

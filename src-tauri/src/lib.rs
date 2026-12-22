@@ -1,17 +1,22 @@
 pub mod agents_manager;
+pub mod chat_manager;
 pub mod commands;
 pub mod config_manager;
 pub mod healthcheck;
 pub mod hf_manager;
 pub mod models;
+pub mod platform;
 pub mod process_manager;
+pub mod system_inspector;
 pub mod tray;
+pub mod updater;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
+use crate::chat_manager::ChatManager;
 use crate::commands::AppState;
 use crate::config_manager::ConfigManager;
 use crate::hf_manager::HfManager;
@@ -21,12 +26,14 @@ use crate::process_manager::ProcessManager;
 pub fn run() {
     let process_manager = ProcessManager::new();
     let hf_manager = HfManager::new();
+    let chat_manager = ChatManager::new();
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(process_manager)
         .manage(hf_manager)
+        .manage(chat_manager)
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -42,6 +49,13 @@ pub fn run() {
                 minimize_to_tray: minimize_flag,
             });
 
+            if !settings.language.trim().is_empty() {
+                tray::set_tray_language(
+                    app.handle(),
+                    &settings.language,
+                    crate::models::ServerStatus::Stopped,
+                );
+            }
             if let Err(err) = tray::setup_tray(app.handle()) {
                 eprintln!("advertencia: no se pudo inicializar la bandeja del sistema: {err}");
             }
@@ -83,7 +97,6 @@ pub fn run() {
             commands::delete_profile,
             commands::import_profile,
             commands::export_profile,
-            commands::build_cli_preview,
             commands::start_server,
             commands::stop_server,
             commands::restart_server,
@@ -103,9 +116,16 @@ pub fn run() {
             commands::cancel_hf_download,
             commands::detect_agents,
             commands::launch_agent,
+            commands::inspect_system,
+            commands::prepare_install_workspace,
+            commands::chat_stream,
+            commands::cancel_chat_stream,
+            commands::check_basalt_update,
+            commands::update_basalt_engine,
+            commands::set_app_language,
         ])
         .build(tauri::generate_context!())
-        .expect("error al construir la aplicación Basalt GUI");
+        .expect("error al construir la aplicación Basalt Desktop");
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {

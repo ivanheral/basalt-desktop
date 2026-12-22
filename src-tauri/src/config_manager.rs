@@ -491,7 +491,10 @@ fn collect_candidate_home_roots() -> Vec<PathBuf> {
         if let Ok(entries) = fs::read_dir(&home_path) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_lowercase();
-                if name.starts_with("basalt") && name != "basalt-gui" && entry.path().is_dir() {
+                if name.starts_with("basalt")
+                    && !matches!(name.as_str(), "basalt-gui" | "basalt-desktop")
+                    && entry.path().is_dir()
+                {
                     roots.push(entry.path());
                 }
             }
@@ -521,7 +524,9 @@ fn collect_basalt_roots(executables: &[String]) -> Vec<PathBuf> {
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .to_lowercase();
-                    if name.starts_with("basalt") && name != "basalt-gui" {
+                    if name.starts_with("basalt")
+                        && !matches!(name.as_str(), "basalt-gui" | "basalt-desktop")
+                    {
                         roots.push(grandparent.to_path_buf());
                     }
                 }

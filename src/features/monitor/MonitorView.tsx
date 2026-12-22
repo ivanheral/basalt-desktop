@@ -13,15 +13,10 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { useI18n } from "@/i18n/useI18n";
 import { SERVER_STATUS_META } from "@/lib/status";
 import { openExternalUrl, pickSavePath } from "@/lib/tauri";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
@@ -30,8 +25,8 @@ import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { LogLevel, LogStream } from "@/types/config";
 
 const LEVEL_CLASS: Record<LogLevel, string> = {
-  debug: "text-muted-foreground",
-  info: "text-foreground/90",
+  debug: "text-muted-foreground/75",
+  info: "text-foreground/85",
   warn: "text-warning",
   error: "text-destructive",
 };
@@ -41,6 +36,7 @@ function formatTime(ms: number): string {
 }
 
 export function MonitorView() {
+  const { t } = useI18n();
   const snapshot = useBasaltStore((s) => s.serverSnapshot);
   const health = useBasaltStore((s) => s.health);
   const config = useBasaltStore((s) => s.config);
@@ -104,12 +100,17 @@ export function MonitorView() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-3">
+    <div className="space-y-5">
+      <div className="grid gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2">
-          <CardHeader className="pb-3">
+          <CardHeader className="pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="text-base">Estado en vivo del servidor</CardTitle>
+              <div>
+                <CardTitle>{t.monitor.statusTitle}</CardTitle>
+                <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                  {snapshot.commandLine ?? `http://${endpoint.host}:${endpoint.port}/health`}
+                </p>
+              </div>
               <div className="flex items-center gap-2">
                 {snapshot.pid === null && health?.reachable && (
                   <Badge variant="success">
@@ -117,45 +118,48 @@ export function MonitorView() {
                   </Badge>
                 )}
                 <Badge variant={meta.variant}>
-                  {meta.label}
+                  {t.status[snapshot.status]}
                   {snapshot.loadPercent !== null && snapshot.status === "loading"
                     ? ` · ${snapshot.loadPercent.toFixed(0)}%`
                     : ""}
                 </Badge>
               </div>
             </div>
-            <CardDescription className="font-mono text-xs">
-              {snapshot.commandLine ?? `http://${endpoint.host}:${endpoint.port}/health`}
-            </CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-3 text-xs sm:grid-cols-4">
-            <div className="rounded-md border border-border bg-muted/30 p-3">
-              <p className="text-muted-foreground">PID</p>
-              <p className="mt-1 font-mono text-sm font-medium">
-                {snapshot.pid ?? "—"}
-              </p>
+          <CardContent className="space-y-3">
+            <div className="grid grid-cols-2 divide-y divide-border/50 border-t border-border/50 pt-4 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+              <div className="pb-3 sm:pr-4 sm:pb-0">
+                <p className="text-[11px] text-muted-foreground">PID</p>
+                <p className="mt-1 font-mono text-sm font-medium tabular-nums">
+                  {snapshot.pid ?? "—"}
+                </p>
+              </div>
+              <div className="pb-3 sm:px-4 sm:pb-0">
+                <p className="text-[11px] text-muted-foreground">{t.extra.monitorModel}</p>
+                <p
+                  className="mt-1 truncate font-mono text-sm font-medium"
+                  title={snapshot.model ?? health?.model ?? ""}
+                >
+                  {snapshot.model ?? health?.model ?? "—"}
+                </p>
+              </div>
+              <div className="pt-3 sm:px-4 sm:pt-0">
+                <p className="text-[11px] text-muted-foreground">{t.extra.monitorContext}</p>
+                <p className="mt-1 font-mono text-sm font-medium tabular-nums">
+                  {(snapshot.maxContext ?? health?.maxContext)?.toLocaleString("es-ES") ?? "—"}
+                </p>
+              </div>
+              <div className="pt-3 sm:pl-4 sm:pt-0">
+                <p className="text-[11px] text-muted-foreground">/health</p>
+                <p className="mt-1 font-mono text-sm font-medium tabular-nums">
+                  {health?.reachable ? `HTTP ${health.httpStatus}` : t.extra.monitorNoResponse}
+                </p>
+              </div>
             </div>
-            <div className="rounded-md border border-border bg-muted/30 p-3">
-              <p className="text-muted-foreground">Modelo activo</p>
-              <p className="mt-1 truncate font-mono text-sm font-medium" title={snapshot.model ?? health?.model ?? ""}>
-                {snapshot.model ?? health?.model ?? "—"}
-              </p>
-            </div>
-            <div className="rounded-md border border-border bg-muted/30 p-3">
-              <p className="text-muted-foreground">Contexto</p>
-              <p className="mt-1 font-mono text-sm font-medium">
-                {(snapshot.maxContext ?? health?.maxContext)?.toLocaleString("es-ES") ?? "—"}
-              </p>
-            </div>
-            <div className="rounded-md border border-border bg-muted/30 p-3">
-              <p className="text-muted-foreground">/health</p>
-              <p className="mt-1 font-mono text-sm font-medium">
-                {health?.reachable ? `HTTP ${health.httpStatus}` : "Sin respuesta"}
-              </p>
-            </div>
+
             {(snapshot.lastError || snapshot.message) && (
               <p
-                className={`sm:col-span-4 font-mono text-xs ${
+                className={`border-t border-border/50 pt-3 font-mono text-xs ${
                   snapshot.lastError ? "text-destructive" : "text-muted-foreground"
                 }`}
               >
@@ -167,47 +171,48 @@ export function MonitorView() {
 
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">Accesos rápidos</CardTitle>
-            <CardDescription>
-              Conecta clientes compatibles (OpenCode, Claude Code) o abre la UI web de Basalt.
-            </CardDescription>
+            <CardTitle>{t.monitor.quickActions}</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2">
-            <Button
-              variant="default"
-              size="sm"
-              className="w-full justify-between"
-              onClick={() => setActiveSection("agents")}
-            >
-              Detectar y lanzar agente
-              <Bot className="h-3.5 w-3.5" />
-            </Button>
+          <CardContent className="space-y-1">
             <Button
               variant="secondary"
               size="sm"
               className="w-full justify-between"
+              onClick={() => setActiveSection("agents")}
+            >
+              {t.monitor.launchAgent}
+              <Bot className="h-3.5 w-3.5 text-muted-foreground" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full justify-between text-foreground/90"
               onClick={() => void openExternalUrl(endpoint.dashboardUrl)}
             >
-              Abrir dashboard web
-              <ExternalLink className="h-3.5 w-3.5" />
+              {t.monitor.openDashboard}
+              <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
-              className="w-full justify-between"
+              className="w-full justify-between text-foreground/90"
               onClick={() => void openExternalUrl(endpoint.docsUrl)}
             >
-              Abrir documentación `/docs`
-              <BookOpen className="h-3.5 w-3.5" />
+              {t.monitor.openDocs}
+              <BookOpen className="h-3.5 w-3.5 text-muted-foreground" />
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
-              className="w-full justify-between font-mono text-xs"
+              className="w-full justify-between font-mono text-[11px] text-muted-foreground"
               onClick={() => void handleCopyApiUrl()}
             >
               <span className="truncate">{endpoint.apiBaseUrl}</span>
-              {copiedUrl ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedUrl ? (
+                <Check className="h-3.5 w-3.5 text-success" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
             </Button>
           </CardContent>
         </Card>
@@ -216,68 +221,68 @@ export function MonitorView() {
       <Card className="flex flex-col">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
           <div className="flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-primary" />
-            <CardTitle className="text-base">Consola de logs en vivo</CardTitle>
-            <Badge variant="outline" className="font-mono">
+            <Terminal className="h-3.5 w-3.5 text-muted-foreground" />
+            <CardTitle>{t.monitor.logsTitle}</CardTitle>
+            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
               {filteredLogs.length} / {logs.length}
-            </Badge>
+            </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Input
-              className="h-8 w-44 text-xs"
-              placeholder="Filtrar texto…"
+              className="h-7.5 w-40 text-xs"
+              placeholder={t.monitor.filterPlaceholder}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
             <Select
-              className="h-8 w-28 text-xs"
+              className="h-7.5 w-auto min-w-[7.5rem] pr-2 text-xs"
               aria-label="Filtrar por nivel"
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value as "all" | LogLevel)}
             >
-              <option value="all">Nivel: todos</option>
+              <option value="all">{t.extra.monitorLevelAll}</option>
               <option value="debug">debug</option>
               <option value="info">info</option>
               <option value="warn">warn</option>
               <option value="error">error</option>
             </Select>
             <Select
-              className="h-8 w-28 text-xs"
+              className="h-7.5 w-auto min-w-[8.25rem] pr-2 text-xs"
               aria-label="Filtrar por stream"
               value={streamFilter}
               onChange={(e) => setStreamFilter(e.target.value as "all" | LogStream)}
             >
-              <option value="all">Stream: todos</option>
+              <option value="all">{t.extra.monitorStreamAll}</option>
               <option value="stdout">stdout</option>
               <option value="stderr">stderr</option>
               <option value="system">system</option>
             </Select>
             <Button
               size="sm"
-              variant={autoScroll ? "secondary" : "outline"}
+              variant={autoScroll ? "secondary" : "ghost"}
               onClick={() => setAutoScroll((v) => !v)}
               title="Activar o pausar auto-scroll"
             >
-              {autoScroll ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-              Auto-scroll
+              {autoScroll ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+              {t.monitor.autoScroll}
             </Button>
             <Button
               size="sm"
-              variant="outline"
+              variant="ghost"
               onClick={() => void handleExportLogs()}
               disabled={filteredLogs.length === 0}
             >
-              <Download className="h-3.5 w-3.5" />
-              Exportar
+              <Download className="h-3 w-3" />
+              {t.monitor.exportLogs}
             </Button>
             <Button
               size="sm"
-              variant="outline"
+              variant="ghost"
               onClick={() => void clearLogs()}
               disabled={logs.length === 0}
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              Limpiar
+              <Trash2 className="h-3 w-3" />
+              {t.monitor.clearLogs}
             </Button>
           </div>
         </CardHeader>
@@ -285,22 +290,22 @@ export function MonitorView() {
           <div
             ref={logContainerRef}
             onScroll={handleScroll}
-            className="h-[420px] overflow-auto rounded-md border border-border bg-[#07090c] p-3 font-mono text-xs leading-relaxed"
+            className="h-[440px] overflow-auto rounded-lg bg-[#08090c] p-3.5 font-mono text-xs leading-relaxed"
           >
             {filteredLogs.length === 0 ? (
-              <div className="flex h-full items-center justify-center text-muted-foreground">
+              <div className="flex h-full items-center justify-center text-muted-foreground/70">
                 {logs.length === 0
-                  ? "No hay logs todavía. Lanza Basalt para ver la salida en tiempo real."
-                  : "Ninguna línea coincide con los filtros actuales."}
+                  ? t.monitor.noLogs
+                  : "—"}
               </div>
             ) : (
               filteredLogs.map((entry) => (
-                <div key={entry.id} className="flex gap-2 whitespace-pre-wrap break-all">
-                  <span className="shrink-0 select-none text-muted-foreground/60">
+                <div key={entry.id} className="flex gap-2.5 whitespace-pre-wrap break-all">
+                  <span className="shrink-0 select-none text-muted-foreground/45 tabular-nums">
                     {formatTime(entry.timestampMs)}
                   </span>
-                  <span className="w-12 shrink-0 select-none text-muted-foreground/80">
-                    [{entry.stream === "system" ? "sys" : entry.stream === "stderr" ? "err" : "out"}]
+                  <span className="w-10 shrink-0 select-none text-muted-foreground/55">
+                    {entry.stream === "system" ? "sys" : entry.stream === "stderr" ? "err" : "out"}
                   </span>
                   <span className={LEVEL_CLASS[entry.level]}>{entry.message}</span>
                 </div>

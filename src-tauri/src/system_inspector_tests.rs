@@ -1,0 +1,75 @@
+use super::*;
+
+#[test]
+fn parse_nvidia_smi_gpus_parses_single_and_multi_gpu() {
+    let sample = "\
+0, NVIDIA GeForce RTX 5090, 32607, 610.57.04, 12.0
+1, NVIDIA GeForce RTX 4090, 24564, 610.57.04, 8.9
+";
+    let gpus = parse_nvidia_smi_gpus(sample);
+    assert_eq!(gpus.len(), 2);
+    assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 5090");
+    assert_eq!(gpus[0].vram_mib, Some(32607));
+    assert!(gpus[0].blackwell_compatible);
+    assert_eq!(gpus[0].arch_label.as_deref(), Some("Blackwell (sm_120)"));
+    assert!(!gpus[1].blackwell_compatible);
+    assert_eq!(gpus[1].arch_label.as_deref(), Some("Ada Lovelace (sm_89)"));
+}
+
+#[test]
+fn parse_nvidia_smi_handles_na_fields() {
+    let sample = "0, NVIDIA GB10, [N/A], 610.10, 12.1\n";
+    let gpus = parse_nvidia_smi_gpus(sample);
+    assert_eq!(gpus.len(), 1);
+    assert_eq!(gpus[0].vram_mib, None);
+    assert!(gpus[0].blackwell_compatible);
+}
+
+#[test]
+fn parse_nvidia_smi_cuda_version_extracts_header() {
+    let header = "| NVIDIA-SMI 610.57.04    Driver Version: 610.57.04    CUDA Version: 13.3 |";
+    assert_eq!(
+        parse_nvidia_smi_cuda_version(header).as_deref(),
+        Some("13.3")
+    );
+}
+
+#[test]
+fn parse_python_and_nvcc_versions() {
+    assert_eq!(
+        parse_python_version("Python 3.12.4\n"),
+        Some(("3.12.4".to_string(), 3, 12))
+    );
+    assert_eq!(parse_python_version("Python was not found"), None);
+    assert_eq!(
+        parse_nvcc_version("Cuda compilation tools, release 13.3, V13.3.10\n").as_deref(),
+        Some("13.3")
+    );
+}
+
+#[test]
+fn recommend_profile_matches_gpu_and_vram() {
+    let gpus = parse_nvidia_smi_gpus("0, RTX 5090, 32607, 610.57, 12.0");
+    assert_eq!(recommend_profile(&gpus, 32607).0, "coding-128k");
+
+    let small = parse_nvidia_smi_gpus("0, RTX 5070, 12227, 610.57, 12.0");
+    assert_eq!(recommend_profile(&small, 12227).0, "bajo-vram");
+
+    let multi =
+        parse_nvidia_smi_gpus("0, RTX 5090, 32607, 610.57, 12.0\n1, RTX 5090, 32607, 610.57, 12.0");
+    assert_eq!(recommend_profile(&multi, 65214).0, "multi-gpu");
+}
+
+#[test]
+fn prepare_install_workspace_creates_expected_layout_and_blocks_traversal() {
+    let base = std::env::temp_dir().join(format!("basalt-ws-test-{}", uuid::Uuid::new_v4()));
+    let res = prepare_install_workspace(&base.to_string_lossy()).expect("workspace creado");
+    assert!(Path::new(&res.models_dir).is_dir());
+    assert!(Path::new(&res.configs_dir).is_dir());
+    assert_eq!(res.created_dirs.len(), 3);
+
+    assert!(prepare_install_workspace("relative/path").is_err());
+    assert!(prepare_install_workspace(&format!("{}/../escape", base.display())).is_err());
+
+    let _ = fs::remove_dir_all(&base);
+}

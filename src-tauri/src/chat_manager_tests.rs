@@ -1,0 +1,73 @@
+use super::*;
+
+#[test]
+fn parse_sse_line_extracts_content_reasoning_and_done() {
+    let reasoning = parse_sse_line(
+        r#"data: {"choices":[{"delta":{"reasoning_content":"pensando..."},"finish_reason":null}]}"#,
+    )
+    .expect("reasoning válido");
+    assert_eq!(reasoning.reasoning_delta.as_deref(), Some("pensando..."));
+    assert!(reasoning.content_delta.is_none());
+
+    let content = parse_sse_line(
+        r#"data: {"choices":[{"delta":{"content":"Hola"},"finish_reason":"stop"}]}"#,
+    )
+    .expect("content válido");
+    assert_eq!(content.content_delta.as_deref(), Some("Hola"));
+    assert_eq!(content.finish_reason.as_deref(), Some("stop"));
+
+    let done = parse_sse_line("data: [DONE]").expect("done válido");
+    assert!(done.is_done);
+    assert!(parse_sse_line(": keep-alive").is_none());
+}
+
+#[test]
+fn parse_sse_line_extracts_usage_and_server_timings() {
+    let raw = r#"data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":45,"prompt_tokens_details":{"cached_tokens":32}},"timings":{"prompt_n":88,"cache_n":32,"prompt_ms":110.5,"prompt_per_second":796.4,"predicted_n":45,"predicted_ms":500.0,"predicted_per_second":90.0}}"#;
+    let parsed = parse_sse_line(raw).expect("usage/timings válido");
+    assert_eq!(parsed.prompt_tokens, Some(88));
+    assert_eq!(parsed.cached_tokens, Some(32));
+    assert_eq!(parsed.completion_tokens, Some(45));
+    assert_eq!(parsed.prompt_ms, Some(110.5));
+    assert_eq!(parsed.prompt_per_second, Some(796.4));
+    assert_eq!(parsed.predicted_ms, Some(500.0));
+    assert_eq!(parsed.predicted_per_second, Some(90.0));
+}
+
+#[test]
+fn build_chat_url_normalizes_wildcard_and_ipv6() {
+    assert_eq!(
+        build_chat_url("0.0.0.0", 8080),
+        "http://127.0.0.1:8080/v1/chat/completions"
+    );
+    assert_eq!(
+        build_chat_url("::", 9000),
+        "http://[::1]:9000/v1/chat/completions"
+    );
+}
+
+#[test]
+fn build_request_body_includes_stream_options_and_optional_params() {
+    let req = ChatStreamRequest {
+        request_id: "r1".into(),
+        host: "127.0.0.1".into(),
+        port: 8080,
+        api_key: None,
+        model: "qwen4".into(),
+        messages: vec![ChatMessageInput {
+            role: "user".into(),
+            content: "Hola".into(),
+        }],
+        temperature: Some(0.6),
+        top_p: None,
+        max_tokens: Some(1024),
+        reasoning_effort: Some("medium".into()),
+    };
+    let body = build_request_body(&req);
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["stream_options"]["include_usage"], true);
+    assert_eq!(body["temperature"], 0.6);
+    assert_eq!(body["max_tokens"], 1024);
+    assert_eq!(body["reasoning_effort"], "medium");
+    assert!(body.get("top_p").is_none());
+}

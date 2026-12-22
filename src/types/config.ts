@@ -51,11 +51,14 @@ export interface BasaltConfigV2 {
 
 /** Preferencias y rutas locales persistidas en el backend Rust. */
 export interface AppSettings {
+  installRoot: string;
   basaltExecutable: string;
   modelsDir: string;
   pythonPath: string;
   probeExecutable: string;
   minimizeToTray: boolean;
+  setupCompleted: boolean;
+  language: string;
   lastConfigPath: string;
   activeProfileId: string | null;
 }
@@ -268,8 +271,178 @@ export interface LaunchAgentResult {
   commandPreview: string;
 }
 
+export interface GpuInfo {
+  index: number;
+  name: string;
+  vendor: "nvidia" | "apple" | "amd" | "intel" | string;
+  vramMib: number | null;
+  driverVersion: string | null;
+  computeCap: string | null;
+  archLabel: string | null;
+  blackwellCompatible: boolean;
+  cudaSupported: boolean;
+}
+
+export interface PythonStatus {
+  found: boolean;
+  executable: string | null;
+  version: string | null;
+  major: number | null;
+  minor: number | null;
+  isVenv: boolean;
+  meetsMinimum: boolean;
+  needsInstall: boolean;
+  recommendation: string;
+}
+
+export interface CudaStatus {
+  nvidiaSmiFound: boolean;
+  driverVersion: string | null;
+  driverCudaVersion: string | null;
+  driverCudaMajor: number | null;
+  nvccFound: boolean;
+  nvccPath: string | null;
+  nvccVersion: string | null;
+  cublasFound: boolean;
+  cublasPath: string | null;
+  cublas13Ready: boolean;
+  needsDriver: boolean;
+  needsCuda13: boolean;
+  recommendation: string;
+}
+
+export interface MemoryInfo {
+  totalMib: number | null;
+  availableMib: number | null;
+}
+
+export interface DiskSpaceInfo {
+  targetPath: string;
+  freeBytes: number | null;
+  totalBytes: number | null;
+}
+
+export interface InstallSuggestion {
+  id: string;
+  title: string;
+  status: "ok" | "warn" | "missing" | string;
+  summary: string;
+  command: string | null;
+  url: string | null;
+}
+
+export interface SystemInspection {
+  os: string;
+  arch: string;
+  cpuThreads: number;
+  defaultInstallRoot: string;
+  gpus: GpuInfo[];
+  hasNvidiaGpu: boolean;
+  hasBlackwellGpu: boolean;
+  totalVramMib: number;
+  memory: MemoryInfo;
+  disk: DiskSpaceInfo;
+  python: PythonStatus;
+  cuda: CudaStatus;
+  recommendedProfileId: string;
+  recommendedProfileReason: string;
+  suggestions: InstallSuggestion[];
+}
+
+export interface WorkspaceInitResult {
+  installRoot: string;
+  modelsDir: string;
+  configsDir: string;
+  createdDirs: string[];
+}
+
+export interface ChatMessageInput {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface ChatMetrics {
+  prefillMs: number | null;
+  decodeMs: number | null;
+  totalMs: number;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  cachedTokens: number | null;
+  prefillTokPerSec: number | null;
+  decodeTokPerSec: number | null;
+  estimatedTokens: number;
+  fromServerTimings: boolean;
+  finishReason: string | null;
+}
+
+export interface ChatStreamRequest {
+  requestId: string;
+  host: string;
+  port: number;
+  apiKey?: string;
+  model: string;
+  messages: ChatMessageInput[];
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  reasoningEffort?: string;
+}
+
+export interface ChatStreamEvent {
+  requestId: string;
+  kind: "started" | "delta" | "done" | "cancelled" | "error";
+  contentDelta: string | null;
+  reasoningDelta: string | null;
+  metrics: ChatMetrics;
+  error: string | null;
+}
+
+export interface BasaltUpdateInfo {
+  currentVersion: string | null;
+  currentRaw: string | null;
+  latestVersion: string;
+  latestTag: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt: string | null;
+  assetName: string | null;
+  assetUrl: string | null;
+  assetSizeBytes: number | null;
+  supportedPlatform: boolean;
+  checkedAtMs: number;
+}
+
+export interface BasaltUpdateProgress {
+  stage:
+    | "checking"
+    | "downloading"
+    | "extracting"
+    | "stopping"
+    | "installing"
+    | "restarting"
+    | "completed"
+    | "error"
+    | string;
+  message: string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  newExecutable: string | null;
+  newVersion: string | null;
+  restarted: boolean;
+  error: string | null;
+}
+
+export interface UpdateBasaltRequest {
+  currentExecutable: string;
+  restartOptions?: StartServerOptions | null;
+  forceRestart?: boolean;
+}
+
 export type AppSection =
   | "configurator"
+  | "chat"
   | "models-hf"
   | "agents"
   | "diagnostics"
