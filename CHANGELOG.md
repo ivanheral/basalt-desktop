@@ -4,6 +4,32 @@ Todos los cambios notables de **Basalt Desktop** se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.3.0] - 2026-12-22
+
+### Añadido
+
+- **Parada de modelos cargados y procesos externos + cierre completo al salir:**
+  - Nuevos comandos IPC `list_loaded_models`, `unload_model`, `stop_basalt_process` y `stop_all_models` (además de `check_desktop_update`).
+  - Nueva tarjeta **Modelos y procesos activos** en *Monitor y Logs* con descarga en caliente (`POST /v1/unload`), parada por PID (`Gestionado` / `Externo`) y botón **Parar todos**; el botón **Detener** de la cabecera también aparece ante modelos/procesos externos.
+  - Telemetría en vivo desde `GET /v1/status` en *Monitor y Logs* (GPU VRAM/util/temperatura/potencia, RAM, concurrencia y uptime).
+  - Enumeración nativa en Windows (`CreateToolhelp32Snapshot`, sin arrancar PowerShell) y cierre ordenado (`taskkill /T` / `SIGTERM`) antes de forzar terminación en `stop_all_blocking()` al salir.
+- **Instancia única (`tauri-plugin-single-instance`):** evita procesos duplicados de Basalt Desktop y enfoca la ventana existente; `minimizeToTray` pasa a `false` por defecto para que cerrar la ventana cierre la app y sus modelos.
+- **Prevención de mezclas incompatibles al cambiar `.basalt`:** aviso y acciones de 1 clic en `ModelsTab` (cargar perfil coincidente o limpiar flags del modelo anterior) y limpieza automática en `HuggingFaceView` al usar un modelo descargado.
+- **Chat mejorado:** persistencia local de conversaciones, bloques de código Markdown con botón copiar, selector de modelo en configs multi-modelo y botón **Regenerar**.
+- **Seguridad y robustez:**
+  - Verificación SHA-256 en el actualizador del motor (`sha2`, campo `digest` de GitHub), smoke check con rollback si el nuevo binario no responde, limpieza de backups antiguos y comprobación de bloqueos externos.
+  - Descargas Hugging Face con comprobación previa de espacio en disco, verificación SHA-256 (`lfs.oid`) y reemplazo atómico en Windows (`MoveFileExW`).
+  - Los secretos de agentes CLI en Windows se pasan por `Command::env` (nunca se escriben en disco en `launch-*.ps1`).
+  - Comprobación de nuevas releases de **Basalt Desktop** (`check_desktop_update`) y notas de versión desplegables del motor en *Entorno y Doctor*.
+  - Confirmación en dos pasos al eliminar perfiles, fallback seguro si `settings.json` está corrupto, límite de buffer SSE en `chat_manager.rs` y respeto de `lastConfigPath` externo al iniciar.
+
+### Corregido
+
+- `classify_log_level` ya no marca `"0 errors"` / `"no errors"` en `stderr` como error; `export_logs` formatea los niveles en mayúsculas.
+- `MonitorView` usa el idioma activo para fechas y números; completada la localización en los 7 idiomas para las nuevas vistas y controles.
+- CI (`ci.yml`) ahora incluye `macos-latest` en la matriz Rust; `release.yml` añade `GH_REPO` al job de `SHA256SUMS.txt`.
+- CSP en `tauri.conf.json` ahora incluye `http://[::1]:*`.
+
 ## [0.2.0] - 2026-12-22
 
 ### Añadido

@@ -14,9 +14,9 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::config_manager::{find_in_path, ConfigManager};
 use crate::models::{
-    now_epoch_ms, DoctorCheck, DoctorCuda, DoctorDisk, DoctorDriver, DoctorGpu, DoctorPython,
-    DoctorRam, DoctorReport, LogEntry, LogLevel, LogStream, ProbeResult, ServerSnapshot,
-    ServerStatus, StartServerOptions,
+    now_epoch_ms, BasaltProcessInfo, DoctorCheck, DoctorCuda, DoctorDisk, DoctorDriver, DoctorGpu,
+    DoctorPython, DoctorRam, DoctorReport, LogEntry, LogLevel, LogStream, ProbeResult,
+    ServerSnapshot, ServerStatus, StartServerOptions,
 };
 use crate::tray;
 
@@ -336,6 +336,79 @@ impl ProcessManager {
                 terminate_process_tree(&entry).await;
             }
         });
+    }
+
+    /// Detiene el servidor gestionado y cualquier otro proceso `basalt` vivo en el equipo.
+    pub async fn stop_all(&self, app: &AppHandle) -> Result<usize, String> {
+        let mut stopped = 0usize;
+        if self.is_running().await {
+            self.stop(app).await?;
+            stopped += 1;
+        } else {
+            let snap = {
+                let mut s = self.inner.snapshot.write().await;
+                s.status = ServerStatus::Stopped;
+                s.pid = None;
+                s.load_percent = None;
+                s.lazy_ready = false;
+                s.clone()
+            };
+            let _ = app.emit(EVENT_STATUS, &snap);
+            tray::update_tray_status(app, snap.status);
+        }
+        let extra = tokio::task::spawn_blocking(terminate_other_basalt_processes_blocking)
+            .await
+            .map_err(|e| format!("error al detener procesos basalt: {e}"))?;
+        stopped += extra;
+        if extra > 0 {
+            self.push_log(
+                app,
+                LogStream::System,
+                LogLevel::Info,
+                format!("Detenido(s) {extra} proceso(s) basalt externo(s)."),
+            )
+            .await;
+        }
+        Ok(stopped)
+    }
+
+    /// Detiene un proceso `basalt` específico por PID (gestionado o externo).
+    pub async fn stop_process_by_pid(&self, app: &AppHandle, pid: u32) -> Result<bool, String> {
+        if pid == std::process::id() {
+            return Err("no se puede detener la propia aplicación Basalt Desktop".to_string());
+        }
+        let managed_pid = self.snapshot().await.pid;
+        if managed_pid == Some(pid) {
+            self.stop(app).await?;
+            return Ok(true);
+        }
+        let found = tokio::task::spawn_blocking(move || {
+            list_basalt_processes(None)
+                .into_iter()
+                .any(|p| p.pid == pid)
+        })
+        .await
+        .map_err(|e| format!("error al verificar procesos basalt: {e}"))?;
+        if !found {
+            return Ok(false);
+        }
+        tokio::task::spawn_blocking(move || kill_process_tree_by_pid_blocking(pid))
+            .await
+            .map_err(|e| format!("error al detener el proceso {pid}: {e}"))?;
+        self.push_log(
+            app,
+            LogStream::System,
+            LogLevel::Info,
+            format!("Proceso basalt externo (PID {pid}) detenido."),
+        )
+        .await;
+        Ok(true)
+    }
+
+    /// Cierre síncrono completo al salir de la app: detiene el servidor gestionado y cualquier `basalt` huérfano.
+    pub fn stop_all_blocking(&self) {
+        self.stop_blocking();
+        let _ = terminate_other_basalt_processes_blocking();
     }
 
     pub async fn push_log(
@@ -971,6 +1044,9 @@ pub fn classify_log_level(line: &str, stream: LogStream) -> LogLevel {
         && !lower.contains("loaded")
         && !lower.contains("[server]")
         && !lower.contains("basalt ")
+        && !lower.contains("0 error")
+        && !lower.contains("no error")
+        && !lower.contains("without error")
         && lower.contains("error")
     {
         LogLevel::Error
@@ -1154,6 +1230,243 @@ fn terminate_process_tree_blocking(entry: &RunningChild) {
             std::thread::sleep(Duration::from_millis(250));
             libc::kill(pgid, libc::SIGKILL);
         }
+    }
+}
+
+/// Comprueba si el nombre del ejecutable corresponde estrictamente al binario `basalt`.
+pub fn is_basalt_engine_name(name: &str) -> bool {
+    let base = name
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    base == "basalt.exe" || base == "basalt"
+}
+
+#[cfg(any(windows, test))]
+pub fn parse_windows_processes_json(
+    raw: &str,
+    self_pid: u32,
+    managed_pid: Option<u32>,
+) -> Vec<BasaltProcessInfo> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+        return Vec::new();
+    };
+    let items: Vec<&Value> = match &val {
+        Value::Array(arr) => arr.iter().collect(),
+        obj @ Value::Object(_) => vec![obj],
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(pid) = item
+            .get("ProcessId")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+        else {
+            continue;
+        };
+        if pid == self_pid {
+            continue;
+        }
+        let name = item
+            .get("Name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !is_basalt_engine_name(&name) {
+            continue;
+        }
+        let command_line = item
+            .get("CommandLine")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        out.push(BasaltProcessInfo {
+            pid,
+            name,
+            command_line,
+            managed: managed_pid == Some(pid),
+        });
+    }
+    out
+}
+
+#[cfg(any(unix, test))]
+pub fn parse_unix_ps_output(
+    raw: &str,
+    self_pid: u32,
+    managed_pid: Option<u32>,
+) -> Vec<BasaltProcessInfo> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(pid_str) = parts.next() else {
+            continue;
+        };
+        let Ok(pid) = pid_str.parse::<u32>() else {
+            continue;
+        };
+        if pid == self_pid {
+            continue;
+        }
+        let Some(comm) = parts.next() else {
+            continue;
+        };
+        if !is_basalt_engine_name(comm) {
+            continue;
+        }
+        let args = parts.collect::<Vec<_>>().join(" ");
+        out.push(BasaltProcessInfo {
+            pid,
+            name: comm.to_string(),
+            command_line: (!args.is_empty()).then_some(args),
+            managed: managed_pid == Some(pid),
+        });
+    }
+    out
+}
+
+/// Lista los procesos del binario `basalt` activos en el sistema (excluye `basalt-desktop` y `basalt-probe`).
+pub fn list_basalt_processes(managed_pid: Option<u32>) -> Vec<BasaltProcessInfo> {
+    let self_pid = std::process::id();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        let mut out = Vec::new();
+        // SAFETY: CreateToolhelp32Snapshot y Process32*W se invocan con un struct inicializado y cierre garantizado.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return out;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            if Process32FirstW(snapshot, &mut entry) != 0 {
+                loop {
+                    let pid = entry.th32ProcessID;
+                    if pid != self_pid {
+                        let nul = entry
+                            .szExeFile
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(entry.szExeFile.len());
+                        let name = String::from_utf16_lossy(&entry.szExeFile[..nul]);
+                        if is_basalt_engine_name(&name) {
+                            out.push(BasaltProcessInfo {
+                                pid,
+                                name,
+                                command_line: None,
+                                managed: managed_pid == Some(pid),
+                            });
+                        }
+                    }
+                    if Process32NextW(snapshot, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snapshot);
+        }
+        out
+    }
+
+    #[cfg(unix)]
+    {
+        let Ok(output) = std::process::Command::new("ps")
+            .args(["-eo", "pid=,comm=,args="])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_unix_ps_output(&stdout, self_pid, managed_pid)
+    }
+}
+
+fn kill_process_tree_by_pid_blocking(pid: u32) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Intenta primero cierre ordenado antes de forzar /F para dar margen a guardar perfiles/totales.
+        let mut soft = std::process::Command::new("taskkill");
+        soft.args(["/T", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000);
+        let _ = soft.status();
+        std::thread::sleep(Duration::from_millis(600));
+        let mut hard = std::process::Command::new("taskkill");
+        hard.args(["/F", "/T", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000);
+        let _ = hard.status();
+    }
+
+    #[cfg(unix)]
+    {
+        // SAFETY: envía SIGTERM y luego SIGKILL únicamente al PID verificado de `basalt`.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGTERM);
+            std::thread::sleep(Duration::from_millis(600));
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+}
+
+fn terminate_other_basalt_processes_blocking() -> usize {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let procs = list_basalt_processes(None);
+        let count = procs.len();
+        if count == 0 {
+            return 0;
+        }
+        let mut soft = std::process::Command::new("taskkill");
+        soft.args(["/T", "/IM", "basalt.exe"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000);
+        let _ = soft.status();
+        std::thread::sleep(Duration::from_millis(600));
+        if !list_basalt_processes(None).is_empty() {
+            let mut kill = std::process::Command::new("taskkill");
+            kill.args(["/F", "/T", "/IM", "basalt.exe"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(0x0800_0000);
+            let _ = kill.status();
+        }
+        count
+    }
+
+    #[cfg(unix)]
+    {
+        let procs = list_basalt_processes(None);
+        let count = procs.len();
+        for p in procs {
+            kill_process_tree_by_pid_blocking(p.pid);
+        }
+        count
     }
 }
 

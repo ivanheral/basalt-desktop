@@ -125,6 +125,7 @@ jobs:
       - name: Descargar assets y generar SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
         run: |
           mkdir -p artifacts

@@ -58,7 +58,7 @@ export function SetupWizard() {
 
   const [stepIndex, setStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.2.0");
+  const [appVersion, setAppVersion] = useState("0.3.0");
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [profileTouched, setProfileTouched] = useState(false);
   const [form, setForm] = useState<WizardFormState>(() => ({

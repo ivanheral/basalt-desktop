@@ -6,6 +6,7 @@ import {
   Copy,
   Gauge,
   MessageSquare,
+  RotateCcw,
   Send,
   SlidersHorizontal,
   Square,
@@ -48,6 +49,7 @@ function parseOptionalNumber(raw: string): number | undefined {
 }
 
 function MetricsStrip({ metrics, streaming }: { metrics: ChatMetrics; streaming: boolean }) {
+  const { t } = useI18n();
   const approxDecode = !metrics.fromServerTimings && metrics.completionTokens === null;
   const completionCount = metrics.completionTokens ?? metrics.estimatedTokens;
 
@@ -56,7 +58,7 @@ function MetricsStrip({ metrics, streaming }: { metrics: ChatMetrics; streaming:
       <div>
         <p className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
           <Zap className="h-3 w-3 text-brand" />
-          Decode
+          {t.chat.decode}
         </p>
         <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
           {formatRate(metrics.decodeTokPerSec, approxDecode)}
@@ -66,7 +68,7 @@ function MetricsStrip({ metrics, streaming }: { metrics: ChatMetrics; streaming:
       <div>
         <p className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
           <Gauge className="h-3 w-3 text-sky-400" />
-          Prefill
+          {t.chat.prefill}
         </p>
         <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
           {formatRate(metrics.prefillTokPerSec, false)}
@@ -74,14 +76,14 @@ function MetricsStrip({ metrics, streaming }: { metrics: ChatMetrics; streaming:
       </div>
 
       <div>
-        <p className="text-[10px] uppercase tracking-wide text-muted-foreground">TTFT</p>
+        <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t.chat.ttft}</p>
         <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
           {formatMs(metrics.prefillMs)}
         </p>
       </div>
 
       <div>
-        <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Tokens</p>
+        <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t.chat.tokens}</p>
         <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
           {metrics.promptTokens ?? "—"} → {completionCount > 0 ? completionCount : "—"}
           {metrics.cachedTokens ? (
@@ -92,13 +94,9 @@ function MetricsStrip({ metrics, streaming }: { metrics: ChatMetrics; streaming:
 
       <div>
         <p className="flex items-center justify-between text-[10px] uppercase tracking-wide text-muted-foreground">
-          <span>Total</span>
+          <span>{t.chat.total}</span>
           <span className="font-mono text-[9px] normal-case text-muted-foreground/75">
-            {streaming
-              ? "en vivo"
-              : metrics.fromServerTimings
-                ? "servidor"
-                : "SSE"}
+            {streaming ? "live" : metrics.fromServerTimings ? "server" : "SSE"}
           </span>
         </p>
         <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
@@ -109,13 +107,84 @@ function MetricsStrip({ metrics, streaming }: { metrics: ChatMetrics; streaming:
   );
 }
 
+function CodeBlockView({ code, lang, onCopied }: { code: string; lang: string; onCopied: () => void }) {
+  const { t } = useI18n();
+  const { copied, copy } = useCopyFeedback();
+  return (
+    <div className="my-2 overflow-hidden rounded-lg border border-border/70 bg-[#08090c]">
+      <div className="flex items-center justify-between border-b border-border/50 px-3 py-1 text-[10px] text-muted-foreground">
+        <span className="font-mono uppercase">{lang || "code"}</span>
+        <button
+          type="button"
+          onClick={() => {
+            void copy(code).then((ok) => {
+              if (ok) onCopied();
+            });
+          }}
+          className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 hover:bg-secondary hover:text-foreground"
+        >
+          {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+          {t.chat.copy}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed text-foreground/90">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+function renderFormattedContent(content: string, onCopied: () => void) {
+  const segments: Array<{ kind: "text" | "code"; value: string; lang: string }> = [];
+  const fence = /```([\w+-]*)\n?([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = fence.exec(content)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ kind: "text", value: content.slice(lastIndex, match.index), lang: "" });
+    }
+    segments.push({ kind: "code", value: match[2].replace(/\n$/, ""), lang: match[1] ?? "" });
+    lastIndex = fence.lastIndex;
+  }
+  if (lastIndex < content.length) {
+    segments.push({ kind: "text", value: content.slice(lastIndex), lang: "" });
+  }
+  return segments.map((seg, idx) =>
+    seg.kind === "code" ? (
+      <CodeBlockView key={idx} code={seg.value} lang={seg.lang} onCopied={onCopied} />
+    ) : (
+      <span key={idx} className="whitespace-pre-wrap break-words">
+        {seg.value.split(/(`[^`\n]+`)/g).map((part, pIdx) =>
+          part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
+            <code
+              key={pIdx}
+              className="rounded bg-secondary/70 px-1 py-0.5 font-mono text-[11px] text-foreground"
+            >
+              {part.slice(1, -1)}
+            </code>
+          ) : (
+            part
+          ),
+        )}
+      </span>
+    ),
+  );
+}
+
 function AssistantMessageCard({
   message,
+  isLast,
+  canRegenerate,
+  onRegenerate,
   onCopied,
 }: {
   message: ChatMessage;
+  isLast: boolean;
+  canRegenerate: boolean;
+  onRegenerate: () => void;
   onCopied: () => void;
 }) {
+  const { t } = useI18n();
   const { copied, copy } = useCopyFeedback();
   const isStreaming = message.status === "streaming";
   const m = message.metrics;
@@ -134,7 +203,7 @@ function AssistantMessageCard({
             className="rounded-lg border border-border/60 bg-background/50 px-3 py-2"
           >
             <summary className="cursor-pointer select-none text-[11px] font-medium text-muted-foreground hover:text-foreground">
-              Razonamiento {isStreaming && !message.content ? "…" : ""}
+              {t.chat.thinking} {isStreaming && !message.content ? "…" : ""}
             </summary>
             <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-muted-foreground">
               {message.reasoning}
@@ -143,18 +212,18 @@ function AssistantMessageCard({
         )}
 
         {message.content ? (
-          <div className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">
-            {message.content}
+          <div className="text-xs leading-relaxed text-foreground">
+            {renderFormattedContent(message.content, onCopied)}
             {isStreaming && (
               <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-brand align-middle" />
             )}
           </div>
         ) : isStreaming ? (
           <p className="animate-pulse text-xs text-muted-foreground">
-            {message.reasoning ? "Generando respuesta…" : "Esperando primer token (prefill)…"}
+            {message.reasoning ? t.chat.generating : t.chat.waitingFirstToken}
           </p>
         ) : message.error ? null : (
-          <p className="text-xs italic text-muted-foreground">(Sin texto)</p>
+          <p className="text-xs italic text-muted-foreground">—</p>
         )}
 
         {message.error && (
@@ -180,25 +249,37 @@ function AssistantMessageCard({
             )}
             {message.status === "cancelled" && (
               <Badge variant="warning" className="text-[10px]">
-                Detenido
+                {t.status.stopped}
               </Badge>
             )}
           </div>
 
-          {message.content && (
-            <button
-              type="button"
-              onClick={() => {
-                void copy(message.content).then((ok) => {
-                  if (ok) onCopied();
-                });
-              }}
-              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-            >
-              {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
-              Copiar
-            </button>
-          )}
+          <div className="flex items-center gap-1">
+            {isLast && canRegenerate && (
+              <button
+                type="button"
+                onClick={onRegenerate}
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <RotateCcw className="h-3 w-3" />
+                {t.extra.chatRegenerate}
+              </button>
+            )}
+            {message.content && (
+              <button
+                type="button"
+                onClick={() => {
+                  void copy(message.content).then((ok) => {
+                    if (ok) onCopied();
+                  });
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+                {t.chat.copy}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -223,16 +304,32 @@ export function ChatView() {
   const reasoningEffort = useChatStore((s) => s.reasoningEffort);
   const setParams = useChatStore((s) => s.setParams);
   const startTurn = useChatStore((s) => s.startTurn);
+  const dropLastTurn = useChatStore((s) => s.dropLastTurn);
   const failTurn = useChatStore((s) => s.failTurn);
   const clearMessages = useChatStore((s) => s.clearMessages);
 
   const [input, setInput] = useState("");
   const [showParams, setShowParams] = useState(false);
+  const [selectedModel, setSelectedModel] = useState("");
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
 
-  const { targetHost, targetPort, displayHost, activeModel, serverOnline } =
+  const { targetHost, targetPort, displayHost, activeModel: defaultModel, serverOnline } =
     resolveActiveServer(config, snapshot, health);
+  const modelOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          defaultModel,
+          ...config.models
+            .map((m) => (m.alias || m.model.split(/[\\/]/).pop() || "").trim())
+            .filter(Boolean),
+        ]),
+      ),
+    [config.models, defaultModel],
+  );
+  const activeModel =
+    selectedModel && modelOptions.includes(selectedModel) ? selectedModel : defaultModel;
   const isGenerating = activeRequestId !== null;
 
   const lastAssistantMetrics = useMemo(() => {
@@ -323,7 +420,22 @@ export function ChatView() {
               {t.chat.title}
             </CardTitle>
             <CardDescription className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-              <span className="text-foreground/90">{activeModel}</span>
+              {modelOptions.length > 1 ? (
+                <Select
+                  aria-label="Model"
+                  className="h-6 w-auto min-w-[9rem] pr-2 font-mono text-[11px]"
+                  value={activeModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                >
+                  {modelOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <span className="text-foreground/90">{activeModel}</span>
+              )}
               <span className="text-border">·</span>
               <span>
                 http://{displayHost}:{targetPort}/v1
@@ -477,7 +589,7 @@ export function ChatView() {
             </div>
           </div>
         ) : (
-          messages.map((msg) =>
+          messages.map((msg, idx) =>
             msg.role === "user" ? (
               <div key={msg.id} className="flex items-start justify-end gap-3">
                 <div className="max-w-[82%] whitespace-pre-wrap break-words rounded-xl bg-secondary px-4 py-2.5 text-xs leading-relaxed text-foreground">
@@ -491,7 +603,13 @@ export function ChatView() {
               <AssistantMessageCard
                 key={msg.id}
                 message={msg}
-                onCopied={() => notify("success", "Respuesta copiada al portapapeles.")}
+                isLast={idx === messages.length - 1}
+                canRegenerate={!isGenerating && idx > 0 && messages[idx - 1].role === "user"}
+                onRegenerate={() => {
+                  const prevPrompt = dropLastTurn();
+                  if (prevPrompt) void handleSend(prevPrompt);
+                }}
+                onCopied={() => notify("success", "Copiado.")}
               />
             ),
           )

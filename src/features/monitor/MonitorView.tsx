@@ -8,6 +8,8 @@ import {
   ExternalLink,
   Pause,
   Play,
+  RefreshCw,
+  Square,
   Terminal,
   Trash2,
 } from "lucide-react";
@@ -31,14 +33,29 @@ const LEVEL_CLASS: Record<LogLevel, string> = {
   error: "text-destructive",
 };
 
-function formatTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString("es-ES", { hour12: false });
+function formatTime(ms: number, locale: string): string {
+  return new Date(ms).toLocaleTimeString(locale, { hour12: false });
+}
+
+function formatUptime(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds)) return "—";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
 export function MonitorView() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const snapshot = useBasaltStore((s) => s.serverSnapshot);
   const health = useBasaltStore((s) => s.health);
+  const loadedModels = useBasaltStore((s) => s.loadedModels);
+  const loadedModelsBusy = useBasaltStore((s) => s.loadedModelsBusy);
+  const busyAction = useBasaltStore((s) => s.busyAction);
+  const refreshLoadedModels = useBasaltStore((s) => s.refreshLoadedModels);
+  const unloadLoadedModel = useBasaltStore((s) => s.unloadLoadedModel);
+  const stopBasaltProcess = useBasaltStore((s) => s.stopBasaltProcess);
+  const stopAllModels = useBasaltStore((s) => s.stopAllModels);
   const config = useBasaltStore((s) => s.config);
   const logs = useBasaltStore((s) => s.logs);
   const clearLogs = useBasaltStore((s) => s.clearLogs);
@@ -67,9 +84,20 @@ export function MonitorView() {
   }, [logs, query, levelFilter, streamFilter]);
 
   useEffect(() => {
+    void refreshLoadedModels();
+  }, [refreshLoadedModels, snapshot.pid, snapshot.status]);
+
+  useEffect(() => {
     if (!autoScroll || !logContainerRef.current) return;
     logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
   }, [filteredLogs, autoScroll]);
+
+  const activeModelsList = loadedModels?.models ?? [];
+  const activeProcesses = loadedModels?.processes ?? [];
+  const canStopAny =
+    snapshot.pid !== null ||
+    activeProcesses.length > 0 ||
+    activeModelsList.some((m) => m.status === "loaded" || m.status === "loading");
 
   const handleScroll = () => {
     const el = logContainerRef.current;
@@ -94,7 +122,7 @@ export function MonitorView() {
     });
     if (!picked) return;
     const text = filteredLogs
-      .map((l) => `[${formatTime(l.timestampMs)}] [${l.stream}] [${l.level.toUpperCase()}] ${l.message}`)
+      .map((l) => `[${formatTime(l.timestampMs, locale)}] [${l.stream}] [${l.level.toUpperCase()}] ${l.message}`)
       .join("\n");
     await exportLogs(picked, text);
   };
@@ -114,7 +142,7 @@ export function MonitorView() {
               <div className="flex items-center gap-2">
                 {snapshot.pid === null && health?.reachable && (
                   <Badge variant="success">
-                    Externo · {health.status === "ready" ? "Listo" : "Activo"}
+                    {t.extra.externalBadge} · {t.status[health.status]}
                   </Badge>
                 )}
                 <Badge variant={meta.variant}>
@@ -146,7 +174,7 @@ export function MonitorView() {
               <div className="pt-3 sm:px-4 sm:pt-0">
                 <p className="text-[11px] text-muted-foreground">{t.extra.monitorContext}</p>
                 <p className="mt-1 font-mono text-sm font-medium tabular-nums">
-                  {(snapshot.maxContext ?? health?.maxContext)?.toLocaleString("es-ES") ?? "—"}
+                  {(snapshot.maxContext ?? health?.maxContext)?.toLocaleString(locale) ?? "—"}
                 </p>
               </div>
               <div className="pt-3 sm:pl-4 sm:pt-0">
@@ -217,6 +245,169 @@ export function MonitorView() {
           </CardContent>
         </Card>
       </div>
+
+      {loadedModels?.telemetry && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle>{t.extra.telemetryTitle}</CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-2 gap-4 text-xs sm:grid-cols-4">
+            <div>
+              <p className="text-[11px] text-muted-foreground">
+                {loadedModels.telemetry.gpu?.name ?? "GPU"}
+              </p>
+              <p className="mt-0.5 font-mono font-medium tabular-nums">
+                {loadedModels.telemetry.gpu?.usedMib != null && loadedModels.telemetry.gpu?.totalMib != null
+                  ? `${(loadedModels.telemetry.gpu.usedMib / 1024).toFixed(1)} / ${(loadedModels.telemetry.gpu.totalMib / 1024).toFixed(1)} GiB`
+                  : "—"}
+                {loadedModels.telemetry.gpu?.utilPct != null
+                  ? ` · ${loadedModels.telemetry.gpu.utilPct.toFixed(0)}%`
+                  : ""}
+              </p>
+              {(loadedModels.telemetry.gpu?.tempC != null || loadedModels.telemetry.gpu?.powerW != null) && (
+                <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {loadedModels.telemetry.gpu?.tempC != null ? `${Math.round(loadedModels.telemetry.gpu.tempC)} °C` : ""}
+                  {loadedModels.telemetry.gpu?.tempC != null && loadedModels.telemetry.gpu?.powerW != null ? " · " : ""}
+                  {loadedModels.telemetry.gpu?.powerW != null ? `${Math.round(loadedModels.telemetry.gpu.powerW)} W` : ""}
+                </p>
+              )}
+            </div>
+            <div>
+              <p className="text-[11px] text-muted-foreground">RAM</p>
+              <p className="mt-0.5 font-mono font-medium tabular-nums">
+                {loadedModels.telemetry.ram?.usedGib != null && loadedModels.telemetry.ram?.totalGib != null
+                  ? `${loadedModels.telemetry.ram.usedGib.toFixed(1)} / ${loadedModels.telemetry.ram.totalGib.toFixed(1)} GiB`
+                  : "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-muted-foreground">{t.extra.telemetrySlots}</p>
+              <p className="mt-0.5 font-mono font-medium tabular-nums">
+                {loadedModels.telemetry.concurrency?.running ?? 0} running · {loadedModels.telemetry.concurrency?.queued ?? 0} queued
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-muted-foreground">{t.extra.telemetryUptime}</p>
+              <p className="mt-0.5 font-mono font-medium tabular-nums">
+                {formatUptime(loadedModels.telemetry.uptimeS)}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
+          <div>
+            <CardTitle>{t.extra.activeModelsTitle}</CardTitle>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {t.extra.activeModelsDesc}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={loadedModelsBusy}
+              onClick={() => void refreshLoadedModels()}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadedModelsBusy ? "animate-spin" : ""}`} />
+              {t.extra.activeModelsRefresh}
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={!canStopAny || busyAction !== null}
+              onClick={() => void stopAllModels()}
+            >
+              <Square className="h-3 w-3 fill-current" />
+              {t.extra.activeModelsStopAll}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {activeModelsList.length === 0 && activeProcesses.length === 0 ? (
+            <p className="text-xs text-muted-foreground">{t.extra.activeModelsEmpty}</p>
+          ) : (
+            <div className="divide-y divide-border/50">
+              {activeModelsList.map((m) => {
+                const isLoaded = m.status === "loaded" || m.status === "loading";
+                return (
+                  <div
+                    key={`model-${m.id}`}
+                    className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-mono text-xs font-medium text-foreground">
+                          {m.id}
+                        </span>
+                        <Badge variant={isLoaded ? "success" : "outline"}>
+                          {m.asleep ? "asleep" : m.status}
+                        </Badge>
+                        {m.contextLength ? (
+                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                            {m.contextLength.toLocaleString(locale)} ctx
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    {isLoaded && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busyAction !== null}
+                        onClick={() => void unloadLoadedModel(m.id)}
+                      >
+                        <Square className="h-3 w-3" />
+                        {t.extra.activeModelsUnload}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+
+              {activeProcesses.map((proc) => (
+                <div
+                  key={`proc-${proc.pid}`}
+                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-medium text-foreground tabular-nums">
+                        PID {proc.pid}
+                      </span>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {proc.name}
+                      </span>
+                      <Badge variant={proc.managed ? "secondary" : "warning"}>
+                        {proc.managed ? t.extra.activeModelsManaged : t.extra.activeModelsExternal}
+                      </Badge>
+                    </div>
+                    {proc.commandLine && (
+                      <p
+                        className="truncate font-mono text-[11px] text-muted-foreground/80"
+                        title={proc.commandLine}
+                      >
+                        {proc.commandLine}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={busyAction !== null}
+                    onClick={() => void stopBasaltProcess(proc.pid)}
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    {t.extra.activeModelsStopProc}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card className="flex flex-col">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
@@ -302,7 +493,7 @@ export function MonitorView() {
               filteredLogs.map((entry) => (
                 <div key={entry.id} className="flex gap-2.5 whitespace-pre-wrap break-all">
                   <span className="shrink-0 select-none text-muted-foreground/45 tabular-nums">
-                    {formatTime(entry.timestampMs)}
+                    {formatTime(entry.timestampMs, locale)}
                   </span>
                   <span className="w-10 shrink-0 select-none text-muted-foreground/55">
                     {entry.stream === "system" ? "sys" : entry.stream === "stderr" ? "err" : "out"}

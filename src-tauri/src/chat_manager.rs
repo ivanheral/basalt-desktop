@@ -11,9 +11,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
 
-use crate::platform::{build_http_client, format_host_port, normalize_connect_host};
+use crate::platform::{format_host_port, normalize_connect_host, APP_USER_AGENT};
 
 pub const EVENT_CHAT: &str = "basalt://chat-event";
+const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 
 /// Mensaje de conversación enviado al endpoint OpenAI-compatible de Basalt.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,8 +106,13 @@ impl Default for ChatManager {
 
 impl ChatManager {
     pub fn new() -> Self {
+        let client = Client::builder()
+            .user_agent(APP_USER_AGENT)
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_else(|_| Client::new());
         Self {
-            client: build_http_client(None),
+            client,
             active: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -293,6 +299,20 @@ async fn run_chat_stream(
         };
 
         byte_buf.extend_from_slice(&chunk);
+        if byte_buf.len() > MAX_SSE_BUFFER_BYTES {
+            finalize_metrics(&mut metrics, started_at, first_token_at);
+            let msg = "respuesta SSE demasiado grande sin delimitador de línea".to_string();
+            emit_event(
+                app,
+                request_id,
+                "error",
+                None,
+                None,
+                &metrics,
+                Some(msg.clone()),
+            );
+            return Err(msg);
+        }
 
         while let Some(nl_pos) = byte_buf.iter().position(|b| *b == b'\n') {
             let line_bytes: Vec<u8> = byte_buf.drain(..=nl_pos).collect();

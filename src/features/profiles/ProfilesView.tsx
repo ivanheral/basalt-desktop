@@ -46,6 +46,7 @@ export function ProfilesView() {
   const [newDesc, setNewDesc] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const filtered = profiles.filter((p) => {
     const q = filter.trim().toLowerCase();
@@ -170,7 +171,7 @@ export function ProfilesView() {
             const modelCount = profile.config.models?.length ?? 0;
 
             const metaParts = [
-              `${modelCount} ${modelCount === 1 ? "modelo" : "modelos"}`,
+              `${modelCount} ${modelCount === 1 ? t.extra.profileModelSingular : t.extra.profileModelPlural}`,
               firstModel?.kv ? `kv:${String(firstModel.kv)}` : null,
               firstModel?.["max-context"] ? `ctx:${String(firstModel["max-context"])}` : null,
               firstModel?.gpu !== undefined ? `gpu:${String(firstModel.gpu)}` : null,
@@ -230,7 +231,7 @@ export function ProfilesView() {
                     </button>
                   </div>
                   <CardDescription className="line-clamp-2 text-[11px]">
-                    {profile.description || "Sin descripción."}
+                    {profile.description || t.extra.profileNoDesc}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -283,15 +284,38 @@ export function ProfilesView() {
                     >
                       <Download className="h-3.5 w-3.5" />
                     </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-7.5 w-7.5 text-muted-foreground hover:text-destructive"
-                      title="Eliminar"
-                      onClick={() => void deleteProfile(profile.id)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    {confirmDeleteId === profile.id ? (
+                      <div className="flex items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => {
+                            void deleteProfile(profile.id);
+                            setConfirmDeleteId(null);
+                          }}
+                        >
+                          {t.extra.profileConfirmDelete}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          {t.extra.profileCancel}
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-7.5 w-7.5 text-muted-foreground hover:text-destructive"
+                        title="Eliminar"
+                        aria-label={`Eliminar ${profile.name}`}
+                        onClick={() => setConfirmDeleteId(profile.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                   </div>
                 </CardContent>
               </Card>

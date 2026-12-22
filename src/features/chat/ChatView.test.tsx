@@ -66,7 +66,7 @@ describe("ChatView (streaming + métricas)", () => {
     expect(screen.getByText("259.2 tok/s")).toBeInTheDocument();
     expect(screen.getByText("185 ms")).toBeInTheDocument();
     expect(screen.getByText(/16 cache/)).toBeInTheDocument();
-    expect(screen.getByText("servidor")).toBeInTheDocument();
+    expect(screen.getByText("server")).toBeInTheDocument();
   });
 
   it("permite abrir el panel de parámetros y limpiar el historial", () => {

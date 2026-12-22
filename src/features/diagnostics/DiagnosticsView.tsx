@@ -57,6 +57,9 @@ export function DiagnosticsView() {
   const updateProgress = useBasaltStore((s) => s.updateProgress);
   const updatingBasalt = useBasaltStore((s) => s.updatingBasalt);
   const checkForBasaltUpdate = useBasaltStore((s) => s.checkForBasaltUpdate);
+  const desktopUpdateInfo = useBasaltStore((s) => s.desktopUpdateInfo);
+  const desktopUpdateChecking = useBasaltStore((s) => s.desktopUpdateChecking);
+  const checkForDesktopUpdate = useBasaltStore((s) => s.checkForDesktopUpdate);
   const installBasaltUpdate = useBasaltStore((s) => s.installBasaltUpdate);
   const serverRunning = useBasaltStore((s) => s.serverSnapshot.pid !== null);
 
@@ -218,7 +221,7 @@ export function DiagnosticsView() {
 
           {detectedExecutables.length > 1 && (
             <div className="space-y-2 border-t border-border/50 pt-4 md:col-span-2">
-              <Label>Binarios detectados ({detectedExecutables.length})</Label>
+              <Label>{t.extra.diagBinaries} ({detectedExecutables.length})</Label>
               <div className="flex flex-wrap gap-1.5">
                 {detectedExecutables.map((exe) => {
                   const selected = exe.toLowerCase() === settings.basaltExecutable.toLowerCase();
@@ -282,7 +285,7 @@ export function DiagnosticsView() {
               <>
                 <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-4">
                   <Badge variant={doctorReport.ok ? "success" : "destructive"}>
-                    {doctorReport.ok ? "Entorno listo" : "Con incidencias"}
+                    {doctorReport.ok ? t.extra.diagEnvReady : t.extra.diagHasIssues}
                   </Badge>
                   <span className="font-mono text-[11px] text-muted-foreground">
                     {doctorReport.usedJson
@@ -354,9 +357,9 @@ export function DiagnosticsView() {
                 )}
 
                 <div className="divide-y divide-border/40 border-t border-border/50">
-                  {doctorReport.checks.map((check) => (
+                  {doctorReport.checks.map((check, idx) => (
                     <div
-                      key={`${check.id}-${check.message.slice(0, 12)}`}
+                      key={`${check.id}-${idx}`}
                       className="flex items-start gap-2.5 py-2 text-xs"
                     >
                       <span className="mt-0.5">{renderCheckIcon(check.status)}</span>
@@ -373,7 +376,7 @@ export function DiagnosticsView() {
                 {doctorReport.rawOutput && (
                   <details className="border-t border-border/50 pt-3">
                     <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
-                      Salida sin procesar
+                      {t.extra.diagRawOutput}
                     </summary>
                     <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-[#08090c] p-3 font-mono text-[11px] text-muted-foreground whitespace-pre-wrap">
                       {doctorReport.rawOutput}
@@ -478,12 +481,56 @@ export function DiagnosticsView() {
                       variant="ghost"
                       size="icon"
                       className="h-7.5 w-7.5 shrink-0"
-                      title="Ver release en GitHub"
+                      title={t.extra.diagViewRelease}
                       onClick={() => void openExternalUrl(updateInfo.releaseUrl)}
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                     </Button>
                   )}
+                </div>
+
+                {updateInfo?.releaseNotes && (
+                  <details className="rounded-md border border-border/50 bg-background/40 px-2.5 py-1.5 text-[11px]">
+                    <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                      {t.extra.diagReleaseNotes}
+                    </summary>
+                    <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[10px] text-muted-foreground">
+                      {updateInfo.releaseNotes}
+                    </pre>
+                  </details>
+                )}
+
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-[11px]">
+                  <div className="min-w-0">
+                    <p className="font-medium text-foreground">{t.extra.diagDesktopUpdateTitle}</p>
+                    <p className="truncate font-mono text-[10px] text-muted-foreground">
+                      {desktopUpdateInfo
+                        ? desktopUpdateInfo.updateAvailable
+                          ? `${t.extra.diagDesktopUpdateAvailable}: ${desktopUpdateInfo.latestTag}`
+                          : `${desktopUpdateInfo.currentVersion} (${t.diagnostics.updateUpToDate})`
+                        : "—"}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {desktopUpdateInfo?.updateAvailable && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void openExternalUrl(desktopUpdateInfo.releaseUrl)}
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={desktopUpdateChecking}
+                      onClick={() => void checkForDesktopUpdate(false)}
+                      title={t.diagnostics.updateCheck}
+                    >
+                      <RefreshCw className={`h-3 w-3 ${desktopUpdateChecking ? "animate-spin" : ""}`} />
+                    </Button>
+                  </div>
                 </div>
               </div>
             </CardContent>
@@ -493,7 +540,7 @@ export function DiagnosticsView() {
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2">
                 <Cpu className="h-3.5 w-3.5 text-muted-foreground" />
-                Auto-tuning CPU
+                {t.extra.diagAutoTuning}
               </CardTitle>
               <CardDescription>
                 {t.extra.diagProbeDesc}
@@ -514,7 +561,7 @@ export function DiagnosticsView() {
                 <div className="space-y-1.5 border-t border-border/50 pt-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <Badge variant={probeResult.suggestedPoolWorkers ? "success" : "warning"}>
-                      {probeResult.found ? "Ejecutado" : "No encontrado"}
+                      {probeResult.found ? t.extra.diagExecuted : t.extra.diagNotFound}
                     </Badge>
                     {probeResult.suggestedPoolWorkers && (
                       <span className="font-mono text-[11px] text-foreground">

@@ -15,8 +15,9 @@ use crate::hf_manager::{
     self, HfBasaltFile, HfCatalogItem, HfDownloadProgress, HfManager, HfRepoSummary,
 };
 use crate::models::{
-    AppSettings, DetectedEnvironment, DoctorReport, HealthStatus, LogEntry, ModelFileInfo,
-    ProbeResult, ProfileRecord, ServerSnapshot, ServerStatus, StartServerOptions,
+    AppSettings, DesktopUpdateInfo, DetectedEnvironment, DoctorReport, HealthStatus,
+    LoadedModelsSnapshot, LogEntry, ModelFileInfo, ProbeResult, ProfileRecord, ServerSnapshot,
+    ServerStatus, StartServerOptions,
 };
 use crate::process_manager::{self, HealthUpdate, ProcessManager};
 use crate::system_inspector::{self, SystemInspection, WorkspaceInitResult};
@@ -199,6 +200,58 @@ pub async fn stop_server(
 }
 
 #[tauri::command]
+pub async fn list_loaded_models(
+    pm: State<'_, ProcessManager>,
+    host: String,
+    port: u16,
+    api_key: Option<String>,
+) -> Result<LoadedModelsSnapshot, String> {
+    let managed_pid = pm.snapshot().await.pid;
+    let status_res = healthcheck::fetch_v1_status(&host, port, api_key.as_deref(), None).await;
+    let (server_reachable, models, telemetry) = match status_res {
+        Ok((list, tel)) => (true, list, tel),
+        Err(_) => (false, Vec::new(), None),
+    };
+    let processes =
+        tokio::task::spawn_blocking(move || process_manager::list_basalt_processes(managed_pid))
+            .await
+            .unwrap_or_default();
+    Ok(LoadedModelsSnapshot {
+        server_reachable,
+        models,
+        telemetry,
+        processes,
+    })
+}
+
+#[tauri::command]
+pub async fn unload_model(
+    host: String,
+    port: u16,
+    model_id: String,
+    api_key: Option<String>,
+) -> Result<String, String> {
+    healthcheck::unload_model(&host, port, &model_id, api_key.as_deref(), None).await
+}
+
+#[tauri::command]
+pub async fn stop_basalt_process(
+    app: AppHandle,
+    pm: State<'_, ProcessManager>,
+    pid: u32,
+) -> Result<bool, String> {
+    pm.stop_process_by_pid(&app, pid).await
+}
+
+#[tauri::command]
+pub async fn stop_all_models(
+    app: AppHandle,
+    pm: State<'_, ProcessManager>,
+) -> Result<usize, String> {
+    pm.stop_all(&app).await
+}
+
+#[tauri::command]
 pub async fn restart_server(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -240,7 +293,14 @@ pub async fn export_logs(
             .recent_logs(None)
             .await
             .into_iter()
-            .map(|e| format!("[{}] [{:?}] {}", e.timestamp_ms, e.level, e.message))
+            .map(|e| {
+                format!(
+                    "[{}] [{}] {}",
+                    e.timestamp_ms,
+                    format!("{:?}", e.level).to_uppercase(),
+                    e.message
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n"),
     };
@@ -373,8 +433,9 @@ pub async fn download_hf_model(
     file_path: String,
     dest_dir: String,
     token: Option<String>,
+    expected_sha256: Option<String>,
 ) -> Result<HfDownloadProgress, String> {
-    hf.download_file(app, repo_id, file_path, dest_dir, token)
+    hf.download_file(app, repo_id, file_path, dest_dir, token, expected_sha256)
         .await
 }
 
@@ -439,6 +500,11 @@ pub async fn cancel_chat_stream(
 #[tauri::command]
 pub async fn check_basalt_update(executable: String) -> Result<BasaltUpdateInfo, String> {
     updater::check_basalt_update(&executable).await
+}
+
+#[tauri::command]
+pub async fn check_desktop_update() -> Result<DesktopUpdateInfo, String> {
+    updater::check_desktop_update().await
 }
 
 #[tauri::command]

@@ -21,28 +21,86 @@ interface ChatParams {
   reasoningEffort: string;
 }
 
+const STORAGE_KEY = "basalt-desktop-chat-v1";
+const MAX_PERSISTED_MESSAGES = 50;
+
+interface PersistedChatState extends ChatParams {
+  messages: ChatMessage[];
+}
+
+function loadPersistedChat(): PersistedChatState {
+  const empty: PersistedChatState = {
+    messages: [],
+    systemPrompt: "",
+    temperature: "",
+    topP: "",
+    maxTokens: "",
+    reasoningEffort: "",
+  };
+  if (typeof window === "undefined") return empty;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<PersistedChatState>;
+    const messages = Array.isArray(parsed.messages)
+      ? parsed.messages
+          .filter((m) => m && typeof m.content === "string" && (m.role === "user" || m.role === "assistant"))
+          .map((m) => (m.status === "streaming" ? { ...m, status: "cancelled" as const } : m))
+          .slice(-MAX_PERSISTED_MESSAGES)
+      : [];
+    return {
+      messages,
+      systemPrompt: typeof parsed.systemPrompt === "string" ? parsed.systemPrompt : "",
+      temperature: typeof parsed.temperature === "string" ? parsed.temperature : "",
+      topP: typeof parsed.topP === "string" ? parsed.topP : "",
+      maxTokens: typeof parsed.maxTokens === "string" ? parsed.maxTokens : "",
+      reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : "",
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function savePersistedChat(state: ChatStore): void {
+  if (typeof window === "undefined") return;
+  try {
+    const payload: PersistedChatState = {
+      messages: state.messages.slice(-MAX_PERSISTED_MESSAGES),
+      systemPrompt: state.systemPrompt,
+      temperature: state.temperature,
+      topP: state.topP,
+      maxTokens: state.maxTokens,
+      reasoningEffort: state.reasoningEffort,
+    };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Silencioso si localStorage no está disponible o lleno.
+  }
+}
+
 interface ChatStore extends ChatParams {
   messages: ChatMessage[];
   activeRequestId: string | null;
 
   setParams: (patch: Partial<ChatParams>) => void;
   startTurn: (requestId: string, userText: string) => void;
+  dropLastTurn: () => string | null;
   applyStreamEvent: (event: ChatStreamEvent) => void;
   failTurn: (requestId: string, errorMessage: string) => void;
   clearMessages: () => void;
 }
 
-/** Store ligero para conservar el historial de Chat y el streaming entre vistas. */
-export const useChatStore = create<ChatStore>()((set) => ({
-  messages: [],
-  activeRequestId: null,
-  systemPrompt: "",
-  temperature: "",
-  topP: "",
-  maxTokens: "",
-  reasoningEffort: "",
+const initial = loadPersistedChat();
 
-  setParams: (patch) => set((state) => ({ ...state, ...patch })),
+/** Store persistente para conservar el historial de Chat y el streaming entre vistas y sesiones. */
+export const useChatStore = create<ChatStore>()((set, get) => ({
+  ...initial,
+  activeRequestId: null,
+
+  setParams: (patch) => {
+    set((state) => ({ ...state, ...patch }));
+    savePersistedChat(get());
+  },
 
   startTurn: (requestId, userText) => {
     const now = Date.now();
@@ -71,9 +129,22 @@ export const useChatStore = create<ChatStore>()((set) => ({
       messages: [...state.messages, userMsg, assistantMsg],
       activeRequestId: requestId,
     }));
+    savePersistedChat(get());
   },
 
-  applyStreamEvent: (event) =>
+  dropLastTurn: () => {
+    const { messages, activeRequestId } = get();
+    if (activeRequestId !== null || messages.length < 2) return null;
+    const last = messages[messages.length - 1];
+    const prev = messages[messages.length - 2];
+    if (last.role !== "assistant" || prev.role !== "user") return null;
+    set({ messages: messages.slice(0, -2) });
+    savePersistedChat(get());
+    return prev.content;
+  },
+
+  applyStreamEvent: (event) => {
+    let finished = false;
     set((state) => {
       const messages = state.messages.map((msg) => {
         if (msg.requestId !== event.requestId) return msg;
@@ -95,7 +166,7 @@ export const useChatStore = create<ChatStore>()((set) => ({
         };
       });
 
-      const finished =
+      finished =
         event.kind === "done" || event.kind === "cancelled" || event.kind === "error";
       return {
         messages,
@@ -104,9 +175,11 @@ export const useChatStore = create<ChatStore>()((set) => ({
             ? null
             : state.activeRequestId,
       };
-    }),
+    });
+    if (finished) savePersistedChat(get());
+  },
 
-  failTurn: (requestId, errorMessage) =>
+  failTurn: (requestId, errorMessage) => {
     set((state) => ({
       messages: state.messages.map((msg) =>
         msg.requestId === requestId && msg.status === "streaming"
@@ -115,7 +188,12 @@ export const useChatStore = create<ChatStore>()((set) => ({
       ),
       activeRequestId:
         state.activeRequestId === requestId ? null : state.activeRequestId,
-    })),
+    }));
+    savePersistedChat(get());
+  },
 
-  clearMessages: () => set({ messages: [], activeRequestId: null }),
+  clearMessages: () => {
+    set({ messages: [], activeRequestId: null });
+    savePersistedChat(get());
+  },
 }));

@@ -1048,7 +1048,7 @@ fn query_system_memory() -> MemoryInfo {
 }
 
 #[cfg(windows)]
-fn query_disk_space(target_path: &Path) -> DiskSpaceInfo {
+pub fn query_disk_space(target_path: &Path) -> DiskSpaceInfo {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
@@ -1087,7 +1087,7 @@ fn query_disk_space(target_path: &Path) -> DiskSpaceInfo {
 }
 
 #[cfg(unix)]
-fn query_disk_space(target_path: &Path) -> DiskSpaceInfo {
+pub fn query_disk_space(target_path: &Path) -> DiskSpaceInfo {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 

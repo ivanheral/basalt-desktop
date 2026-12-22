@@ -11,6 +11,7 @@ import type {
   ChatMetrics,
   ChatStreamEvent,
   ChatStreamRequest,
+  DesktopUpdateInfo,
   DetectedAgent,
   DetectedEnvironment,
   DoctorReport,
@@ -21,6 +22,7 @@ import type {
   HfRepoSummary,
   LaunchAgentRequest,
   LaunchAgentResult,
+  LoadedModelsSnapshot,
   LogEntry,
   ModelFileInfo,
   ProbeResult,
@@ -68,6 +70,22 @@ export const api = {
   startServer: (options: StartServerOptions) =>
     call<ServerSnapshot>("start_server", { options }),
   stopServer: () => call<ServerSnapshot>("stop_server"),
+  listLoadedModels: (host: string, port: number, apiKey?: string) =>
+    call<LoadedModelsSnapshot>("list_loaded_models", {
+      host,
+      port,
+      apiKey: apiKey || null,
+    }),
+  unloadModel: (host: string, port: number, modelId: string, apiKey?: string) =>
+    call<string>("unload_model", {
+      host,
+      port,
+      modelId,
+      apiKey: apiKey || null,
+    }),
+  stopBasaltProcess: (pid: number) =>
+    call<boolean>("stop_basalt_process", { pid }),
+  stopAllModels: () => call<number>("stop_all_models"),
   restartServer: (options: StartServerOptions) =>
     call<ServerSnapshot>("restart_server", { options }),
   getServerStatus: () => call<ServerSnapshot>("get_server_status"),
@@ -127,12 +145,14 @@ export const api = {
     filePath: string;
     destDir: string;
     token?: string;
+    expectedSha256?: string | null;
   }) =>
     call<HfDownloadProgress>("download_hf_model", {
       repoId: params.repoId,
       filePath: params.filePath,
       destDir: params.destDir,
       token: params.token || null,
+      expectedSha256: params.expectedSha256 || null,
     }),
   cancelHfDownload: (downloadId: string) =>
     call<boolean>("cancel_hf_download", { downloadId }),
@@ -157,6 +177,7 @@ export const api = {
     call<boolean>("cancel_chat_stream", { requestId }),
   checkBasaltUpdate: (executable: string) =>
     call<BasaltUpdateInfo>("check_basalt_update", { executable }),
+  checkDesktopUpdate: () => call<DesktopUpdateInfo>("check_desktop_update"),
   updateBasaltEngine: (request: UpdateBasaltRequest) =>
     call<BasaltUpdateProgress>("update_basalt_engine", { request }),
   setAppLanguage: (language: string) =>

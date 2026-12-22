@@ -1,7 +1,7 @@
 import type { StateCreator } from "zustand";
 import { detectBrowserLocale } from "@/i18n/translations";
 import { api, isTauriRuntime } from "@/lib/tauri";
-import { extractServerEndpoint, splitCliArgs } from "@/schemas/basaltConfig";
+import { extractCliApiKey, extractServerEndpoint, splitCliArgs } from "@/schemas/basaltConfig";
 import type { AppSettings } from "@/types/config";
 import {
   buildStartOptions,
@@ -50,6 +50,8 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   detectedExecutables: [],
   serverSnapshot: DEFAULT_SERVER_SNAPSHOT,
   health: null,
+  loadedModels: null,
+  loadedModelsBusy: false,
   logs: [],
   doctorReport: null,
   doctorRunning: false,
@@ -129,10 +131,31 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
         wizardOpen: !mergedSettings.setupCompleted,
       });
 
-      const active =
-        profiles.find((p) => p.id === mergedSettings.activeProfileId) ?? profiles[0];
-      if (active) get().applyProfile(active);
+      let loadedExternal = false;
+      const savedExternal = mergedSettings.lastConfigPath.trim();
+      if (savedExternal) {
+        try {
+          const extCfg = await api.readConfigFile(savedExternal);
+          get().updateConfig(extCfg);
+          loadedExternal = true;
+        } catch {
+          mergedSettings.lastConfigPath = "";
+          set({ settings: mergedSettings });
+          await api.saveSettings(mergedSettings);
+          get().notify(
+            "warn",
+            `No se pudo recargar '${savedExternal}'; se aplicó el perfil activo.`,
+          );
+        }
+      }
+      if (!loadedExternal) {
+        const active =
+          profiles.find((p) => p.id === mergedSettings.activeProfileId) ?? profiles[0];
+        if (active) get().applyProfile(active);
+      }
       await get().refreshModels();
+      void get().refreshLoadedModels();
+      void get().checkForDesktopUpdate(true);
       if (mergedSettings.basaltExecutable.trim()) {
         void get().checkForBasaltUpdate(true);
       }
@@ -243,8 +266,87 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     set({ busyAction: "stop" });
     try {
       set({ serverSnapshot: await api.stopServer(), health: null });
+      void get().refreshLoadedModels();
     } catch (err) {
       get().notify("error", `Error al detener Basalt: ${getErrorMessage(err)}`);
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  stopAllModels: async () => {
+    set({ busyAction: "stop" });
+    try {
+      const count = await api.stopAllModels();
+      const snapshot = await api.getServerStatus();
+      set({ serverSnapshot: snapshot, health: null });
+      await get().refreshLoadedModels();
+      get().notify(
+        "success",
+        count > 0
+          ? `Se detuvo ${count} proceso(s) de Basalt.`
+          : "No había modelos ni procesos de Basalt activos.",
+      );
+    } catch (err) {
+      get().notify("error", `Error al detener los modelos: ${getErrorMessage(err)}`);
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  refreshLoadedModels: async () => {
+    if (!isTauriRuntime()) return;
+    const { config, serverSnapshot, extraArgsRaw } = get();
+    const { host, port } =
+      serverSnapshot.pid !== null
+        ? { host: serverSnapshot.host, port: serverSnapshot.port }
+        : extractServerEndpoint(config);
+    const apiKey = extractCliApiKey(extraArgsRaw);
+    set({ loadedModelsBusy: true });
+    try {
+      const snap = await api.listLoadedModels(host, port, apiKey);
+      set({ loadedModels: snap });
+    } catch {
+      // Silencioso para no inundar con toasts durante refrescos.
+    } finally {
+      set({ loadedModelsBusy: false });
+    }
+  },
+
+  unloadLoadedModel: async (modelId) => {
+    const { config, serverSnapshot, extraArgsRaw, notify } = get();
+    const { host, port } =
+      serverSnapshot.pid !== null
+        ? { host: serverSnapshot.host, port: serverSnapshot.port }
+        : extractServerEndpoint(config);
+    const apiKey = extractCliApiKey(extraArgsRaw);
+    set({ busyAction: "stop" });
+    try {
+      await api.unloadModel(host, port, modelId, apiKey);
+      notify("success", `Modelo '${modelId}' descargado de memoria.`);
+      await Promise.all([get().pollHealth(), get().refreshLoadedModels()]);
+    } catch (err) {
+      notify("error", getErrorMessage(err));
+    } finally {
+      set({ busyAction: null });
+    }
+  },
+
+  stopBasaltProcess: async (pid) => {
+    const { notify } = get();
+    set({ busyAction: "stop" });
+    try {
+      const stopped = await api.stopBasaltProcess(pid);
+      set({ serverSnapshot: await api.getServerStatus() });
+      await Promise.all([get().pollHealth(), get().refreshLoadedModels()]);
+      notify(
+        stopped ? "success" : "info",
+        stopped
+          ? `Proceso Basalt (PID ${pid}) detenido.`
+          : `El proceso PID ${pid} ya no estaba activo.`,
+      );
+    } catch (err) {
+      notify("error", `No se pudo detener PID ${pid}: ${getErrorMessage(err)}`);
     } finally {
       set({ busyAction: null });
     }

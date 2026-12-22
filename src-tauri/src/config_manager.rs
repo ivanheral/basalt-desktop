@@ -56,7 +56,18 @@ impl ConfigManager {
         }
         let raw =
             fs::read_to_string(&path).map_err(|e| format!("no se pudo leer settings.json: {e}"))?;
-        serde_json::from_str(&raw).map_err(|e| format!("settings.json inválido: {e}"))
+        match serde_json::from_str::<AppSettings>(&raw) {
+            Ok(parsed) => Ok(parsed),
+            Err(err) => {
+                let backup = self.base_dir.join("settings.json.corrupt.bak");
+                let _ = fs::copy(&path, &backup);
+                eprintln!(
+                    "advertencia: settings.json corrupto ({err}); copia en '{}' y se usan defaults",
+                    backup.display()
+                );
+                Ok(AppSettings::default())
+            }
+        }
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
@@ -130,8 +141,11 @@ impl ConfigManager {
             let Ok(raw) = fs::read_to_string(&path) else {
                 continue;
             };
-            if let Ok(profile) = serde_json::from_str::<ProfileRecord>(&raw) {
-                profiles.push(profile);
+            match serde_json::from_str::<ProfileRecord>(&raw) {
+                Ok(profile) => profiles.push(profile),
+                Err(err) => {
+                    eprintln!("advertencia: perfil ignorado '{}' ({err})", path.display());
+                }
             }
         }
         profiles.sort_by_key(|a| {
@@ -190,7 +204,7 @@ impl ConfigManager {
             id: format!(
                 "{}-{}",
                 slugify_id(&name),
-                &Uuid::new_v4().simple().to_string()[..6]
+                &Uuid::new_v4().simple().to_string()[..12]
             ),
             name,
             description: source.description,
@@ -244,7 +258,7 @@ impl ConfigManager {
             parsed.id = if self.profile_path(&candidate_id)?.exists() {
                 format!(
                     "{candidate_id}-{}",
-                    &Uuid::new_v4().simple().to_string()[..6]
+                    &Uuid::new_v4().simple().to_string()[..12]
                 )
             } else {
                 candidate_id
@@ -263,7 +277,7 @@ impl ConfigManager {
                 id: format!(
                     "{}-{}",
                     slugify_id(&fallback_name),
-                    &Uuid::new_v4().simple().to_string()[..6]
+                    &Uuid::new_v4().simple().to_string()[..12]
                 ),
                 name: fallback_name,
                 description: format!("Importado desde {}", path.display()),

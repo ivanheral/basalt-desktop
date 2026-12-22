@@ -1,10 +1,17 @@
-import { Copy, FolderOpen, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, Copy, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { useI18n } from "@/i18n/useI18n";
+import {
+  clearModelSpecificFlags,
+  findMatchingProfileForModel,
+  getActiveModelSpecificFlags,
+} from "@/lib/modelSwitch";
+import { modelAliasFromPath } from "@/lib/status";
 import { pickFile } from "@/lib/tauri";
 import { countGpus, formatBytes } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
@@ -28,20 +35,39 @@ const CONTEXT_PRESETS = [
 
 export function ModelsTab() {
   const { t } = useI18n();
-  const modelsConfig = useBasaltStore((s) => s.config.models);
+  const config = useBasaltStore((s) => s.config);
+  const modelsConfig = config.models;
   const detectedModels = useBasaltStore((s) => s.models);
+  const profiles = useBasaltStore((s) => s.profiles);
+  const applyProfile = useBasaltStore((s) => s.applyProfile);
+  const updateConfig = useBasaltStore((s) => s.updateConfig);
   const selectedIdx = useBasaltStore((s) => s.selectedModelIndex);
   const setSelectedIdx = useBasaltStore((s) => s.setSelectedModelIndex);
   const addModel = useBasaltStore((s) => s.addModel);
   const duplicateModel = useBasaltStore((s) => s.duplicateModel);
   const removeModel = useBasaltStore((s) => s.removeModel);
   const setModelField = useBasaltStore((s) => s.setModelField);
+  const [switchedFrom, setSwitchedFrom] = useState<string | null>(null);
 
   const safeIdx = Math.min(selectedIdx, Math.max(0, modelsConfig.length - 1));
   const current = modelsConfig[safeIdx];
   if (!current) return null;
 
   const gpuCount = countGpus(current.gpu);
+  const staleFlags = switchedFrom ? getActiveModelSpecificFlags(config, safeIdx) : [];
+  const matchingProfile = switchedFrom
+    ? findMatchingProfileForModel(profiles, current.model)
+    : null;
+  const showSwitchBanner = Boolean(
+    switchedFrom && (staleFlags.length > 0 || matchingProfile),
+  );
+
+  const applyModelSelection = (nextPath: string) => {
+    if (nextPath && nextPath !== current.model) {
+      setSwitchedFrom(current.model);
+    }
+    setModelField(safeIdx, "model", nextPath);
+  };
 
   const handleBrowseModel = async () => {
     const picked = await pickFile({
@@ -49,7 +75,7 @@ export function ModelsTab() {
       filters: [{ name: "Modelo Basalt", extensions: ["basalt"] }],
     });
     if (picked) {
-      setModelField(safeIdx, "model", picked);
+      applyModelSelection(picked);
     }
   };
 
@@ -118,7 +144,7 @@ export function ModelsTab() {
                   className="font-mono text-xs sm:w-64"
                   value={detectedModels.some((m) => m.path === current.model) ? current.model : ""}
                   onChange={(e) => {
-                    if (e.target.value) setModelField(safeIdx, "model", e.target.value);
+                    if (e.target.value) applyModelSelection(e.target.value);
                   }}
                 >
                   <option value="">{t.extra.modelsChooseDetected}</option>
@@ -148,6 +174,53 @@ export function ModelsTab() {
                 </Button>
               </div>
             </div>
+            {showSwitchBanner && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] text-warning">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {t.extra.modelSwitchFlagsWarn}
+                    {staleFlags.length > 0 && (
+                      <span className="ml-1 font-mono text-foreground/90">
+                        ({staleFlags.join(", ")})
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {matchingProfile && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        applyProfile(matchingProfile);
+                        setSwitchedFrom(null);
+                      }}
+                    >
+                      {t.extra.modelSwitchLoadProfile}: {matchingProfile.name}
+                    </Button>
+                  )}
+                  {staleFlags.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        updateConfig(
+                          clearModelSpecificFlags(
+                            config,
+                            safeIdx,
+                            modelAliasFromPath(current.model),
+                          ),
+                        );
+                        setSwitchedFrom(null);
+                      }}
+                    >
+                      {t.extra.modelSwitchClearBtn}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <TextField

@@ -5,9 +5,11 @@ import type {
   BasaltConfigV2,
   BasaltUpdateInfo,
   BasaltUpdateProgress,
+  DesktopUpdateInfo,
   DoctorReport,
   HealthStatus,
   HfDownloadProgress,
+  LoadedModelsSnapshot,
   LogEntry,
   ModelFileInfo,
   ProbeResult,
@@ -31,7 +33,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   modelsDir: "",
   pythonPath: "",
   probeExecutable: "",
-  minimizeToTray: true,
+  minimizeToTray: false,
   setupCompleted: false,
   language: "es",
   lastConfigPath: "",
@@ -166,9 +168,12 @@ export interface UpdaterSlice {
   updateChecking: boolean;
   updateProgress: BasaltUpdateProgress | null;
   updatingBasalt: boolean;
+  desktopUpdateInfo: DesktopUpdateInfo | null;
+  desktopUpdateChecking: boolean;
 
   setUpdateProgress: (progress: BasaltUpdateProgress | null) => void;
   checkForBasaltUpdate: (silent?: boolean) => Promise<BasaltUpdateInfo | null>;
+  checkForDesktopUpdate: (silent?: boolean) => Promise<DesktopUpdateInfo | null>;
   installBasaltUpdate: () => Promise<void>;
 }
 
@@ -182,6 +187,8 @@ export interface ServerSlice {
   detectedExecutables: string[];
   serverSnapshot: ServerSnapshot;
   health: HealthStatus | null;
+  loadedModels: LoadedModelsSnapshot | null;
+  loadedModelsBusy: boolean;
   logs: LogEntry[];
   doctorReport: DoctorReport | null;
   doctorRunning: boolean;
@@ -210,6 +217,10 @@ export interface ServerSlice {
 
   startServer: () => Promise<void>;
   stopServer: () => Promise<void>;
+  stopAllModels: () => Promise<void>;
+  refreshLoadedModels: () => Promise<void>;
+  unloadLoadedModel: (modelId: string) => Promise<void>;
+  stopBasaltProcess: (pid: number) => Promise<void>;
   restartServer: () => Promise<void>;
   pollHealth: () => Promise<void>;
   clearLogs: () => Promise<void>;

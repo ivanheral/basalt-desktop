@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bot,
   CheckCircle2,
@@ -17,6 +17,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { PathField } from "@/components/ui/path-field";
+import { Select } from "@/components/ui/select";
 import { useI18n } from "@/i18n/useI18n";
 import { resolveActiveServer } from "@/lib/status";
 import { api, isTauriRuntime, pickDirectory } from "@/lib/tauri";
@@ -36,12 +37,27 @@ export function AgentsView() {
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [scanning, setScanning] = useState(false);
   const [workingDir, setWorkingDir] = useState("");
+  const [selectedModel, setSelectedModel] = useState("");
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [lastLaunch, setLastLaunch] = useState<LaunchAgentResult | null>(null);
   const { copy } = useCopyFeedback();
 
-  const { targetHost, targetPort, displayHost, activeModel, activeContext, serverOnline } =
+  const { targetHost, targetPort, displayHost, activeModel: defaultModel, activeContext, serverOnline } =
     resolveActiveServer(config, snapshot, health);
+  const modelOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          defaultModel,
+          ...config.models
+            .map((m) => (m.alias || m.model.split(/[\\/]/).pop() || "").trim())
+            .filter(Boolean),
+        ]),
+      ),
+    [config.models, defaultModel],
+  );
+  const activeModel =
+    selectedModel && modelOptions.includes(selectedModel) ? selectedModel : defaultModel;
 
   const scanAgents = async () => {
     if (!isTauriRuntime()) return;
@@ -140,7 +156,22 @@ export function AgentsView() {
             <div className="pl-4">
               <p className="text-[11px] text-muted-foreground">{t.agents.modelLabel}</p>
               <div className="mt-0.5 flex items-center gap-2">
-                <span className="truncate font-mono font-medium">{activeModel}</span>
+                {modelOptions.length > 1 ? (
+                  <Select
+                    aria-label={t.agents.modelLabel}
+                    className="h-6 w-auto min-w-[8rem] pr-2 font-mono text-[11px]"
+                    value={activeModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                  >
+                    {modelOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <span className="truncate font-mono font-medium">{activeModel}</span>
+                )}
                 <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${serverOnline ? "bg-success" : "bg-warning"}`}

@@ -364,19 +364,22 @@ fn build_windows_launch_script(
     args: &[String],
 ) -> Vec<u8> {
     // BOM UTF-8 para que Windows PowerShell 5.1 interprete rutas y títulos no ASCII correctamente.
+    // Los secretos (KEY/TOKEN) se heredan vía Command::env y no se escriben en disco.
     let mut script = String::from("\u{FEFF}");
     script.push_str(&format!(
         "$Host.UI.RawUI.WindowTitle = {}\r\n",
         ps_quote(&format!("{display_name} — Basalt"))
     ));
     for (k, v) in env {
+        if is_secret_env_var(k) {
+            continue;
+        }
         script.push_str(&format!("$env:{k} = {}\r\n", ps_quote(v)));
     }
     script.push_str(&format!(
         "Set-Location -LiteralPath {}\r\n",
         ps_quote(&working_dir.to_string_lossy())
     ));
-    // Elimina el script temporal para no dejar tokens/API keys persistidos en disco.
     script.push_str(&format!(
         "Remove-Item -LiteralPath {} -Force -ErrorAction SilentlyContinue\r\n",
         ps_quote(&script_path.to_string_lossy())
@@ -396,6 +399,10 @@ fn build_windows_launch_script(
         script.push_str(&format!("& {} {arg_list}\r\n", ps_quote(exe)));
     }
     script.into_bytes()
+}
+
+fn is_secret_env_var(key: &str) -> bool {
+    key.contains("KEY") || key.contains("TOKEN")
 }
 
 #[cfg(any(windows, test))]
@@ -429,17 +436,22 @@ fn spawn_terminal_script(
     } else {
         "powershell.exe"
     };
-    Command::new(shell_bin)
-        .args([
-            "-NoExit",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            &script_path.to_string_lossy(),
-        ])
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map_err(|e| format!("no se pudo abrir la terminal para {display_name}: {e}"))?;
+    let mut cmd = Command::new(shell_bin);
+    for (k, v) in env {
+        if is_secret_env_var(k) {
+            cmd.env(k, v);
+        }
+    }
+    cmd.args([
+        "-NoExit",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        &script_path.to_string_lossy(),
+    ])
+    .creation_flags(CREATE_NEW_CONSOLE)
+    .spawn()
+    .map_err(|e| format!("no se pudo abrir la terminal para {display_name}: {e}"))?;
     Ok(())
 }
 
@@ -616,5 +628,7 @@ mod tests {
         let text = String::from_utf8_lossy(&bytes[3..]);
         assert!(text.contains("Remove-Item -LiteralPath 'C:\\tmp\\launch-claude-12345678.ps1'"));
         assert!(text.contains(r"C:\Users\Iván\claude.exe"));
+        assert!(!text.contains("ANTHROPIC_AUTH_TOKEN"));
+        assert!(!text.contains("tok"));
     }
 }

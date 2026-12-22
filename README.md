@@ -226,7 +226,7 @@ flowchart LR
         Store["Zustand Slices\nconfig · profile · server\nwizard · updater · chat"]
     end
 
-    subgraph Backend["Backend Rust (Tauri v2 · 42 IPC commands)"]
+    subgraph Backend["Backend Rust (Tauri v2 · 47 IPC commands)"]
         CM["config_manager.rs\nSettings, profiles, JSON v2"]
         PM["process_manager.rs\nserve, doctor, probe, Job Object / PGID"]
         SI["system_inspector.rs\nGPU, CUDA 13, Python, RAM, disk"]
@@ -284,7 +284,7 @@ basalt-desktop/
     ├── capabilities/           # Minimal window permission manifest
     ├── icons/                  # PNG, ICO & ICNS app icons
     └── src/
-        ├── commands/mod.rs     # 42 IPC commands exposed to the frontend
+        ├── commands/mod.rs     # 47 IPC commands exposed to the frontend
         ├── agents_manager.rs   # Cross-platform agent detection & self-cleaning scripts
         ├── chat_manager.rs     # Rust SSE streaming + timings (+ chat_manager_tests.rs)
         ├── config_manager.rs   # Settings, auto-detect, JSON v2, profiles (+ tests)

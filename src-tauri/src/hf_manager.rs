@@ -12,7 +12,10 @@ use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
-use crate::platform::{build_http_client, compute_percent, create_buffered_writer};
+use crate::platform::{
+    build_http_client, compute_percent, create_buffered_writer, sha256_file_hex,
+};
+use crate::system_inspector::query_disk_space;
 
 pub const EVENT_HF_PROGRESS: &str = "basalt://hf-progress";
 
@@ -51,6 +54,8 @@ pub struct HfBasaltFile {
     pub download_url: String,
     pub already_installed: bool,
     pub partial_bytes: u64,
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 /// Evento de progreso de descarga emitido en tiempo real a la interfaz.
@@ -113,6 +118,7 @@ impl HfManager {
         file_path_raw: String,
         dest_dir_raw: String,
         token: Option<String>,
+        expected_sha256: Option<String>,
     ) -> Result<HfDownloadProgress, String> {
         let repo_id = normalize_repo_id(&repo_id_raw)?;
         let file_path = validate_repo_file_path(&file_path_raw)?;
@@ -156,6 +162,7 @@ impl HfManager {
             &final_path,
             &part_path,
             token.as_deref(),
+            expected_sha256.as_deref(),
             &cancel_flag,
         )
         .await;
@@ -176,6 +183,7 @@ async fn run_streaming_download(
     final_path: &Path,
     part_path: &Path,
     token: Option<&str>,
+    expected_sha256: Option<&str>,
     cancel_flag: &AtomicBool,
 ) -> Result<HfDownloadProgress, String> {
     let url = build_hf_download_url(repo_id, file_path);
@@ -242,6 +250,24 @@ async fn run_streaming_download(
     let start_offset = if resumed { existing_bytes } else { 0 };
     let total_bytes = parse_total_size(response.headers(), start_offset);
 
+    // Verifica espacio disponible en disco antes de descargar archivos grandes.
+    if let (Some(total), Some(parent)) = (total_bytes, final_path.parent()) {
+        let remaining = total.saturating_sub(start_offset);
+        if let Some(free) = query_disk_space(parent).free_bytes {
+            let margin = 128 * 1024 * 1024;
+            if remaining > 0 && free < remaining.saturating_add(margin) {
+                let msg = format!(
+                    "espacio insuficiente en disco (faltan ~{} MiB)",
+                    remaining.saturating_sub(free.saturating_sub(margin)) / (1024 * 1024)
+                );
+                progress.status = "error".to_string();
+                progress.error = Some(msg.clone());
+                let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                return Err(msg);
+            }
+        }
+    }
+
     let mut file = create_buffered_writer(part_path, resumed).await?;
 
     let mut downloaded = start_offset;
@@ -301,12 +327,30 @@ async fn run_streaming_download(
         .map_err(|e| format!("error al volcar datos a disco: {e}"))?;
     drop(file);
 
-    if final_path.exists() && cfg!(windows) {
-        let _ = tokio::fs::remove_file(final_path).await;
+    if let Some(expected) = expected_sha256
+        .map(str::trim)
+        .map(|s| s.trim_start_matches("sha256:").to_ascii_lowercase())
+        .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        let part_clone = part_path.to_path_buf();
+        let actual = tokio::task::spawn_blocking(move || sha256_file_hex(&part_clone))
+            .await
+            .map_err(|e| format!("error al verificar integridad SHA-256: {e}"))??;
+        if actual != expected {
+            let _ = tokio::fs::remove_file(part_path).await;
+            let msg = format!(
+                "SHA-256 no coincide (esperado {}, obtenido {}); descarga descartada",
+                &expected[..12],
+                &actual[..12]
+            );
+            progress.status = "error".to_string();
+            progress.error = Some(msg.clone());
+            let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+            return Err(msg);
+        }
     }
-    tokio::fs::rename(part_path, final_path)
-        .await
-        .map_err(|e| format!("no se pudo finalizar '{}': {e}", final_path.display()))?;
+
+    replace_file_atomic(part_path, final_path)?;
 
     let elapsed = started_at.elapsed().as_secs_f64().max(0.001);
     let session_bytes = downloaded.saturating_sub(start_offset) as f64;
@@ -522,6 +566,7 @@ struct RawHfTreeEntry {
 #[derive(Debug, Deserialize)]
 struct RawHfLfs {
     size: Option<u64>,
+    oid: Option<String>,
 }
 
 /// Lista todos los archivos `.basalt` disponibles en un repositorio Hugging Face.
@@ -555,6 +600,12 @@ pub async fn list_basalt_files(
         let Some(file_name) = Path::new(&entry.path).file_name().and_then(|s| s.to_str()) else {
             continue;
         };
+        let sha256 = entry
+            .lfs
+            .as_ref()
+            .and_then(|l| l.oid.as_deref())
+            .map(|o| o.trim().trim_start_matches("sha256:").to_ascii_lowercase())
+            .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
         let size_bytes = entry.lfs.and_then(|l| l.size).or(entry.size);
         let (already_installed, partial_bytes) = if let Some(d) = dest_path {
             let installed = tokio::fs::metadata(d.join(file_name))
@@ -577,10 +628,52 @@ pub async fn list_basalt_files(
             size_bytes,
             already_installed,
             partial_bytes,
+            sha256,
         });
     }
     files.sort_by_key(|f| f.file_name.to_lowercase());
     Ok(files)
+}
+
+fn replace_file_atomic(src: &Path, dst: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src_w: Vec<u16> = src
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let dst_w: Vec<u16> = dst
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: ambos buffers UTF-16 terminan en cero y MoveFileExW reemplaza sin borrar antes el destino.
+        let ok = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok == 0 {
+            return Err(format!(
+                "no se pudo finalizar '{}' (comprueba si el modelo está en uso)",
+                dst.display()
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(src, dst)
+            .map_err(|e| format!("no se pudo finalizar '{}': {e}", dst.display()))
+    }
 }
 
 /// Normaliza un `owner/repo` o URL `https://huggingface.co/owner/repo` validando caracteres seguros.

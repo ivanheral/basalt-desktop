@@ -29,6 +29,9 @@ pub fn run() {
     let chat_manager = ChatManager::new();
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main_window(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(process_manager)
@@ -76,7 +79,7 @@ pub fn run() {
                         .state::<ProcessManager>()
                         .inner()
                         .clone();
-                    pm.stop_blocking();
+                    pm.stop_all_blocking();
                 }
             }
         })
@@ -99,6 +102,10 @@ pub fn run() {
             commands::export_profile,
             commands::start_server,
             commands::stop_server,
+            commands::list_loaded_models,
+            commands::unload_model,
+            commands::stop_basalt_process,
+            commands::stop_all_models,
             commands::restart_server,
             commands::get_server_status,
             commands::get_recent_logs,
@@ -121,6 +128,7 @@ pub fn run() {
             commands::chat_stream,
             commands::cancel_chat_stream,
             commands::check_basalt_update,
+            commands::check_desktop_update,
             commands::update_basalt_engine,
             commands::set_app_language,
         ])
@@ -130,7 +138,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             if let Some(pm) = app_handle.try_state::<ProcessManager>() {
-                pm.stop_blocking();
+                pm.stop_all_blocking();
             }
         }
     });

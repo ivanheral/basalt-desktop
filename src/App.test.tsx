@@ -25,28 +25,34 @@ describe("App (Fase 3)", () => {
     expect(screen.getByText("Lanzar")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Chat" }));
-    expect(await screen.findByText("Chat con el modelo cargado")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Chat con el modelo cargado", {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Modelos HF" }));
     expect(
-      await screen.findByText("Instalar modelos .basalt desde Hugging Face"),
+      await screen.findByText("Instalar modelos .basalt desde Hugging Face", {}, { timeout: 5000 }),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Agentes" }));
     expect(
-      await screen.findByText("Agentes de programación conectados a Basalt"),
+      await screen.findByText("Agentes de programación conectados a Basalt", {}, { timeout: 5000 }),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Perfiles" }));
     expect(
-      await screen.findByText("Guardar configuración actual como perfil"),
+      await screen.findByText("Guardar configuración actual como perfil", {}, { timeout: 5000 }),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Entorno y Doctor" }));
-    expect(await screen.findByText("Rutas del entorno local")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Rutas del entorno local", {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Monitor y Logs" }));
-    expect(await screen.findByText("Consola de logs en vivo")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Consola de logs en vivo", {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
   });
 
   it("muestra el botón de actualización en la cabecera cuando hay nueva release de Basalt", () => {

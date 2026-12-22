@@ -26,7 +26,7 @@ impl ServerStatus {
 }
 
 /// Preferencias y rutas locales guardadas por Basalt Desktop.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     #[serde(default)]
@@ -39,7 +39,7 @@ pub struct AppSettings {
     pub python_path: String,
     #[serde(default)]
     pub probe_executable: String,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub minimize_to_tray: bool,
     #[serde(default)]
     pub setup_completed: bool,
@@ -49,27 +49,6 @@ pub struct AppSettings {
     pub last_config_path: String,
     #[serde(default)]
     pub active_profile_id: Option<String>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-impl Default for AppSettings {
-    fn default() -> Self {
-        Self {
-            install_root: String::new(),
-            basalt_executable: String::new(),
-            models_dir: String::new(),
-            python_path: String::new(),
-            probe_executable: String::new(),
-            minimize_to_tray: true,
-            setup_completed: false,
-            language: String::new(),
-            last_config_path: String::new(),
-            active_profile_id: None,
-        }
-    }
 }
 
 /// Metadatos de un archivo de modelo `.basalt` encontrado en disco.
@@ -338,6 +317,85 @@ pub struct HealthStatus {
     pub images: Option<bool>,
     pub api_key_required: Option<bool>,
     pub error: Option<String>,
+}
+
+/// Modelo reportado por `GET /v1/status` del servidor Basalt.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedModelInfo {
+    pub id: String,
+    /// `loaded`, `loading`, `unloaded` o `failed`.
+    pub status: String,
+    pub context_length: Option<u64>,
+    pub asleep: bool,
+    pub running: Option<u64>,
+}
+
+/// Proceso del motor/servidor `basalt` detectado en el sistema operativo.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BasaltProcessInfo {
+    pub pid: u32,
+    pub name: String,
+    pub command_line: Option<String>,
+    pub managed: bool,
+}
+
+/// Telemetría en vivo reportada por `GET /v1/status` de Basalt.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuTelemetry {
+    pub name: Option<String>,
+    pub used_mib: Option<u64>,
+    pub total_mib: Option<u64>,
+    pub util_pct: Option<f64>,
+    pub temp_c: Option<f64>,
+    pub power_w: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RamTelemetry {
+    pub used_gib: Option<f64>,
+    pub total_gib: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConcurrencyTelemetry {
+    pub running: Option<u64>,
+    pub queued: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerTelemetry {
+    pub uptime_s: Option<u64>,
+    pub gpu: Option<GpuTelemetry>,
+    pub ram: Option<RamTelemetry>,
+    pub concurrency: Option<ConcurrencyTelemetry>,
+}
+
+/// Instantánea combinada de modelos cargados, telemetría y procesos `basalt` vivos.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedModelsSnapshot {
+    pub server_reachable: bool,
+    pub models: Vec<LoadedModelInfo>,
+    pub telemetry: Option<ServerTelemetry>,
+    pub processes: Vec<BasaltProcessInfo>,
+}
+
+/// Información de actualización de la propia aplicación Basalt Desktop.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopUpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub latest_tag: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub published_at: Option<String>,
 }
 
 /// Devuelve la marca de tiempo actual en milisegundos desde Unix epoch.

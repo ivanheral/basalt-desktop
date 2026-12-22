@@ -197,6 +197,63 @@ export interface HealthStatus {
   error: string | null;
 }
 
+export interface LoadedModelInfo {
+  id: string;
+  status: string;
+  contextLength: number | null;
+  asleep: boolean;
+  running: number | null;
+}
+
+export interface BasaltProcessInfo {
+  pid: number;
+  name: string;
+  commandLine: string | null;
+  managed: boolean;
+}
+
+export interface GpuTelemetry {
+  name: string | null;
+  usedMib: number | null;
+  totalMib: number | null;
+  utilPct: number | null;
+  tempC: number | null;
+  powerW: number | null;
+}
+
+export interface RamTelemetry {
+  usedGib: number | null;
+  totalGib: number | null;
+}
+
+export interface ConcurrencyTelemetry {
+  running: number | null;
+  queued: number | null;
+}
+
+export interface ServerTelemetry {
+  uptimeS: number | null;
+  gpu: GpuTelemetry | null;
+  ram: RamTelemetry | null;
+  concurrency: ConcurrencyTelemetry | null;
+}
+
+export interface LoadedModelsSnapshot {
+  serverReachable: boolean;
+  models: LoadedModelInfo[];
+  telemetry: ServerTelemetry | null;
+  processes: BasaltProcessInfo[];
+}
+
+export interface DesktopUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  latestTag: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  publishedAt: string | null;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -230,6 +287,7 @@ export interface HfBasaltFile {
   downloadUrl: string;
   alreadyInstalled: boolean;
   partialBytes: number;
+  sha256?: string | null;
 }
 
 export interface HfDownloadProgress {

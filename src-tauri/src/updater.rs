@@ -13,14 +13,16 @@ use tokio::process::Command;
 use uuid::Uuid;
 
 use crate::config_manager::ConfigManager;
-use crate::models::{now_epoch_ms, StartServerOptions};
+use crate::models::{now_epoch_ms, DesktopUpdateInfo, StartServerOptions};
 use crate::platform::{
-    apply_no_window, build_http_client, compute_percent, create_buffered_writer,
+    apply_no_window, build_http_client, compute_percent, create_buffered_writer, sha256_file_hex,
 };
 use crate::process_manager::ProcessManager;
 
 pub const EVENT_UPDATE_PROGRESS: &str = "basalt://update-progress";
 const RELEASES_LATEST_URL: &str = "https://api.github.com/repos/jesdga95/basalt/releases/latest";
+const DESKTOP_RELEASES_LATEST_URL: &str =
+    "https://api.github.com/repos/ivanheral/basalt-desktop/releases/latest";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -85,6 +87,25 @@ struct GithubAsset {
     name: String,
     browser_download_url: String,
     size: u64,
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+/// Comprueba si existe una nueva release pública de Basalt Desktop en GitHub.
+pub async fn check_desktop_update() -> Result<DesktopUpdateInfo, String> {
+    let client = build_http_client(Some(Duration::from_secs(15)));
+    let release = fetch_release_from(&client, DESKTOP_RELEASES_LATEST_URL).await?;
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let latest_version = normalize_version_str(&release.tag_name);
+    let update_available = is_newer_version(&current, &latest_version);
+    Ok(DesktopUpdateInfo {
+        current_version: current,
+        latest_version,
+        latest_tag: release.tag_name,
+        update_available,
+        release_url: release.html_url,
+        published_at: release.published_at,
+    })
 }
 
 /// Comprueba la versión actual de `basalt --version` frente a la última release oficial.
@@ -282,8 +303,27 @@ async fn run_update_pipeline(
             false,
             None,
         );
-        let _ = pm.stop(app).await?;
+        let _ = pm.stop_all(app).await?;
         tokio::time::sleep(Duration::from_millis(600)).await;
+    } else {
+        // Cierra también procesos `basalt` externos que puedan bloquear el ejecutable en Windows.
+        let root_lower = install_root.to_string_lossy().to_lowercase();
+        let blocking_pids: Vec<u32> = tokio::task::spawn_blocking(move || {
+            crate::process_manager::list_basalt_processes(None)
+                .into_iter()
+                .filter(|p| {
+                    p.command_line
+                        .as_deref()
+                        .is_none_or(|c| c.to_lowercase().contains(&root_lower))
+                })
+                .map(|p| p.pid)
+                .collect()
+        })
+        .await
+        .unwrap_or_default();
+        for pid in blocking_pids {
+            let _ = pm.stop_process_by_pid(app, pid).await;
+        }
     }
 
     emit_progress(
@@ -331,8 +371,16 @@ async fn run_update_pipeline(
             current_exec.to_path_buf()
         }
     };
+    let (new_version, new_raw) = detect_local_basalt_version(&new_exe_path).await;
+    if had_backup && new_version.is_none() && new_raw.is_none() {
+        let _ = copy_dir_recursive(&backup_bin_dir, &current_bin_dir, false);
+        return Err(
+            "el nuevo binario no respondió a --version; se restauró la versión anterior"
+                .to_string(),
+        );
+    }
+    prune_old_backups(install_root, &backup_bin_dir);
     let new_exe_str = new_exe_path.to_string_lossy().into_owned();
-    let (new_version, _) = detect_local_basalt_version(&new_exe_path).await;
 
     let mut restarted = false;
     if was_running || force_restart {
@@ -375,8 +423,12 @@ async fn run_update_pipeline(
 }
 
 async fn fetch_latest_release(client: &Client) -> Result<GithubRelease, String> {
+    fetch_release_from(client, RELEASES_LATEST_URL).await
+}
+
+async fn fetch_release_from(client: &Client, url: &str) -> Result<GithubRelease, String> {
     let resp = client
-        .get(RELEASES_LATEST_URL)
+        .get(url)
         .timeout(Duration::from_secs(15))
         .header(ACCEPT, "application/vnd.github+json")
         .send()
@@ -385,7 +437,7 @@ async fn fetch_latest_release(client: &Client) -> Result<GithubRelease, String> 
 
     if !resp.status().is_success() {
         return Err(format!(
-            "GitHub API respondió HTTP {} al comprobar actualizaciones de Basalt",
+            "GitHub API respondió HTTP {} al comprobar actualizaciones",
             resp.status()
         ));
     }
@@ -476,8 +528,44 @@ async fn download_asset(
             asset.size
         ));
     }
+    if let Some(expected) = asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.trim().strip_prefix("sha256:"))
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        let arc = dest_path.to_path_buf();
+        let actual = tokio::task::spawn_blocking(move || sha256_file_hex(&arc))
+            .await
+            .map_err(|e| format!("error verificando SHA-256: {e}"))??;
+        if actual != expected {
+            return Err(format!(
+                "checksum SHA-256 inválido para {} (esperado {}, obtenido {})",
+                asset.name,
+                &expected[..12],
+                &actual[..12]
+            ));
+        }
+    }
 
     Ok(())
+}
+
+fn prune_old_backups(install_root: &Path, keep_dir: &Path) {
+    let Ok(entries) = fs::read_dir(install_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == keep_dir || !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with(".basalt-backup-before-") {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
 }
 
 async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), String> {

@@ -71,3 +71,24 @@ pub async fn create_buffered_writer(path: &Path, append: bool) -> Result<BufWrit
         .map_err(|e| format!("no se pudo abrir '{}': {e}", path.display()))?;
     Ok(BufWriter::with_capacity(DOWNLOAD_BUFFER_BYTES, file))
 }
+
+/// Calcula el digest SHA-256 en hexadecimal minúsculas de un archivo local sin cargarlo entero en RAM.
+pub fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| format!("no se pudo leer '{}': {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("error calculando SHA-256 de '{}': {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}

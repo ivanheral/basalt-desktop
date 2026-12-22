@@ -33,9 +33,11 @@ export function AppShell({ children }: AppShellProps) {
   const activeSection = useBasaltStore((s) => s.activeSection);
   const setActiveSection = useBasaltStore((s) => s.setActiveSection);
   const snapshot = useBasaltStore((s) => s.serverSnapshot);
+  const health = useBasaltStore((s) => s.health);
+  const loadedModels = useBasaltStore((s) => s.loadedModels);
   const busyAction = useBasaltStore((s) => s.busyAction);
   const startServer = useBasaltStore((s) => s.startServer);
-  const stopServer = useBasaltStore((s) => s.stopServer);
+  const stopAllModels = useBasaltStore((s) => s.stopAllModels);
   const restartServer = useBasaltStore((s) => s.restartServer);
   const toast = useBasaltStore((s) => s.toast);
   const dismissToast = useBasaltStore((s) => s.dismissToast);
@@ -52,6 +54,9 @@ export function AppShell({ children }: AppShellProps) {
     snapshot.status === "starting" ||
     snapshot.status === "loading" ||
     snapshot.status === "ready";
+  const hasExternalModel =
+    !isRunning &&
+    (Boolean(health?.reachable) || (loadedModels?.processes.length ?? 0) > 0);
   const statusLabel = t.status[snapshot.status];
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const favoriteProfiles = profiles.filter((p) => p.favorite);
@@ -199,14 +204,28 @@ export function AppShell({ children }: AppShellProps) {
             </div>
 
             {!isRunning ? (
-              <Button
-                size="sm"
-                disabled={busyAction !== null}
-                onClick={() => void startServer()}
-              >
-                <Play className="h-3 w-3 fill-current" />
-                {t.header.launch}
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  disabled={busyAction !== null}
+                  onClick={() => void startServer()}
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  {t.header.launch}
+                </Button>
+                {hasExternalModel && (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={busyAction !== null}
+                    onClick={() => void stopAllModels()}
+                    title={t.extra.activeModelsStopExternal}
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    {t.header.stop}
+                  </Button>
+                )}
+              </div>
             ) : (
               <div className="flex items-center gap-1.5">
                 <Button
@@ -223,7 +242,7 @@ export function AppShell({ children }: AppShellProps) {
                   size="sm"
                   variant="destructive"
                   disabled={busyAction !== null}
-                  onClick={() => void stopServer()}
+                  onClick={() => void stopAllModels()}
                 >
                   <Square className="h-3 w-3 fill-current" />
                   {t.header.stop}

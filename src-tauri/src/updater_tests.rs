@@ -20,16 +20,19 @@ fn select_release_asset_matches_os_and_arch() {
             name: "basalt-v0.11.0-linux-x64.tar.gz".into(),
             browser_download_url: "https://github.com/jesdga95/basalt/releases/download/v0.11.0/basalt-v0.11.0-linux-x64.tar.gz".into(),
             size: 100,
+            digest: None,
         },
         GithubAsset {
             name: "basalt-v0.11.0-windows-x64.zip".into(),
             browser_download_url: "https://github.com/jesdga95/basalt/releases/download/v0.11.0/basalt-v0.11.0-windows-x64.zip".into(),
             size: 200,
+            digest: None,
         },
         GithubAsset {
             name: "basalt-v0.11.0-windows-arm64.zip".into(),
             browser_download_url: "https://github.com/jesdga95/basalt/releases/download/v0.11.0/basalt-v0.11.0-windows-arm64.zip".into(),
             size: 200,
+            digest: None,
         },
     ];
 

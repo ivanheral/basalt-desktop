@@ -4,8 +4,11 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::models::{HealthStatus, ServerStatus};
-use crate::platform::{format_host_port, normalize_connect_host};
+use crate::models::{
+    ConcurrencyTelemetry, GpuTelemetry, HealthStatus, LoadedModelInfo, RamTelemetry, ServerStatus,
+    ServerTelemetry,
+};
+use crate::platform::{build_http_client, format_host_port, normalize_connect_host};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(1500);
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
@@ -202,6 +205,232 @@ pub fn parse_health_response(http_status: u16, body: &str) -> HealthStatus {
     }
 }
 
+/// Alias sintéticos añadidos por forks de Basalt en `router.models()`.
+const SYNTHETIC_ALIAS_IDS: &[&str] = &[
+    "qwen3.8-27b",
+    "qwen3.8-27b-coder",
+    "qwen3.8-27b-quasar-nvfp4",
+    "Qwen3.8-27B-QUASAR-NVFP4",
+    "qwen3.8-flash-next-coder-iq1_m",
+    "coder-iq1_m",
+    "qwen3.8-flash-next",
+    "Qwen3.8-Flash-Next",
+    "qwen2.5-coder-32b",
+    "claude-3-5-sonnet-20241022",
+    "claude-3-7-sonnet-20250219",
+    "claude-3-5-haiku-20241022",
+    "default",
+];
+
+/// Consulta `GET /v1/status` y devuelve modelos (sin alias sintéticos) y telemetría en vivo.
+pub async fn fetch_v1_status(
+    host: &str,
+    port: u16,
+    api_key: Option<&str>,
+    timeout: Option<Duration>,
+) -> Result<(Vec<LoadedModelInfo>, Option<ServerTelemetry>), String> {
+    let connect_host = normalize_connect_host(host);
+    let url = format!("http://{}/v1/status", format_host_port(&connect_host, port));
+    let client = build_http_client(Some(timeout.unwrap_or(Duration::from_millis(2000))));
+    let mut req = client.get(&url);
+    if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("no se pudo consultar /v1/status: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("GET /v1/status devolvió HTTP {}", status.as_u16()));
+    }
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("respuesta inválida de /v1/status: {e}"))?;
+    Ok((parse_v1_status_models(&body), parse_v1_telemetry(&body)))
+}
+
+/// Extrae métricas en vivo (GPU, RAM, concurrencia, uptime) de `GET /v1/status`.
+pub fn parse_v1_telemetry(val: &Value) -> Option<ServerTelemetry> {
+    let uptime_s = val.get("uptime_s").and_then(Value::as_u64);
+    let machine = val.get("machine");
+    let gpu = machine.and_then(|m| m.get("gpu")).and_then(|g| {
+        g.is_object().then(|| GpuTelemetry {
+            name: g.get("name").and_then(Value::as_str).map(ToOwned::to_owned),
+            used_mib: g.get("used_mib").and_then(Value::as_u64),
+            total_mib: g.get("total_mib").and_then(Value::as_u64),
+            util_pct: g.get("util_pct").and_then(Value::as_f64),
+            temp_c: g.get("temp_c").and_then(Value::as_f64),
+            power_w: g.get("power_w").and_then(Value::as_f64),
+        })
+    });
+    let ram = machine.and_then(|m| m.get("ram")).and_then(|r| {
+        r.is_object().then(|| RamTelemetry {
+            used_gib: r.get("used_gib").and_then(Value::as_f64),
+            total_gib: r.get("total_gib").and_then(Value::as_f64),
+        })
+    });
+    let concurrency = val.get("concurrency").and_then(|c| {
+        c.is_object().then(|| ConcurrencyTelemetry {
+            running: c.get("running").and_then(Value::as_u64),
+            queued: c.get("queued").and_then(Value::as_u64),
+        })
+    });
+    if uptime_s.is_none() && gpu.is_none() && ram.is_none() && concurrency.is_none() {
+        None
+    } else {
+        Some(ServerTelemetry {
+            uptime_s,
+            gpu,
+            ram,
+            concurrency,
+        })
+    }
+}
+
+/// Descarga un modelo concreto en caliente vía `POST /v1/unload`.
+pub async fn unload_model(
+    host: &str,
+    port: u16,
+    model_id: &str,
+    api_key: Option<&str>,
+    timeout: Option<Duration>,
+) -> Result<String, String> {
+    let connect_host = normalize_connect_host(host);
+    let url = format!("http://{}/v1/unload", format_host_port(&connect_host, port));
+    let client = build_http_client(Some(timeout.unwrap_or(Duration::from_secs(15))));
+    let trimmed = model_id.trim();
+    let payload = if trimmed.is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::json!({ "model": trimmed })
+    };
+    let mut req = client.post(&url).json(&payload);
+    if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("no se pudo enviar /v1/unload: {e}"))?;
+    let code = resp.status().as_u16();
+    let text = resp.text().await.unwrap_or_default();
+    if code == 200 {
+        let parsed = serde_json::from_str::<Value>(&text).ok();
+        return Ok(parsed
+            .as_ref()
+            .and_then(|v| v.get("status").and_then(Value::as_str))
+            .unwrap_or("unloaded")
+            .to_string());
+    }
+    if code == 409 {
+        return Err("hay una petición en curso o en cola; inténtalo al terminar".to_string());
+    }
+    if code == 404 {
+        return Err(format!(
+            "el modelo '{trimmed}' no está disponible en el servidor"
+        ));
+    }
+    let detail = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| {
+            v.get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
+        .unwrap_or_else(|| format!("HTTP {code}"));
+    Err(format!("no se pudo descargar el modelo: {detail}"))
+}
+
+/// Parsea `models` (o el campo `model` de primer nivel) de `GET /v1/status`.
+pub fn parse_v1_status_models(val: &Value) -> Vec<LoadedModelInfo> {
+    let mut out = Vec::new();
+    let mut seen_clones: Vec<(Option<u64>, Option<u64>)> = Vec::new();
+
+    if let Some(arr) = val.get("models").and_then(Value::as_array) {
+        for item in arr {
+            let Some(id) = item
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let created = item.get("created").and_then(Value::as_u64);
+            let ctx = item
+                .get("context_length")
+                .and_then(Value::as_u64)
+                .or_else(|| {
+                    item.get("meta")
+                        .and_then(|m| m.get("n_ctx"))
+                        .and_then(Value::as_u64)
+                });
+            let clone_key = (created, ctx);
+            if SYNTHETIC_ALIAS_IDS.contains(&id)
+                && created.is_some()
+                && seen_clones.contains(&clone_key)
+            {
+                continue;
+            }
+            if created.is_some() {
+                seen_clones.push(clone_key);
+            }
+            let status = item
+                .get("status")
+                .and_then(|s| {
+                    s.as_str()
+                        .or_else(|| s.get("value").and_then(Value::as_str))
+                })
+                .unwrap_or("unloaded")
+                .to_string();
+            let asleep = item.get("asleep").and_then(Value::as_bool).unwrap_or(false);
+            let running = item.get("running").and_then(Value::as_u64);
+            out.push(LoadedModelInfo {
+                id: id.to_string(),
+                status,
+                context_length: ctx,
+                asleep,
+                running,
+            });
+        }
+    }
+
+    if out.is_empty() {
+        if let Some(id) = val
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let loading = val.get("loading").and_then(Value::as_bool).unwrap_or(false);
+            let loaded = val.get("loaded").and_then(Value::as_bool).unwrap_or(false);
+            let asleep = val.get("asleep").and_then(Value::as_bool).unwrap_or(false);
+            let status = if loading {
+                "loading"
+            } else if loaded {
+                "loaded"
+            } else {
+                "unloaded"
+            };
+            out.push(LoadedModelInfo {
+                id: id.to_string(),
+                status: status.to_string(),
+                context_length: val.get("cache_max_tokens").and_then(Value::as_u64),
+                asleep,
+                running: val
+                    .get("concurrency")
+                    .and_then(|c| c.get("running"))
+                    .and_then(Value::as_u64),
+            });
+        }
+    }
+
+    out
+}
+
 fn unreachable_status(err: String) -> HealthStatus {
     HealthStatus {
         reachable: false,
@@ -283,5 +512,53 @@ mod tests {
         assert_eq!(normalize_connect_host("0.0.0.0"), "127.0.0.1");
         assert_eq!(normalize_connect_host("::"), "::1");
         assert_eq!(format_host_port("::1", 8080), "[::1]:8080");
+    }
+
+    #[test]
+    fn parse_v1_status_models_deduplicates_synthetic_aliases_and_falls_back() {
+        let with_clones = serde_json::json!({
+            "model": "swift-qwen4",
+            "models": [
+                { "id": "swift-qwen4", "created": 100, "context_length": 131072, "status": { "value": "loaded" }, "asleep": false, "running": 1 },
+                { "id": "claude-3-5-sonnet-20241022", "created": 100, "context_length": 131072, "status": { "value": "loaded" } },
+                { "id": "default", "created": 100, "context_length": 131072, "status": { "value": "loaded" } },
+                { "id": "muse-glimmer", "created": 200, "meta": { "n_ctx": 262144 }, "status": { "value": "unloaded" } }
+            ]
+        });
+        let parsed = parse_v1_status_models(&with_clones);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].id, "swift-qwen4");
+        assert_eq!(parsed[0].status, "loaded");
+        assert_eq!(parsed[0].context_length, Some(131072));
+        assert_eq!(parsed[0].running, Some(1));
+        assert_eq!(parsed[1].id, "muse-glimmer");
+        assert_eq!(parsed[1].context_length, Some(262144));
+
+        let fallback = serde_json::json!({
+            "model": "muse-glimmer",
+            "loaded": true,
+            "loading": false,
+            "asleep": false,
+            "cache_max_tokens": 262144,
+            "concurrency": { "running": 0 }
+        });
+        let fb = parse_v1_status_models(&fallback);
+        assert_eq!(fb.len(), 1);
+        assert_eq!(fb[0].id, "muse-glimmer");
+        assert_eq!(fb[0].status, "loaded");
+
+        let with_tel = serde_json::json!({
+            "uptime_s": 120,
+            "concurrency": { "running": 2, "queued": 1 },
+            "machine": {
+                "gpu": { "name": "RTX 5090", "used_mib": 19500, "total_mib": 32607, "util_pct": 88.5, "temp_c": 61, "power_w": 420 },
+                "ram": { "used_gib": 14.2, "total_gib": 64.0 }
+            }
+        });
+        let tel = parse_v1_telemetry(&with_tel).expect("telemetría presente");
+        assert_eq!(tel.uptime_s, Some(120));
+        assert_eq!(tel.gpu.as_ref().and_then(|g| g.used_mib), Some(19500));
+        assert_eq!(tel.ram.as_ref().and_then(|r| r.total_gib), Some(64.0));
+        assert_eq!(tel.concurrency.as_ref().and_then(|c| c.queued), Some(1));
     }
 }

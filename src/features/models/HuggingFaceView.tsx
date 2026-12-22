@@ -28,6 +28,7 @@ import {
   openExternalUrl,
   pickDirectory,
 } from "@/lib/tauri";
+import { clearModelSpecificFlags } from "@/lib/modelSwitch";
 import { modelAliasFromPath } from "@/lib/status";
 import { formatBytes } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
@@ -47,7 +48,8 @@ export function HuggingFaceView() {
   const settings = useBasaltStore((s) => s.settings);
   const hfDownloads = useBasaltStore((s) => s.hfDownloads);
   const refreshModels = useBasaltStore((s) => s.refreshModels);
-  const setModelField = useBasaltStore((s) => s.setModelField);
+  const config = useBasaltStore((s) => s.config);
+  const updateConfig = useBasaltStore((s) => s.updateConfig);
   const setActiveSection = useBasaltStore((s) => s.setActiveSection);
   const notify = useBasaltStore((s) => s.notify);
 
@@ -132,6 +134,7 @@ export function HuggingFaceView() {
         filePath: file.path,
         destDir: targetDir,
         token: hfToken || undefined,
+        expectedSha256: file.sha256 ?? undefined,
       });
       if (res.status === "completed") {
         notify("success", `Descarga completada: ${res.fileName}`);
@@ -156,8 +159,17 @@ export function HuggingFaceView() {
 
   const handleUseModel = (path: string) => {
     const alias = modelAliasFromPath(path);
-    setModelField(0, "model", path);
-    setModelField(0, "alias", alias);
+    const nextConfig = clearModelSpecificFlags(
+      {
+        ...config,
+        models: config.models.map((entry, idx) =>
+          idx === 0 ? { ...entry, model: path, alias } : entry,
+        ),
+      },
+      0,
+      alias,
+    );
+    updateConfig(nextConfig);
     setActiveSection("configurator");
     notify("success", `Modelo seleccionado en el Configurador: ${alias}`);
   };

@@ -262,6 +262,40 @@ export interface TranslationDict {
     modePeer: string;
     modeSplit: string;
     modePool: string;
+    activeModelsTitle: string;
+    activeModelsDesc: string;
+    activeModelsRefresh: string;
+    activeModelsStopAll: string;
+    activeModelsUnload: string;
+    activeModelsStopProc: string;
+    activeModelsEmpty: string;
+    activeModelsManaged: string;
+    activeModelsExternal: string;
+    activeModelsStopExternal: string;
+    modelSwitchFlagsWarn: string;
+    modelSwitchClearBtn: string;
+    modelSwitchLoadProfile: string;
+    telemetryTitle: string;
+    telemetryUptime: string;
+    telemetrySlots: string;
+    externalBadge: string;
+    profileConfirmDelete: string;
+    profileCancel: string;
+    profileNoDesc: string;
+    profileModelSingular: string;
+    profileModelPlural: string;
+    chatRegenerate: string;
+    diagDesktopUpdateTitle: string;
+    diagDesktopUpdateAvailable: string;
+    diagReleaseNotes: string;
+    diagViewRelease: string;
+    diagBinaries: string;
+    diagEnvReady: string;
+    diagHasIssues: string;
+    diagRawOutput: string;
+    diagAutoTuning: string;
+    diagExecuted: string;
+    diagNotFound: string;
   };
 }
 
@@ -515,6 +549,40 @@ const es: TranslationDict = {
     modePeer: "peer (expertos distribuidos)",
     modeSplit: "split (capas divididas)",
     modePool: "pool (réplicas de servicio)",
+    activeModelsTitle: "Modelos y procesos activos",
+    activeModelsDesc: "Descarga modelos en caliente o detén cualquier proceso basalt vivo en el equipo.",
+    activeModelsRefresh: "Actualizar",
+    activeModelsStopAll: "Parar todos",
+    activeModelsUnload: "Descargar",
+    activeModelsStopProc: "Detener",
+    activeModelsEmpty: "No hay modelos cargados ni procesos basalt activos.",
+    activeModelsManaged: "Gestionado",
+    activeModelsExternal: "Externo",
+    activeModelsStopExternal: "Detener modelos y procesos Basalt activos",
+    modelSwitchFlagsWarn: "Se mantuvieron flags específicas del modelo anterior",
+    modelSwitchClearBtn: "Limpiar flags",
+    modelSwitchLoadProfile: "Cargar perfil",
+    telemetryTitle: "Telemetría en vivo",
+    telemetryUptime: "Actividad",
+    telemetrySlots: "Concurrencia",
+    externalBadge: "Externo",
+    profileConfirmDelete: "Confirmar",
+    profileCancel: "Cancelar",
+    profileNoDesc: "Sin descripción.",
+    profileModelSingular: "modelo",
+    profileModelPlural: "modelos",
+    chatRegenerate: "Regenerar",
+    diagDesktopUpdateTitle: "Basalt Desktop",
+    diagDesktopUpdateAvailable: "Nueva versión",
+    diagReleaseNotes: "Notas de la versión",
+    diagViewRelease: "Ver release en GitHub",
+    diagBinaries: "Binarios detectados",
+    diagEnvReady: "Entorno listo",
+    diagHasIssues: "Con incidencias",
+    diagRawOutput: "Salida sin procesar",
+    diagAutoTuning: "Auto-tuning CPU",
+    diagExecuted: "Ejecutado",
+    diagNotFound: "No encontrado",
   },
 };
 

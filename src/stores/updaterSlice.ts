@@ -13,8 +13,35 @@ export const createUpdaterSlice: StateCreator<BasaltStore, [], [], UpdaterSlice>
   updateChecking: false,
   updateProgress: null,
   updatingBasalt: false,
+  desktopUpdateInfo: null,
+  desktopUpdateChecking: false,
 
   setUpdateProgress: (progress) => set({ updateProgress: progress }),
+
+  checkForDesktopUpdate: async (silent = false) => {
+    if (!isTauriRuntime()) return null;
+    set({ desktopUpdateChecking: true });
+    try {
+      const info = await api.checkDesktopUpdate();
+      set({ desktopUpdateInfo: info });
+      if (!silent) {
+        get().notify(
+          info.updateAvailable ? "info" : "success",
+          info.updateAvailable
+            ? `Basalt Desktop ${info.latestTag} disponible.`
+            : `Basalt Desktop está actualizado (${info.currentVersion}).`,
+        );
+      }
+      return info;
+    } catch (err) {
+      if (!silent) {
+        get().notify("error", `No se pudo comprobar Basalt Desktop: ${getErrorMessage(err)}`);
+      }
+      return null;
+    } finally {
+      set({ desktopUpdateChecking: false });
+    }
+  },
 
   checkForBasaltUpdate: async (silent = false) => {
     if (!isTauriRuntime()) {
@@ -59,22 +86,29 @@ export const createUpdaterSlice: StateCreator<BasaltStore, [], [], UpdaterSlice>
       return;
     }
     const state = get();
-    const { settings, extraArgsRaw, serverSnapshot, notify } = state;
+    const { settings, extraArgsRaw, serverSnapshot, jsonError, validationIssues, notify } = state;
     const exec = settings.basaltExecutable.trim();
     if (!exec) {
       notify("warn", "Selecciona primero la ruta del ejecutable basalt.");
       return;
     }
-    const { args } = splitCliArgs(extraArgsRaw);
-    const restartOptions =
-      serverSnapshot.pid !== null ? buildStartOptions(state, args) : undefined;
+    const { args, error: argsError } = splitCliArgs(extraArgsRaw);
+    const canRestart =
+      serverSnapshot.pid !== null && !jsonError && validationIssues.length === 0 && !argsError;
+    if (serverSnapshot.pid !== null && !canRestart) {
+      notify(
+        "warn",
+        argsError ?? "Se actualizará el motor sin reiniciar automáticamente por errores en la configuración.",
+      );
+    }
+    const restartOptions = canRestart ? buildStartOptions(state, args) : undefined;
 
     set({ updatingBasalt: true, updateProgress: null });
     try {
       const result = await api.updateBasaltEngine({
         currentExecutable: exec,
         restartOptions,
-        forceRestart: serverSnapshot.pid !== null,
+        forceRestart: canRestart,
       });
       set({ updateProgress: result });
 

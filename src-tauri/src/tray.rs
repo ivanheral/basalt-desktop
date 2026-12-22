@@ -169,12 +169,12 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
                 let app_clone = app.clone();
                 let pm = app.state::<ProcessManager>().inner().clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = pm.stop(&app_clone).await;
+                    let _ = pm.stop_all(&app_clone).await;
                 });
             }
             MENU_QUIT => {
                 let pm = app.state::<ProcessManager>().inner().clone();
-                pm.stop_blocking();
+                pm.stop_all_blocking();
                 app.exit(0);
             }
             _ => {}
