@@ -4,6 +4,16 @@ Todos los cambios notables de **Basalt Desktop** se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.4.1] - 2026-12-23
+
+### Añadido
+
+- **Barra lateral colapsable (`AppShell.tsx`):** la navegación principal (6 secciones) y la lista de **★ Favoritos** pasan a una barra lateral izquierda colapsable (`208px` ↔ `56px` solo iconos, persistida en `localStorage`), liberando todo el ancho horizontal y `32px` de alto en la barra superior minimalista (`44px`).
+
+### Corregido
+
+- **Resolución automática de `.venv` por build de Basalt (`resolve_python_for_executable`):** al cambiar entre distintos binarios de Basalt (ej. `basalt/bin/basalt.exe` y `basalt-glimmer15/src-v010/bin/basalt.exe`), prioriza automáticamente el `.venv` propio o hermano (`../src/.venv`, `../.venv`) cuando el `--python` global pertenece a otro árbol, evitando conflictos de `uv.lock` (como `pillow 13.0.0` vs `12.3.0`).
+
 ## [0.4.0] - 2026-12-23
 
 ### Añadido

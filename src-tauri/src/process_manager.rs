@@ -163,7 +163,9 @@ impl ProcessManager {
         }
 
         let extra_args = merge_extra_args(&options.extra_args, options.extra_args_raw.as_deref())?;
-        let args = build_serve_args(&config_path, options.python_path.as_deref(), &extra_args);
+        let effective_python =
+            resolve_python_for_executable(&exec_path, options.python_path.as_deref());
+        let args = build_serve_args(&config_path, effective_python.as_deref(), &extra_args);
         let command_line = format_command_line(&executable, &args);
 
         let mut cmd = Command::new(&exec_path);
@@ -515,6 +517,67 @@ async fn monitor_child_exit(
     if let Some(msg) = message {
         pm.push_log(&app, LogStream::System, log_level, msg).await;
     }
+}
+
+/// Resuelve el intérprete Python más adecuado para un ejecutable Basalt.
+/// Si el `--python` global no pertenece al árbol del ejecutable y existe un `.venv`
+/// propio del binario (o en `../src/.venv` / `../.venv`), prioriza el `.venv` hermano
+/// para evitar conflictos de `uv.lock` entre distintos builds de Basalt.
+pub fn resolve_python_for_executable(
+    exec_path: &Path,
+    configured_python: Option<&str>,
+) -> Option<String> {
+    let fallback = configured_python
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let exe_dir = exec_path.parent()?;
+    let root = if exe_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+    {
+        exe_dir.parent().unwrap_or(exe_dir)
+    } else {
+        exe_dir
+    };
+
+    if let Some(ref py) = fallback {
+        let py_path = Path::new(py);
+        let inside_root = if cfg!(windows) {
+            let py_low = py_path.to_string_lossy().to_lowercase();
+            let root_low = root.to_string_lossy().to_lowercase();
+            let sep = '\\';
+            py_low == root_low
+                || py_low.starts_with(&format!("{}{sep}", root_low.trim_end_matches(sep)))
+        } else {
+            py_path.starts_with(root)
+        };
+        if inside_root {
+            return Some(py.clone());
+        }
+    }
+
+    let rel_py = if cfg!(windows) {
+        Path::new(".venv").join("Scripts").join("python.exe")
+    } else {
+        Path::new(".venv").join("bin").join("python")
+    };
+
+    let mut candidates = vec![root.join(&rel_py)];
+    if let Some(parent) = root.parent() {
+        candidates.push(parent.join("src").join(&rel_py));
+        candidates.push(parent.join(&rel_py));
+    }
+
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+
+    fallback
 }
 
 /// Construye el vector de argumentos exacto para `basalt serve`.

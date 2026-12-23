@@ -373,6 +373,9 @@ const ja: TranslationDict = {
     toastCopyError: "エラーをコピー",
     copyLabel: "コピー",
     copiedLabel: "コピー済み",
+    favoritesLabel: "お気に入り",
+    sidebarCollapse: "サイドバーを折りたたむ",
+    sidebarExpand: "サイドバーを展開",
   },
 };
 

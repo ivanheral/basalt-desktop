@@ -49,6 +49,55 @@ fn build_serve_args_avoids_duplicate_python_flag() {
 }
 
 #[test]
+fn resolve_python_prefers_sibling_venv_for_other_build() {
+    let base = std::env::temp_dir().join(format!(
+        "basalt-venv-test-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let exe_dir = base.join("glimmer").join("src-v010").join("bin");
+    let exe = exe_dir.join(if cfg!(windows) {
+        "basalt.exe"
+    } else {
+        "basalt"
+    });
+    let rel_py = if cfg!(windows) {
+        Path::new(".venv").join("Scripts").join("python.exe")
+    } else {
+        Path::new(".venv").join("bin").join("python")
+    };
+    let sibling_py = base.join("glimmer").join("src").join(&rel_py);
+    let global_py = base.join("main").join(&rel_py);
+
+    std::fs::create_dir_all(&exe_dir).expect("exe dir");
+    std::fs::write(&exe, b"bin").expect("exe");
+    std::fs::create_dir_all(sibling_py.parent().unwrap()).expect("sibling dir");
+    std::fs::write(&sibling_py, b"py").expect("sibling py");
+    std::fs::create_dir_all(global_py.parent().unwrap()).expect("global dir");
+    std::fs::write(&global_py, b"py").expect("global py");
+
+    let resolved = resolve_python_for_executable(&exe, Some(&global_py.to_string_lossy()));
+    assert_eq!(
+        resolved.as_deref(),
+        Some(sibling_py.to_string_lossy().as_ref())
+    );
+
+    // Si el python configurado ya pertenece al mismo árbol, se respeta.
+    let kept = resolve_python_for_executable(&exe, Some(&sibling_py.to_string_lossy()));
+    assert_eq!(kept.as_deref(), Some(sibling_py.to_string_lossy().as_ref()));
+
+    // Sin .venv hermano ni propio, mantiene el global.
+    let other_exe = base.join("other").join("bin").join("basalt");
+    std::fs::create_dir_all(other_exe.parent().unwrap()).expect("other dir");
+    let fallback = resolve_python_for_executable(&other_exe, Some(&global_py.to_string_lossy()));
+    assert_eq!(
+        fallback.as_deref(),
+        Some(global_py.to_string_lossy().as_ref())
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn parse_doctor_json_matches_schema_v1() {
     let raw = r#"{
   "schema": 1,

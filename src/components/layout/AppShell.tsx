@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Activity,
   ArrowUpCircle,
@@ -8,6 +8,8 @@ import {
   FolderKanban,
   Loader2,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   RotateCw,
   Settings,
@@ -27,7 +29,17 @@ interface AppShellProps {
   children: ReactNode;
 }
 
-/** Shell principal limpio con navegación accesible, control de servidor y acceso global a Ajustes. */
+const SIDEBAR_STORAGE_KEY = "basalt-desktop-sidebar-collapsed";
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Shell principal con barra lateral colapsable, favoritos en 1 clic y barra superior minimalista. */
 export function AppShell({ children }: AppShellProps) {
   const { t } = useI18n();
   const activeSection = useBasaltStore((s) => s.activeSection);
@@ -52,6 +64,20 @@ export function AppShell({ children }: AppShellProps) {
   const updatingBasalt = useBasaltStore((s) => s.updatingBasalt);
   const installBasaltUpdate = useBasaltStore((s) => s.installBasaltUpdate);
   const { copy } = useCopyFeedback();
+
+  const [collapsed, setCollapsed] = useState<boolean>(readSidebarCollapsed);
+
+  const toggleSidebar = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // Ignorar errores de localStorage en modo restringido.
+      }
+      return next;
+    });
+  };
 
   const isRunning =
     snapshot.pid !== null ||
@@ -94,18 +120,122 @@ export function AppShell({ children }: AppShellProps) {
   })();
 
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground">
-      <header className="sticky top-0 z-20 border-b border-border/70 bg-background/85 backdrop-blur-md">
-        <div className="mx-auto flex h-12 max-w-[1360px] items-center justify-between gap-3 px-4 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <img
-              src="/basalt-desktop.svg"
-              alt="Basalt Desktop"
-              className="h-6 w-6 shrink-0"
-            />
-            <span className="shrink-0 text-sm font-medium tracking-tight text-foreground">
+    <div className="flex min-h-screen bg-background text-foreground">
+      {/* Barra lateral colapsable */}
+      <aside
+        className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-border/70 bg-[#0d1015] transition-[width] duration-150 ${
+          collapsed ? "w-14" : "w-52"
+        }`}
+      >
+        <div
+          className={`flex h-11 shrink-0 items-center border-b border-border/60 ${
+            collapsed ? "justify-center px-2" : "gap-2.5 px-3.5"
+          }`}
+        >
+          <img
+            src="/basalt-desktop.svg"
+            alt="Basalt Desktop"
+            className="h-6 w-6 shrink-0"
+          />
+          {!collapsed && (
+            <span className="truncate text-sm font-medium tracking-tight text-foreground">
               Basalt Desktop
             </span>
+          )}
+        </div>
+
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-2 py-3">
+          <nav className="flex flex-col gap-1" aria-label="Primary">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  aria-label={item.label}
+                  title={collapsed ? item.label : undefined}
+                  onClick={() => setActiveSection(item.id)}
+                  className={`relative flex h-9 cursor-pointer items-center rounded-md text-xs font-medium transition-colors ${
+                    collapsed ? "justify-center px-0" : "gap-2.5 px-2.5"
+                  } ${
+                    active
+                      ? "bg-[#1c2129] text-foreground"
+                      : "text-muted-foreground hover:bg-[#1c2129]/60 hover:text-foreground"
+                  }`}
+                >
+                  {active && (
+                    <span className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-full bg-brand" />
+                  )}
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${active ? "text-brand" : "opacity-80"}`}
+                  />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </button>
+              );
+            })}
+          </nav>
+
+          {favoriteProfiles.length > 0 && (
+            <div className="space-y-1 border-t border-border/50 pt-3">
+              {!collapsed && (
+                <p className="flex items-center gap-1.5 px-2.5 pb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <Star className="h-3 w-3 fill-brand/85 text-brand/85" />
+                  {t.extra.favoritesLabel}
+                </p>
+              )}
+              {favoriteProfiles.map((fav) => {
+                const active = fav.id === activeProfileId;
+                return (
+                  <button
+                    key={fav.id}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={fav.name}
+                    title={fav.description ? `${fav.name} — ${fav.description}` : fav.name}
+                    onClick={() => applyProfile(fav)}
+                    className={`flex h-8 w-full cursor-pointer items-center rounded-md text-[11px] font-medium transition-colors ${
+                      collapsed ? "justify-center px-0" : "gap-2 px-2.5"
+                    } ${
+                      active
+                        ? "bg-brand/15 text-[#f29a66] ring-1 ring-brand/40"
+                        : "text-muted-foreground hover:bg-[#1c2129]/60 hover:text-foreground"
+                    }`}
+                  >
+                    <Star
+                      className={`h-3 w-3 shrink-0 ${
+                        active ? "fill-brand text-brand" : "fill-brand/60 text-brand/60"
+                      }`}
+                    />
+                    {!collapsed && <span className="truncate">{fav.name}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Columna principal */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background/85 px-4 backdrop-blur-md">
+          <div className="flex min-w-0 items-center gap-2">
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={collapsed ? t.extra.sidebarExpand : t.extra.sidebarCollapse}
+              aria-expanded={!collapsed}
+              title={collapsed ? t.extra.sidebarExpand : t.extra.sidebarCollapse}
+              onClick={toggleSidebar}
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </Button>
+
             {activeProfile && (
               <button
                 type="button"
@@ -115,9 +245,8 @@ export function AppShell({ children }: AppShellProps) {
                     ? `${activeProfile.name} (${t.extra.profilesUnsavedBadge})`
                     : activeProfile.name
                 }
-                className="hidden cursor-pointer items-center gap-1.5 truncate text-xs text-muted-foreground transition-colors hover:text-foreground lg:inline-flex"
+                className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
               >
-                <span className="text-border">/</span>
                 <span className="truncate">{activeProfile.name}</span>
                 {configDirty && (
                   <span
@@ -127,35 +256,13 @@ export function AppShell({ children }: AppShellProps) {
                 )}
               </button>
             )}
-          </div>
 
-          <nav className="flex h-full min-w-0 items-center gap-0.5 overflow-x-auto" aria-label="Primary">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setActiveSection(item.id)}
-                  className={`relative inline-flex h-full shrink-0 cursor-pointer items-center gap-1.5 px-2.5 text-xs font-medium transition-colors ${
-                    active
-                      ? "text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Icon
-                    className={`h-3.5 w-3.5 ${active ? "text-brand" : "opacity-75"}`}
-                  />
-                  <span>{item.label}</span>
-                  {active && (
-                    <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-brand" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+            {needsRestart && (
+              <span className="hidden truncate font-mono text-[10px] text-warning sm:inline">
+                {t.extra.monitorRestartNeeded}
+              </span>
+            )}
+          </div>
 
           <div className="flex shrink-0 items-center gap-2">
             {showUpdateButton && (
@@ -242,7 +349,9 @@ export function AppShell({ children }: AppShellProps) {
                 <Button
                   size="sm"
                   variant={needsRestart ? "outline" : "ghost"}
-                  className={needsRestart ? "border-warning/50 text-warning hover:bg-warning/10" : undefined}
+                  className={
+                    needsRestart ? "border-warning/50 text-warning hover:bg-warning/10" : undefined
+                  }
                   disabled={busyAction !== null}
                   onClick={() => void restartServer()}
                   title={needsRestart ? t.extra.monitorRestartNeeded : t.header.restart}
@@ -286,44 +395,12 @@ export function AppShell({ children }: AppShellProps) {
               <Settings className="h-4 w-4" />
             </Button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {favoriteProfiles.length > 0 && (
-        <div className="border-b border-border/50 bg-background">
-          <div className="mx-auto flex h-8 max-w-[1360px] items-center gap-1 overflow-x-auto px-4 sm:px-5">
-            <Star className="mr-1.5 h-3 w-3 shrink-0 fill-brand/85 text-brand/85" />
-            {favoriteProfiles.map((fav) => {
-              const active = fav.id === activeProfileId;
-              return (
-                <button
-                  key={fav.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => applyProfile(fav)}
-                  title={fav.description || fav.name}
-                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                    active
-                      ? "bg-secondary text-foreground ring-1 ring-border"
-                      : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
-                  }`}
-                >
-                  {fav.name}
-                </button>
-              );
-            })}
-            {needsRestart && (
-              <span className="ml-auto shrink-0 font-mono text-[10px] text-warning">
-                {t.extra.monitorRestartNeeded}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      <main className="mx-auto flex w-full max-w-[1360px] flex-1 flex-col gap-6 px-4 py-6 sm:px-5">
-        {children}
-      </main>
+        <main className="mx-auto flex w-full max-w-[1360px] flex-1 flex-col gap-6 px-5 py-6">
+          {children}
+        </main>
+      </div>
 
       {toasts.length > 0 && (
         <div className="fixed right-5 bottom-5 z-50 flex flex-col gap-2">

@@ -373,6 +373,9 @@ const zh: TranslationDict = {
     toastCopyError: "复制错误",
     copyLabel: "复制",
     copiedLabel: "已复制",
+    favoritesLabel: "收藏夹",
+    sidebarCollapse: "折叠侧边栏",
+    sidebarExpand: "展开侧边栏",
   },
 };
 

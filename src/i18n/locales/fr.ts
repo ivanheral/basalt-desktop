@@ -374,6 +374,9 @@ const fr: TranslationDict = {
     toastCopyError: "Copier l'erreur",
     copyLabel: "Copier",
     copiedLabel: "Copié",
+    favoritesLabel: "Favoris",
+    sidebarCollapse: "Réduire la barre latérale",
+    sidebarExpand: "Développer la barre latérale",
   },
 };
 

@@ -386,6 +386,9 @@ export interface TranslationDict {
     toastCopyError: string;
     copyLabel: string;
     copiedLabel: string;
+    favoritesLabel: string;
+    sidebarCollapse: string;
+    sidebarExpand: string;
   };
 }
 
@@ -763,6 +766,9 @@ const es: TranslationDict = {
     toastCopyError: "Copiar error",
     copyLabel: "Copiar",
     copiedLabel: "Copiado",
+    favoritesLabel: "Favoritos",
+    sidebarCollapse: "Contraer barra lateral",
+    sidebarExpand: "Expandir barra lateral",
   },
 };
 
