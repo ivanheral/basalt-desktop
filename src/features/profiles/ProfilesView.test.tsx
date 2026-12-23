@@ -25,7 +25,7 @@ describe("ProfilesView", () => {
 
   it("solicita confirmación en dos pasos antes de eliminar un perfil", () => {
     render(<ProfilesView />);
-    fireEvent.click(screen.getByLabelText("Eliminar Perfil Prueba"));
+    fireEvent.click(screen.getByLabelText("Eliminar perfil Perfil Prueba"));
     expect(screen.getByRole("button", { name: "Confirmar" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(screen.queryByRole("button", { name: "Confirmar" })).not.toBeInTheDocument();

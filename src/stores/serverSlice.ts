@@ -1,8 +1,10 @@
 import type { StateCreator } from "zustand";
 import { detectBrowserLocale } from "@/i18n/translations";
+import { removeFlagFromCliArgs, removeFlagFromConfig } from "@/lib/modelSwitch";
 import { api, isTauriRuntime } from "@/lib/tauri";
 import { extractCliApiKey, extractServerEndpoint, splitCliArgs } from "@/schemas/basaltConfig";
 import type { AppSettings } from "@/types/config";
+import { parseThroughputLogLine, useThroughputStore } from "./useThroughputStore";
 import {
   buildStartOptions,
   DEFAULT_SERVER_SNAPSHOT,
@@ -32,7 +34,7 @@ async function runServerLifecycle(
     const options = buildStartOptions(get(), args);
     const snapshot =
       action === "start" ? await api.startServer(options) : await api.restartServer(options);
-    set({ serverSnapshot: snapshot, activeSection: "monitor" });
+    set({ serverSnapshot: snapshot, activeSection: "monitor", needsRestart: false });
   } catch (err) {
     notify("error", `No se pudo ${verb} Basalt: ${getErrorMessage(err)}`);
   } finally {
@@ -61,18 +63,36 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   hfDownloads: {},
   busyAction: null,
   toast: null,
+  toasts: [],
+  settingsOpen: false,
+  preferredModel: "",
 
   setActiveSection: (section) => set({ activeSection: section }),
-  notify: (kind, text) => set({ toast: { id: toastSeq++, kind, text } }),
-  dismissToast: () => set({ toast: null }),
+  setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setPreferredModel: (model) => set({ preferredModel: model }),
+  notify: (kind, text) =>
+    set((state) => {
+      const next = { id: toastSeq++, kind, text };
+      const toasts = [...state.toasts, next].slice(-3);
+      return { toast: next, toasts };
+    }),
+  dismissToast: (id) =>
+    set((state) => {
+      const toasts =
+        id === undefined ? [] : state.toasts.filter((item) => item.id !== id);
+      return { toasts, toast: toasts.length > 0 ? toasts[toasts.length - 1] : null };
+    }),
 
-  appendLog: (entry) =>
+  appendLog: (entry) => {
+    const sample = parseThroughputLogLine(entry.id, entry.timestampMs, entry.message);
+    if (sample) useThroughputStore.getState().recordSample(sample);
     set((state) => ({
       logs:
         state.logs.length >= MAX_UI_LOGS
           ? [...state.logs.slice(state.logs.length - MAX_UI_LOGS + 1), entry]
           : [...state.logs, entry],
-    })),
+    }));
+  },
 
   setServerSnapshot: (snapshot) => set({ serverSnapshot: snapshot }),
 
@@ -157,6 +177,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
       void get().refreshLoadedModels();
       void get().checkForDesktopUpdate(true);
       if (mergedSettings.basaltExecutable.trim()) {
+        void get().fetchSupportedFlags(true);
         void get().checkForBasaltUpdate(true);
       }
     } catch (err) {
@@ -265,7 +286,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   stopServer: async () => {
     set({ busyAction: "stop" });
     try {
-      set({ serverSnapshot: await api.stopServer(), health: null });
+      set({ serverSnapshot: await api.stopServer(), health: null, needsRestart: false });
       void get().refreshLoadedModels();
     } catch (err) {
       get().notify("error", `Error al detener Basalt: ${getErrorMessage(err)}`);
@@ -279,7 +300,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     try {
       const count = await api.stopAllModels();
       const snapshot = await api.getServerStatus();
-      set({ serverSnapshot: snapshot, health: null });
+      set({ serverSnapshot: snapshot, health: null, needsRestart: false });
       await get().refreshLoadedModels();
       get().notify(
         "success",
@@ -306,6 +327,22 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     try {
       const snap = await api.listLoadedModels(host, port, apiKey);
       set({ loadedModels: snap });
+      const lt = snap.telemetry?.lastTimings;
+      if (lt && ((lt.predictedPerSecond ?? 0) > 0 || (lt.promptPerSecond ?? 0) > 0)) {
+        const atMs = lt.at ? lt.at * 1000 : Date.now();
+        useThroughputStore.getState().recordSample({
+          id: `srv-${lt.at ?? `${lt.promptN ?? 0}-${lt.predictedN ?? 0}-${lt.predictedPerSecond ?? 0}`}`,
+          timestampMs: atMs,
+          decodeTokPerSec:
+            lt.predictedPerSecond && lt.predictedPerSecond > 0 ? lt.predictedPerSecond : null,
+          prefillTokPerSec:
+            lt.promptPerSecond && lt.promptPerSecond > 0 ? lt.promptPerSecond : null,
+          promptTokens: lt.promptN ?? null,
+          outputTokens: lt.predictedN ?? null,
+          cachedTokens: lt.cacheN ?? null,
+          source: "server",
+        });
+      }
     } catch {
       // Silencioso para no inundar con toasts durante refrescos.
     } finally {
@@ -439,18 +476,36 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     }
   },
 
-  fetchSupportedFlags: async () => {
+  fetchSupportedFlags: async (silent = false) => {
     const { settings, notify } = get();
     if (!settings.basaltExecutable.trim()) {
-      return notify("warn", "Selecciona primero el ejecutable basalt.");
+      if (!silent) notify("warn", "Selecciona primero el ejecutable basalt.");
+      return;
     }
     try {
       const flags = await api.listBasaltFlags(settings.basaltExecutable);
       set({ supportedFlags: flags });
-      notify("success", `${flags.length} flags reportados por tu binario de Basalt.`);
+      if (!silent) {
+        notify("success", `${flags.length} flags reportados por tu binario de Basalt.`);
+      }
     } catch (err) {
-      notify("warn", `No se pudo leer --list-flags: ${getErrorMessage(err)}`);
+      if (!silent) {
+        notify("warn", `No se pudo leer --list-flags: ${getErrorMessage(err)}`);
+      }
     }
+  },
+
+  removeFlagsAndRestart: async (flags) => {
+    if (flags.length === 0) return;
+    let nextConfig = get().config;
+    let nextArgs = get().extraArgsRaw;
+    for (const flag of flags) {
+      nextConfig = removeFlagFromConfig(nextConfig, flag);
+      nextArgs = removeFlagFromCliArgs(nextArgs, flag);
+    }
+    get().updateConfig(nextConfig);
+    get().setExtraArgsRaw(nextArgs);
+    await get().restartServer();
   },
 
   runConfigCheck: async () => {

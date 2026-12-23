@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  clearModelSpecificFlags,
+  extractUnknownArguments,
   findMatchingProfileForModel,
-  getActiveModelSpecificFlags,
+  getUnsupportedConfigFlags,
+  removeFlagFromCliArgs,
+  removeFlagFromConfig,
 } from "./modelSwitch";
-import type { BasaltConfigV2, ProfileRecord } from "@/types/config";
+import type { BasaltConfigV2, LogEntry, ProfileRecord } from "@/types/config";
 
 describe("modelSwitch", () => {
   const sampleConfig: BasaltConfigV2 = {
@@ -15,7 +17,6 @@ describe("modelSwitch", () => {
         alias: "swift-qwen4",
         drafter: "dflash2",
         "ple-io": "direct",
-        "media-cache": true,
         kv: "nvfp4",
         "max-context": 131072,
       },
@@ -26,19 +27,43 @@ describe("modelSwitch", () => {
     },
   };
 
-  it("detecta y limpia flags específicas heredadas del modelo anterior", () => {
-    const flags = getActiveModelSpecificFlags(sampleConfig, 0);
-    expect(flags).toContain("drafter");
-    expect(flags).toContain("ple-io");
-    expect(flags).toContain("engine.expert-profile-save");
+  it("detecta flags no soportadas usando la salida real de --list-flags", () => {
+    const supported = ["--kv", "--max-context", "--ram-reserve-mib"];
+    const unsupported = getUnsupportedConfigFlags(
+      sampleConfig,
+      supported,
+      0,
+      "--spec 8 --kv nvfp4",
+    );
+    expect(unsupported).toContain("drafter");
+    expect(unsupported).toContain("ple-io");
+    expect(unsupported).toContain("expert-profile-save");
+    expect(unsupported).toContain("spec");
+    expect(unsupported).not.toContain("kv");
+    expect(unsupported).not.toContain("alias");
+  });
 
-    const cleaned = clearModelSpecificFlags(sampleConfig, 0, "muse-glimmer");
-    expect(cleaned.models[0].alias).toBe("muse-glimmer");
+  it("detecta unknown argument en logs del último arranque y elimina la flag", () => {
+    const logs: LogEntry[] = [
+      { id: 1, timestampMs: 1, stream: "system", level: "info", message: "Lanzando (PID 1): old" },
+      { id: 2, timestampMs: 2, stream: "stderr", level: "error", message: "unknown argument: --obsolete" },
+      { id: 3, timestampMs: 3, stream: "system", level: "info", message: "Lanzando (PID 2): new" },
+      {
+        id: 4,
+        timestampMs: 4,
+        stream: "stderr",
+        level: "error",
+        message: "error: unknown argument: --drafter (requested --kv nvfp4)",
+      },
+    ];
+    expect(extractUnknownArguments(logs)).toEqual(["drafter"]);
+
+    const cleaned = removeFlagFromConfig(sampleConfig, "drafter");
     expect(cleaned.models[0].drafter).toBeUndefined();
-    expect(cleaned.models[0]["ple-io"]).toBeUndefined();
     expect(cleaned.models[0].kv).toBe("nvfp4");
-    expect(cleaned.engine?.["expert-profile-save"]).toBeUndefined();
-    expect(cleaned.engine?.["ram-reserve-mib"]).toBe(2048);
+    expect(removeFlagFromCliArgs("--spec 8 --drafter dflash2 --kv=nvfp4", "drafter")).toBe(
+      "--spec 8 --kv=nvfp4",
+    );
   });
 
   it("encuentra perfiles existentes por ruta completa o nombre de archivo", () => {

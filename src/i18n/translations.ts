@@ -272,9 +272,30 @@ export interface TranslationDict {
     activeModelsManaged: string;
     activeModelsExternal: string;
     activeModelsStopExternal: string;
-    modelSwitchFlagsWarn: string;
+    unsupportedFlagsWarn: string;
+    modelSwitchProfileHint: string;
     modelSwitchClearBtn: string;
     modelSwitchLoadProfile: string;
+    unknownArgTitle: string;
+    unknownArgFixBtn: string;
+    chartTitle: string;
+    chartDesc: string;
+    chartBoth: string;
+    chartLatestDecode: string;
+    chartAvgDecode: string;
+    chartPeakDecode: string;
+    chartPeakPrefill: string;
+    chartTotalTokens: string;
+    chartEmptyTitle: string;
+    chartEmptyDesc: string;
+    chartLeftAxis: string;
+    chartRightAxis: string;
+    chartSources: string;
+    chartStyleArea: string;
+    chartStyleBars: string;
+    chartStyleLine: string;
+    chartStyleAria: string;
+    chartAvgLabel: string;
     telemetryTitle: string;
     telemetryUptime: string;
     telemetrySlots: string;
@@ -296,6 +317,75 @@ export interface TranslationDict {
     diagAutoTuning: string;
     diagExecuted: string;
     diagNotFound: string;
+    settingsTitle: string;
+    settingsDesc: string;
+    settingsBtn: string;
+    settingsOpenBtn: string;
+    advancedMemoryTitle: string;
+    cliPreviewBtn: string;
+    switchMediaCache: string;
+    switchMediaCacheHint: string;
+    switchFitMaxTokens: string;
+    switchFitMaxTokensHint: string;
+    switchGrammar: string;
+    switchGrammarHint: string;
+    modelsDupTitle: string;
+    modelsDelTitle: string;
+    modelsGpuMissingMode: string;
+    modelsSelectGpu: string;
+    chatOfflineTitle: string;
+    chatLaunchBtn: string;
+    chatClearConfirm: string;
+    chatActiveParams: string;
+    agentsOfflineWarn: string;
+    agentsLaunchAnyway: string;
+    agentsStartAndLaunch: string;
+    agentsModeJson: string;
+    agentsModeCli: string;
+    agentsCopyPath: string;
+    agentsCopyCmd: string;
+    agentsWorkdirPh: string;
+    agentsNoneInstalled: string;
+    agentsTauriOnly: string;
+    agentsConfigLabel: string;
+    profilesNewBtn: string;
+    profilesEmptyNone: string;
+    profilesSaveActiveHint: string;
+    profilesActiveBadge: string;
+    profilesUnsavedBadge: string;
+    profilesRenameAria: string;
+    profilesDuplicateAria: string;
+    profilesExportAria: string;
+    profilesDeleteAria: string;
+    hfDownloadsTitle: string;
+    hfPause: string;
+    hfCompleted: string;
+    hfPaused: string;
+    hfConnecting: string;
+    hfUseConfigurator: string;
+    hfOpenExternal: string;
+    hfTokenToggle: string;
+    hfSmartPlaceholder: string;
+    hfEmptyHint: string;
+    hfPartial: string;
+    hfSizeUnknown: string;
+    chartGoChat: string;
+    chartEmptyCompact: string;
+    chartClearConfirm: string;
+    monitorClearLogsConfirm: string;
+    monitorRestartNeeded: string;
+    monitorAutoScrollAria: string;
+    monitorLevelAria: string;
+    monitorStreamAria: string;
+    diagRouteSummaryHint: string;
+    diagDriverCuda: string;
+    diagDisk: string;
+    diagFree: string;
+    diagTextFormat: string;
+    toastDismissAria: string;
+    toastCopyError: string;
+    copyLabel: string;
+    copiedLabel: string;
   };
 }
 
@@ -307,7 +397,7 @@ const es: TranslationDict = {
     agents: "Agentes",
     profiles: "Perfiles",
     diagnostics: "Entorno y Doctor",
-    monitor: "Monitor y Logs",
+    monitor: "Monitor y Entorno",
   },
   status: {
     stopped: "Detenido",
@@ -467,13 +557,13 @@ const es: TranslationDict = {
   },
   extra: {
     wizardPreviewNote: "Estás en modo navegador. La autodetección de GPU, Python, CUDA y creación de carpetas funciona al ejecutar la aplicación de escritorio Tauri.",
-    wizardCard1Title: "1. Rutas e instalación",
+    wizardCard1Title: "Rutas y almacenamiento",
     wizardCard1Desc: "Elige el workspace para modelos .basalt, configs y binario Basalt.",
-    wizardCard2Title: "2. GPU y memoria",
+    wizardCard2Title: "GPU y memoria",
     wizardCard2Desc: "Detecta NVIDIA Blackwell/CUDA, VRAM, RAM y espacio en disco.",
-    wizardCard3Title: "3. Python y CUDA 13",
+    wizardCard3Title: "Python y CUDA 13",
     wizardCard3Desc: "Comprueba dependencias y ofrece comandos exactos para tu SO.",
-    wizardCard4Title: "4. Perfil y agentes",
+    wizardCard4Title: "Perfil inicial",
     wizardCard4Desc: "Sugiere un perfil óptimo y revisa CLIs de programación locales.",
     chatQuick1: "Explica brevemente qué es el prefill y el decode en un LLM.",
     chatQuick2: "Escribe un ejemplo idiomático de quicksort en Rust.",
@@ -512,7 +602,7 @@ const es: TranslationDict = {
     jsonErrors: "error(es)",
     jsonFormat: "Formatear",
     jsonOpen: "Abrir",
-    jsonSave: "Guardar",
+    jsonSave: "Exportar…",
     jsonCopy: "Copiar",
     modelsAdd: "Añadir",
     modelsChooseDetected: "Elegir detectado…",
@@ -559,9 +649,30 @@ const es: TranslationDict = {
     activeModelsManaged: "Gestionado",
     activeModelsExternal: "Externo",
     activeModelsStopExternal: "Detener modelos y procesos Basalt activos",
-    modelSwitchFlagsWarn: "Se mantuvieron flags específicas del modelo anterior",
-    modelSwitchClearBtn: "Limpiar flags",
+    unsupportedFlagsWarn: "El binario actual no soporta estas flags (basalt --list-flags):",
+    modelSwitchProfileHint: "Existe un perfil guardado para este modelo (incluye su ejecutable).",
+    modelSwitchClearBtn: "Quitar flags no soportadas",
     modelSwitchLoadProfile: "Cargar perfil",
+    unknownArgTitle: "El modelo rechazó argumentos desconocidos al arrancar",
+    unknownArgFixBtn: "Quitar y reintentar",
+    chartTitle: "Rendimiento en tiempo real (tok/s)",
+    chartDesc: "Velocidad real de decode y prefill capturada desde Basalt, logs y Chat.",
+    chartBoth: "Ambos",
+    chartLatestDecode: "Decode actual",
+    chartAvgDecode: "Media decode",
+    chartPeakDecode: "Pico decode",
+    chartPeakPrefill: "Pico prefill",
+    chartTotalTokens: "Tokens generados",
+    chartEmptyTitle: "Esperando métricas reales de inferencia",
+    chartEmptyDesc: "Envía un mensaje en Chat o realiza una petición al servidor para graficar tok/s en vivo.",
+    chartLeftAxis: "eje izq.",
+    chartRightAxis: "eje der.",
+    chartSources: "Fuentes: /v1/status · logs · chat",
+    chartStyleArea: "Área",
+    chartStyleBars: "Barras",
+    chartStyleLine: "Línea",
+    chartStyleAria: "Diseño del gráfico",
+    chartAvgLabel: "Media",
     telemetryTitle: "Telemetría en vivo",
     telemetryUptime: "Actividad",
     telemetrySlots: "Concurrencia",
@@ -583,6 +694,75 @@ const es: TranslationDict = {
     diagAutoTuning: "Auto-tuning CPU",
     diagExecuted: "Ejecutado",
     diagNotFound: "No encontrado",
+    settingsTitle: "Ajustes de Basalt Desktop",
+    settingsDesc: "Idioma, bandeja del sistema, rutas locales y actualizaciones.",
+    settingsBtn: "Ajustes",
+    settingsOpenBtn: "Editar en Ajustes",
+    advancedMemoryTitle: "Ajustes avanzados de memoria y motor",
+    cliPreviewBtn: "Comando CLI",
+    switchMediaCache: "Caché de medios",
+    switchMediaCacheHint: "Reutiliza embeddings de imágenes con vision=dynamic.",
+    switchFitMaxTokens: "Ajustar max_tokens",
+    switchFitMaxTokensHint: "Recorta al contexto restante en vez de devolver 400.",
+    switchGrammar: "Gramática integrada",
+    switchGrammarHint: "Restringe tool calls y JSON schema dentro del motor.",
+    modelsDupTitle: "Duplicar modelo actual",
+    modelsDelTitle: "Eliminar modelo actual",
+    modelsGpuMissingMode: "Configuración incompleta: con varias GPUs debes elegir un valor en gpu-mode.",
+    modelsSelectGpu: "Usar GPU detectada…",
+    chatOfflineTitle: "Servidor detenido",
+    chatLaunchBtn: "Lanzar Basalt",
+    chatClearConfirm: "¿Vaciar?",
+    chatActiveParams: "Parámetros activos",
+    agentsOfflineWarn: "Servidor detenido en el puerto",
+    agentsLaunchAnyway: "Lanzar solo",
+    agentsStartAndLaunch: "Arrancar y lanzar",
+    agentsModeJson: "JSON aislado",
+    agentsModeCli: "CLI / env",
+    agentsCopyPath: "Copiar ruta",
+    agentsCopyCmd: "Copiar",
+    agentsWorkdirPh: "Vacío = carpeta de usuario",
+    agentsNoneInstalled: "No se detectaron agentes instalados.",
+    agentsTauriOnly: "La detección de agentes requiere la app de escritorio Tauri.",
+    agentsConfigLabel: "Config aislada",
+    profilesNewBtn: "Nuevo perfil",
+    profilesEmptyNone: "Aún no tienes perfiles guardados.",
+    profilesSaveActiveHint: "Guardar cambios en",
+    profilesActiveBadge: "Activo",
+    profilesUnsavedBadge: "Sin guardar",
+    profilesRenameAria: "Renombrar perfil",
+    profilesDuplicateAria: "Duplicar perfil",
+    profilesExportAria: "Exportar perfil JSON",
+    profilesDeleteAria: "Eliminar perfil",
+    hfDownloadsTitle: "Descargas",
+    hfPause: "Pausar",
+    hfCompleted: "Completado",
+    hfPaused: "Pausado",
+    hfConnecting: "Conectando…",
+    hfUseConfigurator: "Usar en Configurador",
+    hfOpenExternal: "Ver en HF",
+    hfTokenToggle: "¿Repositorio privado o gated?",
+    hfSmartPlaceholder: "Buscar modelos o pegar usuario/repo o URL de HF…",
+    hfEmptyHint: "Busca un término o pega un repositorio de Hugging Face para ver sus archivos .basalt.",
+    hfPartial: "Parcial",
+    hfSizeUnknown: "Tamaño N/D",
+    chartGoChat: "Ir a Chat",
+    chartEmptyCompact: "Sin métricas todavía. Envía un mensaje en Chat o usa la API para ver tok/s en vivo.",
+    chartClearConfirm: "¿Limpiar?",
+    monitorClearLogsConfirm: "¿Vaciar?",
+    monitorRestartNeeded: "Reiniciar para aplicar",
+    monitorAutoScrollAria: "Activar o pausar auto-scroll",
+    monitorLevelAria: "Filtrar por nivel",
+    monitorStreamAria: "Filtrar por stream",
+    diagRouteSummaryHint: "Rutas, idioma, bandeja del sistema y actualizaciones viven en Ajustes.",
+    diagDriverCuda: "Driver / CUDA",
+    diagDisk: "Disco",
+    diagFree: "libres",
+    diagTextFormat: "texto",
+    toastDismissAria: "Cerrar notificación",
+    toastCopyError: "Copiar error",
+    copyLabel: "Copiar",
+    copiedLabel: "Copiado",
   },
 };
 

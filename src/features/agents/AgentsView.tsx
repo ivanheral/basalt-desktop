@@ -3,11 +3,13 @@ import {
   Bot,
   CheckCircle2,
   Copy,
+  FileJson,
+  Loader2,
   Play,
   RefreshCw,
   Terminal,
-  XCircle,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -26,19 +28,25 @@ import { extractCliApiKey } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { DetectedAgent, LaunchAgentResult } from "@/types/config";
 
+const JSON_CONFIG_AGENTS = new Set(["claude", "opencode", "pi"]);
+
 export function AgentsView() {
   const { t } = useI18n();
   const config = useBasaltStore((s) => s.config);
   const snapshot = useBasaltStore((s) => s.serverSnapshot);
   const health = useBasaltStore((s) => s.health);
+  const busyAction = useBasaltStore((s) => s.busyAction);
+  const startServer = useBasaltStore((s) => s.startServer);
   const extraArgsRaw = useBasaltStore((s) => s.extraArgsRaw);
+  const preferredModel = useBasaltStore((s) => s.preferredModel);
+  const setPreferredModel = useBasaltStore((s) => s.setPreferredModel);
   const notify = useBasaltStore((s) => s.notify);
 
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [scanning, setScanning] = useState(false);
   const [workingDir, setWorkingDir] = useState("");
-  const [selectedModel, setSelectedModel] = useState("");
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [pendingOfflineAgent, setPendingOfflineAgent] = useState<DetectedAgent | null>(null);
   const [lastLaunch, setLastLaunch] = useState<LaunchAgentResult | null>(null);
   const { copy } = useCopyFeedback();
 
@@ -57,7 +65,7 @@ export function AgentsView() {
     [config.models, defaultModel],
   );
   const activeModel =
-    selectedModel && modelOptions.includes(selectedModel) ? selectedModel : defaultModel;
+    preferredModel && modelOptions.includes(preferredModel) ? preferredModel : defaultModel;
 
   const scanAgents = async () => {
     if (!isTauriRuntime()) return;
@@ -66,14 +74,9 @@ export function AgentsView() {
       const list = await api.detectAgents();
       setAgents(list);
       const count = list.filter((a) => a.installed).length;
-      notify(
-        count > 0 ? "success" : "info",
-        count > 0
-          ? `${count} agente(s) compatible(s) detectado(s).`
-          : "No se detectaron agentes instalados en PATH ni rutas habituales.",
-      );
+      if (count === 0) notify("info", t.extra.agentsNoneInstalled);
     } catch (err) {
-      notify("error", `Error al detectar agentes: ${String(err)}`);
+      notify("error", String(err));
     } finally {
       setScanning(false);
     }
@@ -85,12 +88,13 @@ export function AgentsView() {
   }, []);
 
   const handleBrowseDir = async () => {
-    const picked = await pickDirectory("Carpeta de proyecto para el agente");
+    const picked = await pickDirectory(t.agents.workdirLabel);
     if (picked) setWorkingDir(picked);
   };
 
-  const handleLaunch = async (agent: DetectedAgent) => {
+  const executeLaunch = async (agent: DetectedAgent) => {
     setLaunchingId(agent.id);
+    setPendingOfflineAgent(null);
     try {
       const result = await api.launchAgent({
         agentId: agent.id,
@@ -102,7 +106,7 @@ export function AgentsView() {
         workingDir: workingDir || undefined,
       });
       setLastLaunch(result);
-      notify("success", `${agent.name} lanzado en terminal apuntando a ${result.endpoint}`);
+      notify("success", `${agent.name} → ${result.endpoint}`);
     } catch (err) {
       notify("error", String(err));
     } finally {
@@ -110,7 +114,15 @@ export function AgentsView() {
     }
   };
 
-  const installedCount = agents.filter((a) => a.installed).length;
+  const handleLaunchClick = (agent: DetectedAgent) => {
+    if (!serverOnline) {
+      setPendingOfflineAgent(agent);
+      return;
+    }
+    void executeLaunch(agent);
+  };
+
+  const installedAgents = useMemo(() => agents.filter((a) => a.installed), [agents]);
 
   return (
     <div className="space-y-5">
@@ -140,8 +152,8 @@ export function AgentsView() {
             id="agent-workdir"
             label={t.agents.workdirLabel}
             value={workingDir}
-            placeholder="Vacío = carpeta de usuario"
-            browseTitle="Examinar carpeta de proyecto"
+            placeholder={t.extra.agentsWorkdirPh}
+            browseTitle={t.agents.workdirLabel}
             onChange={setWorkingDir}
             onBrowse={() => void handleBrowseDir()}
           />
@@ -159,9 +171,9 @@ export function AgentsView() {
                 {modelOptions.length > 1 ? (
                   <Select
                     aria-label={t.agents.modelLabel}
-                    className="h-6 w-auto min-w-[8rem] pr-2 font-mono text-[11px]"
+                    className="h-8 w-auto min-w-[8rem] pr-2 font-mono text-[11px]"
                     value={activeModel}
-                    onChange={(e) => setSelectedModel(e.target.value)}
+                    onChange={(e) => setPreferredModel(e.target.value)}
                   >
                     {modelOptions.map((opt) => (
                       <option key={opt} value={opt}>
@@ -176,7 +188,7 @@ export function AgentsView() {
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${serverOnline ? "bg-success" : "bg-warning"}`}
                   />
-                  {serverOnline ? "Online" : "Offline"}
+                  {serverOnline ? t.chat.online : t.chat.offline}
                 </span>
               </div>
             </div>
@@ -184,90 +196,167 @@ export function AgentsView() {
         </CardContent>
       </Card>
 
-      {lastLaunch && (
-        <div className="flex items-center gap-2 rounded-lg bg-card px-3 py-2 ring-1 ring-border/70">
-          <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs text-foreground/85">
-            {lastLaunch.commandPreview}
-          </code>
+      {!serverOnline && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/[0.08] px-4 py-2.5 text-xs">
+          <span className="text-foreground/90">
+            {t.extra.agentsOfflineWarn}{" "}
+            <span className="font-mono text-muted-foreground">:{targetPort}</span>
+          </span>
           <Button
             size="sm"
-            variant="ghost"
-            className="h-7 shrink-0 px-2"
-            onClick={() => {
-              void copy(lastLaunch.commandPreview).then((ok) => {
-                if (ok) notify("success", "Comando copiado al portapapeles.");
-              });
-            }}
+            variant="secondary"
+            disabled={busyAction !== null}
+            onClick={() => void startServer()}
           >
-            <Copy className="h-3.5 w-3.5" />
-            Copiar
+            {busyAction === "start" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3 w-3 fill-current" />
+            )}
+            {t.extra.chatLaunchBtn}
           </Button>
+        </div>
+      )}
+
+      {pendingOfflineAgent && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs">
+          <span className="text-foreground">
+            {pendingOfflineAgent.name} — {t.extra.agentsOfflineWarn}{" "}
+            <span className="font-mono text-muted-foreground">:{targetPort}</span>
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              disabled={busyAction !== null}
+              onClick={() => {
+                const target = pendingOfflineAgent;
+                void startServer().then(() => executeLaunch(target));
+              }}
+            >
+              <Play className="h-3 w-3 fill-current" />
+              {t.extra.agentsStartAndLaunch}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void executeLaunch(pendingOfflineAgent)}
+            >
+              {t.extra.agentsLaunchAnyway}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setPendingOfflineAgent(null)}
+            >
+              {t.extra.profileCancel}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {lastLaunch && (
+        <div className="space-y-2 rounded-lg bg-card px-3 py-2.5 ring-1 ring-border/70">
+          <div className="flex items-center gap-2">
+            <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs text-foreground/90">
+              {lastLaunch.commandPreview}
+            </code>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="shrink-0"
+              onClick={() => {
+                void copy(lastLaunch.commandPreview).then((ok) => {
+                  if (ok) notify("success", t.extra.copiedLabel);
+                });
+              }}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {t.extra.agentsCopyCmd}
+            </Button>
+          </div>
+          {lastLaunch.configPath && (
+            <div className="flex items-center gap-2 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
+              <FileJson className="h-3.5 w-3.5 shrink-0 text-brand" />
+              <span className="shrink-0">{t.extra.agentsConfigLabel}:</span>
+              <code
+                className="min-w-0 flex-1 truncate font-mono text-foreground/85"
+                title={lastLaunch.configPath}
+              >
+                {lastLaunch.configPath}
+              </code>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="shrink-0 text-[11px]"
+                onClick={() => {
+                  void copy(lastLaunch.configPath ?? "").then((ok) => {
+                    if (ok) notify("success", t.extra.copiedLabel);
+                  });
+                }}
+              >
+                <Copy className="h-3 w-3" />
+                {t.extra.agentsCopyPath}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span className="tabular-nums">
-          {t.agents.detectedLabel}: <span className="text-foreground">{installedCount}</span> / {agents.length}
+          {t.agents.detectedLabel}: <span className="text-foreground">{installedAgents.length}</span>
         </span>
-        {!serverOnline && (
-          <span className="text-warning/90">
-            Basalt no responde en el puerto {targetPort}.
-          </span>
-        )}
       </div>
 
-      {agents.length === 0 ? (
+      {installedAgents.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-xs text-muted-foreground">
             {isTauriRuntime()
-              ? "Pulsa Detectar para escanear tu sistema."
-              : "La detección de agentes requiere la app de escritorio Tauri."}
+              ? scanning
+                ? t.agents.detectingBtn
+                : t.extra.agentsNoneInstalled
+              : t.extra.agentsTauriOnly}
           </CardContent>
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {agents.map((agent) => (
-            <Card
-              key={agent.id}
-              className={agent.installed ? "border-border/80" : "border-border/50 opacity-55"}
-            >
-              <CardHeader className="space-y-1.5 pb-3">
-                <div className="flex items-start justify-between gap-2">
-                  <CardTitle className="flex items-center gap-2 text-xs font-medium">
-                    {agent.installed ? (
+          {installedAgents.map((agent) => {
+            const usesJson = JSON_CONFIG_AGENTS.has(agent.id);
+            return (
+              <Card key={agent.id} className="border-border/80">
+                <CardHeader className="space-y-1.5 pb-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <CardTitle className="flex items-center gap-2 text-xs font-medium">
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
-                    ) : (
-                      <XCircle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    )}
-                    {agent.name}
-                  </CardTitle>
-                  <span className="font-mono text-[10px] text-muted-foreground">
-                    {agent.protocol}
-                  </span>
-                </div>
-                <CardDescription className="text-[11px]">{agent.description}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <p
-                  className="truncate font-mono text-[11px] text-muted-foreground/80"
-                  title={agent.executablePath ?? undefined}
-                >
-                  {agent.executablePath ?? "No encontrado"}
-                </p>
-                <Button
-                  className="w-full"
-                  size="sm"
-                  variant={agent.installed ? "secondary" : "ghost"}
-                  disabled={!agent.installed || launchingId !== null}
-                  onClick={() => void handleLaunch(agent)}
-                >
-                  <Play className="h-3 w-3 fill-current" />
-                  {launchingId === agent.id ? "…" : `${t.agents.launchPrefix} ${agent.name}`}
-                </Button>
-              </CardContent>
-            </Card>
-          ))}
+                      {agent.name}
+                    </CardTitle>
+                    <Badge variant={usesJson ? "secondary" : "outline"} className="text-[10px]">
+                      {usesJson ? t.extra.agentsModeJson : t.extra.agentsModeCli}
+                    </Badge>
+                  </div>
+                  <p
+                    className="truncate font-mono text-[11px] text-muted-foreground"
+                    title={agent.executablePath ?? undefined}
+                  >
+                    {agent.executablePath}
+                  </p>
+                </CardHeader>
+                <CardContent>
+                  <Button
+                    className="w-full"
+                    size="sm"
+                    variant="secondary"
+                    disabled={launchingId !== null}
+                    onClick={() => handleLaunchClick(agent)}
+                  >
+                    <Play className="h-3 w-3 fill-current" />
+                    {launchingId === agent.id ? "…" : `${t.agents.launchPrefix} ${agent.name}`}
+                  </Button>
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   BookOpen,
   Bot,
   Check,
@@ -10,21 +11,26 @@ import {
   Play,
   RefreshCw,
   Square,
+  Stethoscope,
   Terminal,
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { DiagnosticsView } from "@/features/diagnostics/DiagnosticsView";
 import { useI18n } from "@/i18n/useI18n";
+import { extractUnknownArguments } from "@/lib/modelSwitch";
 import { SERVER_STATUS_META } from "@/lib/status";
 import { openExternalUrl, pickSavePath } from "@/lib/tauri";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { extractServerEndpoint } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { LogLevel, LogStream } from "@/types/config";
+import { ThroughputChart } from "./ThroughputChart";
 
 const LEVEL_CLASS: Record<LogLevel, string> = {
   debug: "text-muted-foreground/75",
@@ -56,6 +62,7 @@ export function MonitorView() {
   const unloadLoadedModel = useBasaltStore((s) => s.unloadLoadedModel);
   const stopBasaltProcess = useBasaltStore((s) => s.stopBasaltProcess);
   const stopAllModels = useBasaltStore((s) => s.stopAllModels);
+  const removeFlagsAndRestart = useBasaltStore((s) => s.removeFlagsAndRestart);
   const config = useBasaltStore((s) => s.config);
   const logs = useBasaltStore((s) => s.logs);
   const clearLogs = useBasaltStore((s) => s.clearLogs);
@@ -63,6 +70,7 @@ export function MonitorView() {
   const setActiveSection = useBasaltStore((s) => s.setActiveSection);
   const notify = useBasaltStore((s) => s.notify);
 
+  const [subTab, setSubTab] = useState<"logs" | "environment">("logs");
   const [query, setQuery] = useState("");
   const [levelFilter, setLevelFilter] = useState<"all" | LogLevel>("all");
   const [streamFilter, setStreamFilter] = useState<"all" | LogStream>("all");
@@ -94,6 +102,7 @@ export function MonitorView() {
 
   const activeModelsList = loadedModels?.models ?? [];
   const activeProcesses = loadedModels?.processes ?? [];
+  const unknownArgs = useMemo(() => extractUnknownArguments(logs), [logs]);
   const canStopAny =
     snapshot.pid !== null ||
     activeProcesses.length > 0 ||
@@ -245,6 +254,30 @@ export function MonitorView() {
           </CardContent>
         </Card>
       </div>
+
+      <ThroughputChart />
+
+      {unknownArgs.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <p className="font-medium text-foreground">{t.extra.unknownArgTitle}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-destructive">
+                {unknownArgs.map((f) => `--${f}`).join(", ")}
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={busyAction !== null}
+            onClick={() => void removeFlagsAndRestart(unknownArgs)}
+          >
+            {t.extra.unknownArgFixBtn} ({unknownArgs.map((f) => `--${f}`).join(", ")})
+          </Button>
+        </div>
+      )}
 
       {loadedModels?.telemetry && (
         <Card>
@@ -409,7 +442,48 @@ export function MonitorView() {
         </CardContent>
       </Card>
 
-      <Card className="flex flex-col">
+      <div
+        role="tablist"
+        aria-label={t.nav.monitor}
+        className="flex items-center gap-1 border-b border-border/60 pb-2"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "logs"}
+          onClick={() => setSubTab("logs")}
+          className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
+            subTab === "logs"
+              ? "bg-secondary text-foreground ring-1 ring-border"
+              : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
+          }`}
+        >
+          <Terminal className="h-3.5 w-3.5" />
+          {t.monitor.logsTitle}
+          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+            {logs.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "environment"}
+          onClick={() => setSubTab("environment")}
+          className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
+            subTab === "environment"
+              ? "bg-secondary text-foreground ring-1 ring-border"
+              : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
+          }`}
+        >
+          <Stethoscope className="h-3.5 w-3.5" />
+          {t.nav.diagnostics}
+        </button>
+      </div>
+
+      {subTab === "environment" ? (
+        <DiagnosticsView />
+      ) : (
+        <Card className="flex flex-col">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
           <div className="flex items-center gap-2">
             <Terminal className="h-3.5 w-3.5 text-muted-foreground" />
@@ -426,8 +500,8 @@ export function MonitorView() {
               onChange={(e) => setQuery(e.target.value)}
             />
             <Select
-              className="h-7.5 w-auto min-w-[7.5rem] pr-2 text-xs"
-              aria-label="Filtrar por nivel"
+              className="h-8 w-auto min-w-[7.5rem] pr-2 text-xs"
+              aria-label={t.extra.monitorLevelAria}
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value as "all" | LogLevel)}
             >
@@ -438,8 +512,8 @@ export function MonitorView() {
               <option value="error">error</option>
             </Select>
             <Select
-              className="h-7.5 w-auto min-w-[8.25rem] pr-2 text-xs"
-              aria-label="Filtrar por stream"
+              className="h-8 w-auto min-w-[8.25rem] pr-2 text-xs"
+              aria-label={t.extra.monitorStreamAria}
               value={streamFilter}
               onChange={(e) => setStreamFilter(e.target.value as "all" | LogStream)}
             >
@@ -451,8 +525,9 @@ export function MonitorView() {
             <Button
               size="sm"
               variant={autoScroll ? "secondary" : "ghost"}
+              aria-pressed={autoScroll}
               onClick={() => setAutoScroll((v) => !v)}
-              title="Activar o pausar auto-scroll"
+              title={t.extra.monitorAutoScrollAria}
             >
               {autoScroll ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
               {t.monitor.autoScroll}
@@ -466,15 +541,17 @@ export function MonitorView() {
               <Download className="h-3 w-3" />
               {t.monitor.exportLogs}
             </Button>
-            <Button
+            <ConfirmButton
               size="sm"
               variant="ghost"
-              onClick={() => void clearLogs()}
               disabled={logs.length === 0}
+              confirmLabel={t.extra.monitorClearLogsConfirm}
+              cancelLabel={t.extra.profileCancel}
+              onConfirm={() => void clearLogs()}
             >
               <Trash2 className="h-3 w-3" />
               {t.monitor.clearLogs}
-            </Button>
+            </ConfirmButton>
           </div>
         </CardHeader>
         <CardContent>
@@ -484,7 +561,7 @@ export function MonitorView() {
             className="h-[440px] overflow-auto rounded-lg bg-[#08090c] p-3.5 font-mono text-xs leading-relaxed"
           >
             {filteredLogs.length === 0 ? (
-              <div className="flex h-full items-center justify-center text-muted-foreground/70">
+              <div className="flex h-full items-center justify-center text-muted-foreground">
                 {logs.length === 0
                   ? t.monitor.noLogs
                   : "—"}
@@ -492,10 +569,10 @@ export function MonitorView() {
             ) : (
               filteredLogs.map((entry) => (
                 <div key={entry.id} className="flex gap-2.5 whitespace-pre-wrap break-all">
-                  <span className="shrink-0 select-none text-muted-foreground/45 tabular-nums">
+                  <span className="shrink-0 select-none text-muted-foreground tabular-nums">
                     {formatTime(entry.timestampMs, locale)}
                   </span>
-                  <span className="w-10 shrink-0 select-none text-muted-foreground/55">
+                  <span className="w-10 shrink-0 select-none text-muted-foreground">
                     {entry.stream === "system" ? "sys" : entry.stream === "stderr" ? "err" : "out"}
                   </span>
                   <span className={LEVEL_CLASS[entry.level]}>{entry.message}</span>
@@ -505,6 +582,7 @@ export function MonitorView() {
           </div>
         </CardContent>
       </Card>
+      )}
     </div>
   );
 }

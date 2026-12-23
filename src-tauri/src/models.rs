@@ -369,11 +369,23 @@ pub struct ConcurrencyTelemetry {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct LastTimings {
+    pub at: Option<u64>,
+    pub prompt_n: Option<u64>,
+    pub prompt_per_second: Option<f64>,
+    pub predicted_n: Option<u64>,
+    pub predicted_per_second: Option<f64>,
+    pub cache_n: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerTelemetry {
     pub uptime_s: Option<u64>,
     pub gpu: Option<GpuTelemetry>,
     pub ram: Option<RamTelemetry>,
     pub concurrency: Option<ConcurrencyTelemetry>,
+    pub last_timings: Option<LastTimings>,
 }
 
 /// Instantánea combinada de modelos cargados, telemetría y procesos `basalt` vivos.

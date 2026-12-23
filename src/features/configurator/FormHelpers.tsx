@@ -18,13 +18,13 @@ export function FieldWrapper({ id, label, keyName, hint, children }: FieldWrappe
       <div className="flex items-baseline justify-between gap-2">
         <Label htmlFor={id}>{label}</Label>
         {keyName && (
-          <span className="truncate font-mono text-[10px] text-muted-foreground/55">
+          <span className="truncate font-mono text-[10px] text-muted-foreground">
             {keyName}
           </span>
         )}
       </div>
       {children}
-      {hint && <p className="text-[11px] leading-snug text-muted-foreground/80">{hint}</p>}
+      {hint && <p className="text-[11px] leading-snug text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -177,12 +177,12 @@ export function SwitchField({
             {label}
           </Label>
           {keyName && (
-            <span className="font-mono text-[10px] text-muted-foreground/55">
+            <span className="font-mono text-[10px] text-muted-foreground">
               {keyName}
             </span>
           )}
         </div>
-        {hint && <p className="text-[11px] leading-snug text-muted-foreground/80">{hint}</p>}
+        {hint && <p className="text-[11px] leading-snug text-muted-foreground">{hint}</p>}
       </div>
       <Switch
         id={id}
@@ -199,7 +199,7 @@ export function SectionTitle({ title, description }: { title: string; descriptio
     <div className="border-b border-border/50 pb-2">
       <h3 className="text-xs font-medium text-foreground">{title}</h3>
       {description && (
-        <p className="mt-0.5 text-[11px] text-muted-foreground/80">{description}</p>
+        <p className="mt-0.5 text-[11px] text-muted-foreground">{description}</p>
       )}
     </div>
   );

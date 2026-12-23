@@ -63,8 +63,8 @@ describe("ChatView (streaming + métricas)", () => {
     expect(screen.getByText("Respuesta lista.")).toBeInTheDocument();
     expect(screen.getByText("Analizando pregunta...")).toBeInTheDocument();
     expect(screen.getAllByText("64.0 tok/s").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("259.2 tok/s")).toBeInTheDocument();
-    expect(screen.getByText("185 ms")).toBeInTheDocument();
+    expect(screen.getAllByText("259.2 tok/s").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("185 ms").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/16 cache/)).toBeInTheDocument();
     expect(screen.getByText("server")).toBeInTheDocument();
   });

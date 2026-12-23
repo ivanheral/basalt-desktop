@@ -116,7 +116,6 @@ pub fn run() {
             commands::run_probe,
             commands::list_basalt_flags,
             commands::check_config,
-            commands::get_hf_catalog,
             commands::search_hf_repos,
             commands::list_hf_basalt_files,
             commands::download_hf_model,

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ChatMetrics, ChatStreamEvent } from "@/types/config";
+import { useThroughputStore } from "./useThroughputStore";
 
 export interface ChatMessage {
   id: string;
@@ -176,7 +177,24 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
             : state.activeRequestId,
       };
     });
-    if (finished) savePersistedChat(get());
+    if (finished) {
+      savePersistedChat(get());
+      const m = event.metrics;
+      if ((m.decodeTokPerSec ?? 0) > 0 || (m.prefillTokPerSec ?? 0) > 0) {
+        useThroughputStore.getState().recordSample({
+          id: `chat-${event.requestId}`,
+          timestampMs: Date.now(),
+          decodeTokPerSec:
+            m.decodeTokPerSec && m.decodeTokPerSec > 0 ? m.decodeTokPerSec : null,
+          prefillTokPerSec:
+            m.prefillTokPerSec && m.prefillTokPerSec > 0 ? m.prefillTokPerSec : null,
+          promptTokens: m.promptTokens ?? null,
+          outputTokens: m.completionTokens ?? (m.estimatedTokens > 0 ? m.estimatedTokens : null),
+          cachedTokens: m.cachedTokens ?? null,
+          source: "chat",
+        });
+      }
+    }
   },
 
   failTurn: (requestId, errorMessage) => {

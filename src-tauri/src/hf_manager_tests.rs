@@ -32,12 +32,3 @@ fn build_hf_download_url_encodes_spaces_and_keeps_slashes() {
         "https://huggingface.co/jesdga/Test-Basalt/resolve/main/sub%20dir/My%20Model.basalt?download=true"
     );
 }
-
-#[test]
-fn curated_catalog_contains_official_basalt_repos() {
-    let catalog = curated_catalog();
-    assert!(catalog.len() >= 8);
-    assert!(catalog
-        .iter()
-        .any(|c| c.repo_id == "jesdga/Qwen4-35B-A3B-Basalt"));
-}

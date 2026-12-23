@@ -42,16 +42,21 @@ export const createConfigSlice: StateCreator<BasaltStore, [], [], ConfigSlice> =
   validationIssues: [],
   extraArgsRaw: "",
   extraArgsError: null,
+  configDirty: false,
+  needsRestart: false,
 
   setSelectedModelIndex: (index) => set({ selectedModelIndex: Math.max(0, index) }),
 
   updateConfig: (next) => {
     const validation = validateBasaltConfig(next);
+    const running = get().serverSnapshot.pid !== null;
     set({
       config: next,
       jsonText: prettyJson(next),
       jsonError: null,
       validationIssues: validation.ok ? [] : validation.issues,
+      configDirty: true,
+      needsRestart: running ? true : get().needsRestart,
     });
   },
 
@@ -74,10 +79,13 @@ export const createConfigSlice: StateCreator<BasaltStore, [], [], ConfigSlice> =
       return;
     }
 
+    const running = get().serverSnapshot.pid !== null;
     set({
       config: validation.data,
       jsonError: null,
       validationIssues: [],
+      configDirty: true,
+      needsRestart: running ? true : get().needsRestart,
       selectedModelIndex: Math.min(
         get().selectedModelIndex,
         Math.max(0, validation.data.models.length - 1),
@@ -96,7 +104,13 @@ export const createConfigSlice: StateCreator<BasaltStore, [], [], ConfigSlice> =
     }
   },
 
-  setExtraArgsRaw: (raw) => set({ extraArgsRaw: raw, extraArgsError: splitCliArgs(raw).error }),
+  setExtraArgsRaw: (raw) =>
+    set({
+      extraArgsRaw: raw,
+      extraArgsError: splitCliArgs(raw).error,
+      configDirty: true,
+      needsRestart: get().serverSnapshot.pid !== null ? true : get().needsRestart,
+    }),
 
   setModelField: (index, key, value) => {
     const { config, updateConfig } = get();

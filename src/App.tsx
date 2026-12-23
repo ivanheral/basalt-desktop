@@ -1,17 +1,23 @@
 import { lazy, Suspense, useEffect } from "react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SettingsModal } from "@/components/layout/SettingsModal";
 import { ConfiguratorView } from "@/features/configurator/ConfiguratorView";
+import {
+  listenChatEvents,
+  listenHfProgressEvents,
+  listenLogEvents,
+  listenStatusEvents,
+  listenUpdateProgressEvents,
+} from "@/lib/tauri";
+import { useBasaltStore } from "@/stores/useBasaltStore";
+import { useChatStore } from "@/stores/useChatStore";
+import type { AppSection } from "@/types/config";
 
 const AgentsView = lazy(() =>
   import("@/features/agents/AgentsView").then((m) => ({ default: m.AgentsView })),
 );
 const ChatView = lazy(() =>
   import("@/features/chat/ChatView").then((m) => ({ default: m.ChatView })),
-);
-const DiagnosticsView = lazy(() =>
-  import("@/features/diagnostics/DiagnosticsView").then((m) => ({
-    default: m.DiagnosticsView,
-  })),
 );
 const HuggingFaceView = lazy(() =>
   import("@/features/models/HuggingFaceView").then((m) => ({
@@ -27,27 +33,33 @@ const ProfilesView = lazy(() =>
 const SetupWizard = lazy(() =>
   import("@/features/setup/SetupWizard").then((m) => ({ default: m.SetupWizard })),
 );
-import {
-  listenChatEvents,
-  listenHfProgressEvents,
-  listenLogEvents,
-  listenStatusEvents,
-  listenUpdateProgressEvents,
-} from "@/lib/tauri";
-import { useBasaltStore } from "@/stores/useBasaltStore";
-import { useChatStore } from "@/stores/useChatStore";
+
+const SHORTCUT_SECTIONS: AppSection[] = [
+  "configurator",
+  "chat",
+  "models-hf",
+  "agents",
+  "profiles",
+  "monitor",
+];
 
 export default function App() {
   const activeSection = useBasaltStore((s) => s.activeSection);
   const wizardOpen = useBasaltStore((s) => s.wizardOpen);
-  const toast = useBasaltStore((s) => s.toast);
+  const settingsOpen = useBasaltStore((s) => s.settingsOpen);
+  const toasts = useBasaltStore((s) => s.toasts);
   const dismissToast = useBasaltStore((s) => s.dismissToast);
+  const setActiveSection = useBasaltStore((s) => s.setActiveSection);
+  const setSettingsOpen = useBasaltStore((s) => s.setSettingsOpen);
+  const saveCurrentToActiveProfile = useBasaltStore((s) => s.saveCurrentToActiveProfile);
+  const activeProfileId = useBasaltStore((s) => s.settings.activeProfileId);
   const serverPid = useBasaltStore((s) => s.serverSnapshot.pid);
   const bootstrap = useBasaltStore((s) => s.bootstrap);
   const appendLog = useBasaltStore((s) => s.appendLog);
   const setServerSnapshot = useBasaltStore((s) => s.setServerSnapshot);
   const upsertHfDownload = useBasaltStore((s) => s.upsertHfDownload);
   const pollHealth = useBasaltStore((s) => s.pollHealth);
+  const refreshLoadedModels = useBasaltStore((s) => s.refreshLoadedModels);
   const setUpdateProgress = useBasaltStore((s) => s.setUpdateProgress);
   const applyChatEvent = useChatStore((s) => s.applyStreamEvent);
 
@@ -82,22 +94,58 @@ export default function App() {
     };
   }, [bootstrap, appendLog, setServerSnapshot, upsertHfDownload, applyChatEvent, setUpdateProgress]);
 
-  // Polling ligero de /health: más frecuente mientras Basalt está en ejecución.
+  // Atajos globales: Ctrl+1..6 (vistas), Ctrl+, (Ajustes), Ctrl+S (guardar perfil), Esc (cerrar modal).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && settingsOpen) {
+        setSettingsOpen(false);
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(!settingsOpen);
+        return;
+      }
+      if (e.key.toLowerCase() === "s" && activeProfileId) {
+        e.preventDefault();
+        void saveCurrentToActiveProfile();
+        return;
+      }
+      const num = Number(e.key);
+      if (num >= 1 && num <= SHORTCUT_SECTIONS.length) {
+        e.preventDefault();
+        setActiveSection(SHORTCUT_SECTIONS[num - 1]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [settingsOpen, setSettingsOpen, setActiveSection, saveCurrentToActiveProfile, activeProfileId]);
+
+  // Polling ligero de /health y telemetría en vivo en Monitor y Entorno.
   useEffect(() => {
     void pollHealth();
     const intervalMs = serverPid !== null ? 2000 : 6000;
     const timer = window.setInterval(() => {
       void pollHealth();
+      if (activeSection === "monitor" && serverPid !== null) {
+        void refreshLoadedModels();
+      }
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [serverPid, pollHealth]);
+  }, [serverPid, activeSection, pollHealth, refreshLoadedModels]);
 
-  // Cierra notificaciones transitorias automáticamente.
+  // Los avisos informativos se cierran solos; los errores permanecen hasta leerlos o copiarlos.
   useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(dismissToast, 4000);
-    return () => window.clearTimeout(timer);
-  }, [toast, dismissToast]);
+    const autoClose = toasts.filter((item) => item.kind !== "error");
+    if (autoClose.length === 0) return;
+    const timers = autoClose.map((item) =>
+      window.setTimeout(() => dismissToast(item.id), 4000),
+    );
+    return () => {
+      for (const id of timers) window.clearTimeout(id);
+    };
+  }, [toasts, dismissToast]);
 
   return (
     <AppShell>
@@ -107,10 +155,10 @@ export default function App() {
         {activeSection === "models-hf" && <HuggingFaceView />}
         {activeSection === "agents" && <AgentsView />}
         {activeSection === "profiles" && <ProfilesView />}
-        {activeSection === "diagnostics" && <DiagnosticsView />}
         {activeSection === "monitor" && <MonitorView />}
         {wizardOpen && <SetupWizard />}
       </Suspense>
+      <SettingsModal />
     </AppShell>
   );
 }

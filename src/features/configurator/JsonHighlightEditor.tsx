@@ -29,7 +29,7 @@ function highlightJson(code: string): React.ReactNode[] {
     const token = match[0];
     let cls = "text-foreground/75";
     if (token.startsWith("//")) {
-      cls = "text-muted-foreground/55 italic";
+      cls = "text-muted-foreground italic";
     } else if (token.startsWith('"') && token.endsWith(":")) {
       const colonIdx = token.lastIndexOf(":");
       tokens.push(
@@ -189,7 +189,7 @@ export function JsonHighlightEditor() {
         <div
           ref={lineRef}
           aria-hidden="true"
-          className="w-9 shrink-0 select-none overflow-hidden py-3 pr-2 text-right font-mono text-[11px] leading-5 text-muted-foreground/35 tabular-nums"
+          className="w-9 shrink-0 select-none overflow-hidden py-3 pr-2 text-right font-mono text-[11px] leading-5 text-muted-foreground tabular-nums"
         >
           {Array.from({ length: lineCount }, (_, i) => (
             <div key={i + 1}>{i + 1}</div>

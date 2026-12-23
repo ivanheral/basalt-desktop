@@ -1,17 +1,18 @@
 import { useState } from "react";
-import { AlertTriangle, Copy, FolderOpen, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, ChevronDown, Copy, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { useI18n } from "@/i18n/useI18n";
 import {
-  clearModelSpecificFlags,
   findMatchingProfileForModel,
-  getActiveModelSpecificFlags,
+  getUnsupportedConfigFlags,
+  removeFlagFromCliArgs,
+  removeFlagFromConfig,
 } from "@/lib/modelSwitch";
-import { modelAliasFromPath } from "@/lib/status";
 import { pickFile } from "@/lib/tauri";
 import { countGpus, formatBytes } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
@@ -33,12 +34,21 @@ const CONTEXT_PRESETS = [
   { label: "1M", value: 1048576 },
 ];
 
+function isWindowsPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return navigator.userAgent.toLowerCase().includes("win");
+}
+
 export function ModelsTab() {
   const { t } = useI18n();
   const config = useBasaltStore((s) => s.config);
   const modelsConfig = config.models;
   const detectedModels = useBasaltStore((s) => s.models);
   const profiles = useBasaltStore((s) => s.profiles);
+  const inspection = useBasaltStore((s) => s.systemInspection);
+  const supportedFlags = useBasaltStore((s) => s.supportedFlags);
+  const extraArgsRaw = useBasaltStore((s) => s.extraArgsRaw);
+  const setExtraArgsRaw = useBasaltStore((s) => s.setExtraArgsRaw);
   const applyProfile = useBasaltStore((s) => s.applyProfile);
   const updateConfig = useBasaltStore((s) => s.updateConfig);
   const selectedIdx = useBasaltStore((s) => s.selectedModelIndex);
@@ -54,13 +64,34 @@ export function ModelsTab() {
   if (!current) return null;
 
   const gpuCount = countGpus(current.gpu);
-  const staleFlags = switchedFrom ? getActiveModelSpecificFlags(config, safeIdx) : [];
+  const showMultiGpu =
+    gpuCount >= 2 ||
+    (inspection?.gpus.length ?? 0) >= 2 ||
+    Boolean(current["gpu-mode"]) ||
+    Boolean(current["gpu-share"]);
+  const showIdleSleep = !isWindowsPlatform() || current["idle-sleep"] !== undefined;
+  const hasAdvancedValues = Boolean(
+    (current["max-running"] !== undefined && current["max-running"] !== 1) ||
+      current["kv-pool"] !== undefined ||
+      current["kv-resident"] !== undefined ||
+      current["idle-unload"] !== undefined ||
+      current["idle-sleep"] !== undefined ||
+      current["min-free-vram-mib"] !== undefined ||
+      current["media-cache"] === true ||
+      current["fit-max-tokens"] === true ||
+      current.grammar === true,
+  );
+
+  const unsupportedFlags = getUnsupportedConfigFlags(
+    config,
+    supportedFlags,
+    safeIdx,
+    extraArgsRaw,
+  );
   const matchingProfile = switchedFrom
     ? findMatchingProfileForModel(profiles, current.model)
     : null;
-  const showSwitchBanner = Boolean(
-    switchedFrom && (staleFlags.length > 0 || matchingProfile),
-  );
+  const showSwitchBanner = Boolean(unsupportedFlags.length > 0 || matchingProfile);
 
   const applyModelSelection = (nextPath: string) => {
     if (nextPath && nextPath !== current.model) {
@@ -71,8 +102,8 @@ export function ModelsTab() {
 
   const handleBrowseModel = async () => {
     const picked = await pickFile({
-      title: "Seleccionar modelo .basalt",
-      filters: [{ name: "Modelo Basalt", extensions: ["basalt"] }],
+      title: t.extra.modelsFile,
+      filters: [{ name: "Basalt", extensions: ["basalt"] }],
     });
     if (picked) {
       applyModelSelection(picked);
@@ -87,14 +118,15 @@ export function ModelsTab() {
             <button
               key={idx}
               type="button"
+              aria-pressed={idx === safeIdx}
               onClick={() => setSelectedIdx(idx)}
-              className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`h-8 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors ${
                 idx === safeIdx
-                  ? "bg-secondary text-foreground"
+                  ? "bg-secondary text-foreground ring-1 ring-border"
                   : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
               }`}
             >
-              {entry.alias || entry.model.split(/[\\/]/).pop() || `Modelo ${idx + 1}`}
+              {entry.alias || entry.model.split(/[\\/]/).pop() || `${t.extra.cfgTabModels} ${idx + 1}`}
             </button>
           ))}
         </div>
@@ -104,24 +136,27 @@ export function ModelsTab() {
             {t.extra.modelsAdd}
           </Button>
           <Button
-            size="sm"
+            size="icon"
             variant="ghost"
-            className="h-7.5 w-7.5 p-0"
-            title="Duplicar modelo actual"
+            title={t.extra.modelsDupTitle}
+            aria-label={t.extra.modelsDupTitle}
             onClick={() => duplicateModel(safeIdx)}
           >
             <Copy className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            size="sm"
+          <ConfirmButton
+            size="icon"
             variant="ghost"
             disabled={modelsConfig.length <= 1}
-            className="h-7.5 w-7.5 p-0 text-muted-foreground hover:text-destructive"
-            title="Eliminar modelo actual"
-            onClick={() => removeModel(safeIdx)}
+            className="text-muted-foreground hover:text-destructive"
+            title={t.extra.modelsDelTitle}
+            aria-label={t.extra.modelsDelTitle}
+            confirmLabel={t.extra.profileConfirmDelete}
+            cancelLabel={t.extra.profileCancel}
+            onConfirm={() => removeModel(safeIdx)}
           >
             <Trash2 className="h-3.5 w-3.5" />
-          </Button>
+          </ConfirmButton>
         </div>
       </div>
 
@@ -135,7 +170,7 @@ export function ModelsTab() {
           <div className="space-y-1.5 md:col-span-2">
             <div className="flex items-baseline justify-between gap-2">
               <Label htmlFor="model-path">{t.extra.modelsFile}</Label>
-              <span className="font-mono text-[10px] text-muted-foreground/55">model *</span>
+              <span className="font-mono text-[10px] text-muted-foreground">model *</span>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
               {detectedModels.length > 0 && (
@@ -167,7 +202,8 @@ export function ModelsTab() {
                   type="button"
                   variant="ghost"
                   size="icon"
-                  title="Examinar archivo .basalt"
+                  title={t.extra.modelsFile}
+                  aria-label={t.extra.modelsFile}
                   onClick={() => void handleBrowseModel()}
                 >
                   <FolderOpen className="h-4 w-4" />
@@ -179,11 +215,15 @@ export function ModelsTab() {
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>
-                    {t.extra.modelSwitchFlagsWarn}
-                    {staleFlags.length > 0 && (
-                      <span className="ml-1 font-mono text-foreground/90">
-                        ({staleFlags.join(", ")})
-                      </span>
+                    {unsupportedFlags.length > 0 ? (
+                      <>
+                        {t.extra.unsupportedFlagsWarn}{" "}
+                        <span className="font-mono text-foreground">
+                          ({unsupportedFlags.map((f) => `--${f}`).join(", ")})
+                        </span>
+                      </>
+                    ) : (
+                      t.extra.modelSwitchProfileHint
                     )}
                   </span>
                 </div>
@@ -200,19 +240,19 @@ export function ModelsTab() {
                       {t.extra.modelSwitchLoadProfile}: {matchingProfile.name}
                     </Button>
                   )}
-                  {staleFlags.length > 0 && (
+                  {unsupportedFlags.length > 0 && (
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() => {
-                        updateConfig(
-                          clearModelSpecificFlags(
-                            config,
-                            safeIdx,
-                            modelAliasFromPath(current.model),
-                          ),
-                        );
-                        setSwitchedFrom(null);
+                        let nextCfg = config;
+                        let nextArgs = extraArgsRaw;
+                        for (const flag of unsupportedFlags) {
+                          nextCfg = removeFlagFromConfig(nextCfg, flag);
+                          nextArgs = removeFlagFromCliArgs(nextArgs, flag);
+                        }
+                        updateConfig(nextCfg);
+                        setExtraArgsRaw(nextArgs);
                       }}
                     >
                       {t.extra.modelSwitchClearBtn}
@@ -237,7 +277,7 @@ export function ModelsTab() {
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between gap-2">
               <Label htmlFor="model-max-context">{t.extra.modelsCtx}</Label>
-              <span className="font-mono text-[10px] text-muted-foreground/55">max-context</span>
+              <span className="font-mono text-[10px] text-muted-foreground">max-context</span>
             </div>
             <Input
               id="model-max-context"
@@ -252,18 +292,19 @@ export function ModelsTab() {
                 setModelField(safeIdx, "max-context", raw === "" ? undefined : parseInt(raw, 10));
               }}
             />
-            <div className="flex flex-wrap gap-1 pt-0.5">
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
               {CONTEXT_PRESETS.map((p) => {
                 const active = current["max-context"] === p.value;
                 return (
                   <button
                     key={p.value}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setModelField(safeIdx, "max-context", p.value)}
-                    className={`cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                    className={`cursor-pointer rounded-md px-2 py-1 font-mono text-[11px] transition-colors ${
                       active
-                        ? "bg-foreground text-background"
-                        : "bg-secondary/60 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                        ? "bg-secondary text-foreground ring-1 ring-brand/60"
+                        : "bg-secondary/40 text-muted-foreground hover:bg-secondary hover:text-foreground"
                     }`}
                   >
                     {p.label}
@@ -278,46 +319,41 @@ export function ModelsTab() {
       <div className="space-y-4">
         <SectionTitle
           title={t.extra.modelsGpuTitle}
-          description={t.extra.modelsGpuDesc}
+          description={showMultiGpu ? t.extra.modelsGpuDesc : undefined}
         />
 
         <div className="grid gap-x-5 gap-y-4 md:grid-cols-3">
-          <TextField
-            id="model-gpu"
-            label="GPU"
-            keyName="gpu"
-            hint={t.extra.modelsGpuHint}
-            value={current.gpu}
-            placeholder="0"
-            mono
-            onChange={(v) => setModelField(safeIdx, "gpu", v)}
-          />
-
-          <SelectField
-            id="model-gpu-mode"
-            label={t.extra.modelsGpuMode}
-            keyName="gpu-mode"
-            placeholder={t.extra.selectDefault}
-            hint={t.extra.modelsGpuModeHint}
-            value={current["gpu-mode"]}
-            options={[
-              { value: "peer", label: t.extra.modePeer },
-              { value: "split", label: t.extra.modeSplit },
-              { value: "pool", label: t.extra.modePool },
-            ]}
-            onChange={(v) => setModelField(safeIdx, "gpu-mode", v)}
-          />
-
-          <TextField
-            id="model-gpu-share"
-            label={t.extra.modelsShare}
-            keyName="gpu-share"
-            hint={t.extra.modelsShareHint}
-            value={current["gpu-share"]}
-            placeholder="auto"
-            mono
-            onChange={(v) => setModelField(safeIdx, "gpu-share", v)}
-          />
+          <div className="space-y-1.5">
+            <TextField
+              id="model-gpu"
+              label="GPU"
+              keyName="gpu"
+              hint={t.extra.modelsGpuHint}
+              value={current.gpu}
+              placeholder="0"
+              mono
+              onChange={(v) => setModelField(safeIdx, "gpu", v)}
+            />
+            {inspection && inspection.gpus.length > 0 && (
+              <Select
+                aria-label={t.extra.modelsSelectGpu}
+                className="h-8 text-[11px]"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) setModelField(safeIdx, "gpu", e.target.value);
+                }}
+              >
+                <option value="">{t.extra.modelsSelectGpu}</option>
+                {inspection.gpus.map((gpu) => (
+                  <option key={gpu.index} value={String(gpu.index)}>
+                    GPU {gpu.index}: {gpu.name}
+                    {gpu.vramMib ? ` (${(gpu.vramMib / 1024).toFixed(0)} GiB)` : ""}
+                  </option>
+                ))}
+                {inspection.gpus.length > 1 && <option value="all">all</option>}
+              </Select>
+            )}
+          </div>
 
           <SelectField
             id="model-kv"
@@ -338,45 +374,6 @@ export function ModelsTab() {
             onChange={(v) => setModelField(safeIdx, "kv", v)}
           />
 
-          <NumberField
-            id="model-max-running"
-            label={t.extra.modelsSlots}
-            keyName="max-running"
-            hint={t.extra.modelsSlotsHint}
-            value={current["max-running"]}
-            min={1}
-            max={64}
-            placeholder="1"
-            onChange={(v) => setModelField(safeIdx, "max-running", v)}
-          />
-
-          <TextField
-            id="model-kv-pool"
-            label={t.extra.modelsKvPool}
-            keyName="kv-pool"
-            hint={t.extra.modelsKvPoolHint}
-            value={current["kv-pool"]}
-            placeholder="true"
-            mono
-            onChange={(v) => {
-              if (v === undefined) return setModelField(safeIdx, "kv-pool", undefined);
-              if (v === "true") return setModelField(safeIdx, "kv-pool", true);
-              if (/^\d+$/.test(v)) return setModelField(safeIdx, "kv-pool", parseInt(v, 10));
-              setModelField(safeIdx, "kv-pool", v);
-            }}
-          />
-
-          <NumberField
-            id="model-kv-resident"
-            label={t.extra.modelsKvResident}
-            keyName="kv-resident"
-            hint={t.extra.modelsKvResidentHint}
-            value={current["kv-resident"]}
-            min={0}
-            placeholder="0"
-            onChange={(v) => setModelField(safeIdx, "kv-resident", v)}
-          />
-
           <TextField
             id="model-vision"
             label={t.extra.modelsVision}
@@ -388,72 +385,155 @@ export function ModelsTab() {
             onChange={(v) => setModelField(safeIdx, "vision", v)}
           />
 
-          <NumberField
-            id="model-idle-unload"
-            label={t.extra.modelsIdleUnload}
-            keyName="idle-unload"
-            hint={t.extra.modelsIdleUnloadHint}
-            value={current["idle-unload"]}
-            min={0}
-            placeholder="off"
-            onChange={(v) => setModelField(safeIdx, "idle-unload", v)}
-          />
+          {showMultiGpu && (
+            <>
+              <SelectField
+                id="model-gpu-mode"
+                label={t.extra.modelsGpuMode}
+                keyName="gpu-mode"
+                placeholder={t.extra.selectDefault}
+                hint={t.extra.modelsGpuModeHint}
+                value={current["gpu-mode"]}
+                options={[
+                  { value: "peer", label: t.extra.modePeer },
+                  { value: "split", label: t.extra.modeSplit },
+                  { value: "pool", label: t.extra.modePool },
+                ]}
+                onChange={(v) => setModelField(safeIdx, "gpu-mode", v)}
+              />
 
-          <NumberField
-            id="model-idle-sleep"
-            label={t.extra.modelsIdleSleep}
-            keyName="idle-sleep"
-            hint={t.extra.modelsIdleSleepHint}
-            value={current["idle-sleep"]}
-            min={0}
-            placeholder="off"
-            onChange={(v) => setModelField(safeIdx, "idle-sleep", v)}
-          />
-
-          <NumberField
-            id="model-min-vram"
-            label={t.extra.modelsMinVram}
-            keyName="min-free-vram-mib"
-            hint={t.extra.modelsMinVramHint}
-            value={current["min-free-vram-mib"]}
-            min={0}
-            placeholder="off"
-            onChange={(v) => setModelField(safeIdx, "min-free-vram-mib", v)}
-          />
+              <TextField
+                id="model-gpu-share"
+                label={t.extra.modelsShare}
+                keyName="gpu-share"
+                hint={t.extra.modelsShareHint}
+                value={current["gpu-share"]}
+                placeholder="auto"
+                mono
+                onChange={(v) => setModelField(safeIdx, "gpu-share", v)}
+              />
+            </>
+          )}
         </div>
       </div>
 
-      <div className="space-y-1 border-t border-border/50 pt-3">
-        <SwitchField
-          id="model-media-cache"
-          label="Caché de medios"
-          keyName="media-cache"
-          hint="Reutiliza embeddings de imágenes con vision=dynamic."
-          checked={current["media-cache"] === true}
-          onChange={(v) => setModelField(safeIdx, "media-cache", v)}
-        />
-        <SwitchField
-          id="model-fit-max-tokens"
-          label="Ajustar max_tokens"
-          keyName="fit-max-tokens"
-          hint="Recorta al contexto restante en vez de devolver 400."
-          checked={current["fit-max-tokens"] === true}
-          onChange={(v) => setModelField(safeIdx, "fit-max-tokens", v)}
-        />
-        <SwitchField
-          id="model-grammar"
-          label="Gramática integrada"
-          keyName="grammar"
-          hint="Restringe tool calls y JSON schema dentro del motor."
-          checked={current.grammar === true}
-          onChange={(v) => setModelField(safeIdx, "grammar", v)}
-        />
-      </div>
+      <details
+        open={hasAdvancedValues}
+        className="group rounded-xl border border-border/60 bg-card/50 px-4 py-3"
+      >
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-foreground">
+          <span>{t.extra.advancedMemoryTitle}</span>
+          <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
+        </summary>
+
+        <div className="mt-4 space-y-5 border-t border-border/50 pt-4">
+          <div className="grid gap-x-5 gap-y-4 md:grid-cols-3">
+            <NumberField
+              id="model-max-running"
+              label={t.extra.modelsSlots}
+              keyName="max-running"
+              hint={t.extra.modelsSlotsHint}
+              value={current["max-running"]}
+              min={1}
+              max={64}
+              placeholder="1"
+              onChange={(v) => setModelField(safeIdx, "max-running", v)}
+            />
+
+            <TextField
+              id="model-kv-pool"
+              label={t.extra.modelsKvPool}
+              keyName="kv-pool"
+              hint={t.extra.modelsKvPoolHint}
+              value={current["kv-pool"]}
+              placeholder="true"
+              mono
+              onChange={(v) => {
+                if (v === undefined) return setModelField(safeIdx, "kv-pool", undefined);
+                if (v === "true") return setModelField(safeIdx, "kv-pool", true);
+                if (/^\d+$/.test(v)) return setModelField(safeIdx, "kv-pool", parseInt(v, 10));
+                setModelField(safeIdx, "kv-pool", v);
+              }}
+            />
+
+            <NumberField
+              id="model-kv-resident"
+              label={t.extra.modelsKvResident}
+              keyName="kv-resident"
+              hint={t.extra.modelsKvResidentHint}
+              value={current["kv-resident"]}
+              min={0}
+              placeholder="0"
+              onChange={(v) => setModelField(safeIdx, "kv-resident", v)}
+            />
+
+            <NumberField
+              id="model-idle-unload"
+              label={t.extra.modelsIdleUnload}
+              keyName="idle-unload"
+              hint={t.extra.modelsIdleUnloadHint}
+              value={current["idle-unload"]}
+              min={0}
+              placeholder="off"
+              onChange={(v) => setModelField(safeIdx, "idle-unload", v)}
+            />
+
+            {showIdleSleep && (
+              <NumberField
+                id="model-idle-sleep"
+                label={t.extra.modelsIdleSleep}
+                keyName="idle-sleep"
+                hint={t.extra.modelsIdleSleepHint}
+                value={current["idle-sleep"]}
+                min={0}
+                placeholder="off"
+                onChange={(v) => setModelField(safeIdx, "idle-sleep", v)}
+              />
+            )}
+
+            <NumberField
+              id="model-min-vram"
+              label={t.extra.modelsMinVram}
+              keyName="min-free-vram-mib"
+              hint={t.extra.modelsMinVramHint}
+              value={current["min-free-vram-mib"]}
+              min={0}
+              placeholder="off"
+              onChange={(v) => setModelField(safeIdx, "min-free-vram-mib", v)}
+            />
+          </div>
+
+          <div className="space-y-1 border-t border-border/50 pt-3">
+            <SwitchField
+              id="model-media-cache"
+              label={t.extra.switchMediaCache}
+              keyName="media-cache"
+              hint={t.extra.switchMediaCacheHint}
+              checked={current["media-cache"] === true}
+              onChange={(v) => setModelField(safeIdx, "media-cache", v)}
+            />
+            <SwitchField
+              id="model-fit-max-tokens"
+              label={t.extra.switchFitMaxTokens}
+              keyName="fit-max-tokens"
+              hint={t.extra.switchFitMaxTokensHint}
+              checked={current["fit-max-tokens"] === true}
+              onChange={(v) => setModelField(safeIdx, "fit-max-tokens", v)}
+            />
+            <SwitchField
+              id="model-grammar"
+              label={t.extra.switchGrammar}
+              keyName="grammar"
+              hint={t.extra.switchGrammarHint}
+              checked={current.grammar === true}
+              onChange={(v) => setModelField(safeIdx, "grammar", v)}
+            />
+          </div>
+        </div>
+      </details>
 
       {gpuCount >= 2 && !current["gpu-mode"] && (
-        <Badge variant="destructive">
-          Configuración incompleta: con varias GPUs debes elegir un valor en gpu-mode.
-        </Badge>
+        <Badge variant="destructive">{t.extra.modelsGpuMissingMode}</Badge>
       )}
     </div>
   );

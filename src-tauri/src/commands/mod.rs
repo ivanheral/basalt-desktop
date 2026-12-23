@@ -11,9 +11,7 @@ use crate::agents_manager::{self, DetectedAgent, LaunchAgentRequest, LaunchAgent
 use crate::chat_manager::{ChatManager, ChatMetrics, ChatStreamRequest};
 use crate::config_manager::{detect_environment as detect_env_impl, write_atomic, ConfigManager};
 use crate::healthcheck;
-use crate::hf_manager::{
-    self, HfBasaltFile, HfCatalogItem, HfDownloadProgress, HfManager, HfRepoSummary,
-};
+use crate::hf_manager::{self, HfBasaltFile, HfDownloadProgress, HfManager, HfRepoSummary};
 use crate::models::{
     AppSettings, DesktopUpdateInfo, DetectedEnvironment, DoctorReport, HealthStatus,
     LoadedModelsSnapshot, LogEntry, ModelFileInfo, ProbeResult, ProfileRecord, ServerSnapshot,
@@ -398,11 +396,6 @@ pub async fn check_config(
 ) -> Result<Value, String> {
     process_manager::check_config_with_basalt(&executable, &config_path, python_path.as_deref())
         .await
-}
-
-#[tauri::command]
-pub fn get_hf_catalog() -> Vec<HfCatalogItem> {
-    hf_manager::curated_catalog()
 }
 
 #[tauri::command]

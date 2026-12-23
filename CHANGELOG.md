@@ -4,6 +4,36 @@ Todos los cambios notables de **Basalt Desktop** se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.4.0] - 2026-12-23
+
+### Añadido
+
+- **Monitor y Entorno unificados + gráfico `tok/s` con paleta del logo y 3 diseños:**
+  - Fusionadas *Monitor y Logs* y *Entorno y Doctor* en una única sección (`Monitor y Entorno`) con sub-pestañas accesibles (`role="tablist"` / `role="tab"`).
+  - Nuevo `ThroughputChart` con la paleta exacta de `public/basalt-desktop.svg` (`#111419`, `#1c2129`, `#262c36`, `#ea7a3d` y acero mineral `#94a3b8` / `#cbd5e1`) y toggle persistente entre **Área**, **Barras** y **Línea** (con línea + pastilla `Media` y escala `niceCeil` mejorada). Alimentado por `/v1/status` (`last_timings`), líneas de log y Chat en vivo, con estado vacío compacto.
+- **Comprobación real de flags (`basalt --list-flags`) y corrección reactiva:**
+  - Sustituidas las heurísticas de cambio de modelo por comprobación real contra `--list-flags` del binario activo.
+  - Banner reactivo ante errores `unknown argument: --xxx` al arrancar, con acción de 1 clic para quitar la flag y reiniciar.
+- **Modal global de Ajustes (`Ctrl+,`) y auditoría UX/UI completa:**
+  - Nuevo `SettingsModal` siempre accesible desde la cabecera (a cualquier ancho) con idioma, minimizar a la bandeja, rutas locales, asistente inicial y actualizaciones.
+  - Divulgación progresiva en `ModelsTab` (solo campos esenciales visibles por defecto, selector de GPU detectada, campos multi-GPU ocultos con 1 GPU, `idle-sleep` oculto en Windows y acordeón **Ajustes avanzados de memoria y motor**).
+  - `ConfirmButton` reutilizable de 2 pasos en Perfiles, Chat, Modelos, Logs y Gráfica; pila de hasta 3 *toasts* (errores persistentes con botón de copiar); atajos `Ctrl+1..6`, `Ctrl+S` y `Ctrl+,`; indicadores `configDirty` / `needsRestart`; spinners y texto progresivo en `Launch` / `Restart` / `Stop`.
+  - Mejoras de contraste (`--muted-foreground: #9499a6`), hit-targets (`h-8`), `aria-current="page"`, `aria-pressed` y extracción completa de textos a los 7 idiomas (`es`, `en`, `fr`, `de`, `pt`, `ja`, `zh`).
+- **Agentes instalados con configs JSON aisladas:**
+  - La pestaña *Agentes* muestra únicamente los agentes instalados, añade avisos offline (`Arrancar y lanzar` / `Lanzar solo`) y genera archivos JSON aislados bajo `runtime/agents/<id>/` sin secretos en disco para **Claude Code** (`--settings`), **OpenCode** (`OPENCODE_CONFIG`) y **Pi Agent** (`--agent-dir`), además de los argumentos verificados para **Qwen Code**.
+
+### Cambiado
+
+- **Chat minimalista:** cabecera compacta de una fila, estado vacío limpio con solo el modelo activo, aviso offline con botón directo `Lanzar Basalt`, indicador de parámetros activos y métricas sin duplicación en el último mensaje.
+- **Modelos HF simplificado:** eliminados los repositorios recomendados y el comando IPC `get_hf_catalog` (46 comandos IPC en total); unificada la búsqueda/inspección en una barra inteligente y plegado el campo `HF Token`.
+- **Perfiles reordenado:** buscador y cuadrícula primero, creación en panel desplegable, estado vacío diferenciado (`0` perfiles vs. filtro) y badges `Activo` / `Sin guardar`.
+- **Configurador:** vista inicial `form` en pantallas `<1440px` y `split` en `≥1440px`; `CliPreviewBar` desplegable desde la cabecera; botón `Guardar` del editor JSON renombrado a `Exportar…`.
+
+### Corregido
+
+- Eliminada la numeración contradictoria `1..4` de las tarjetas del paso 1 de `SetupWizard` bajo la barra de 6 pasos.
+- Capturas de `docs/screenshots/` actualizadas (incluida la nueva `settings.png`).
+
 ## [0.3.0] - 2026-12-22
 
 ### Añadido

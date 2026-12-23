@@ -84,13 +84,17 @@ Basalt ships as a CLI server (`basalt serve --config basalt_config.json`) with d
 | --- | --- |
 | ![Basalt Desktop Configurator](docs/screenshots/configurator.png) | ![Basalt Desktop Setup Wizard](docs/screenshots/setup-wizard.png) |
 
-| Live Chat (`tok/s`, `prefill` & `TTFT`) | Environment, Doctor & Engine Updater |
+| Live Chat (`tok/s`, `prefill` & `TTFT`) | Global Settings Modal (`Ctrl+,`) |
 | --- | --- |
-| ![Basalt Desktop Chat](docs/screenshots/chat.png) | ![Basalt Desktop Environment and Doctor](docs/screenshots/diagnostics.png) |
+| ![Basalt Desktop Chat](docs/screenshots/chat.png) | ![Basalt Desktop Settings](docs/screenshots/settings.png) |
 
-| Live Monitor & Log Console | Profiles & ★ Favorites |
+| Unified Monitor & System (`tok/s` Chart & Logs) | Diagnostics (`basalt doctor` & Auto-Tuning) |
 | --- | --- |
-| ![Basalt Desktop Monitor and Logs](docs/screenshots/monitor.png) | ![Basalt Desktop Profiles](docs/screenshots/profiles.png) |
+| ![Basalt Desktop Monitor and System](docs/screenshots/monitor.png) | ![Basalt Desktop Environment and Doctor](docs/screenshots/diagnostics.png) |
+
+| Profiles & ★ Favorites | |
+| --- | --- |
+| ![Basalt Desktop Profiles](docs/screenshots/profiles.png) | |
 
 ---
 
@@ -106,33 +110,31 @@ Opens automatically on first launch (`!setupCompleted`) across **Windows, Linux,
 6. **Summary:** saves `installRoot` and `setupCompleted: true`, with a shortcut to jump straight to **HF Models** if you have not downloaded a `.basalt` model yet.
 
 ### 2. Total Configurator (`Form ↔ JSON v2 ↔ CLI`)
-Real-time bidirectional sync between **Form**, **Split**, and **JSON v2** views:
-- **Models (multi-model):** pick scanned `.basalt` files or browse disk, `alias`, `max-context` presets (`8K`–`1M`), `gpu`, `gpu-mode` (`peer`, `split`, `pool`), `gpu-share`, `kv` (`fp16`, `fp8`, `int8`, `nvfp4`, `k8v4`, `k8v5`, `f32`), `kv-pool`, `kv-resident`, `max-running` (1–64), `vision`, `media-cache`, `fit-max-tokens`, `grammar`, `idle-unload`, `idle-sleep`, and `min-free-vram-mib`.
+Real-time bidirectional sync between **Form**, **Split**, and **JSON v2** views (defaults to **Form** below `1440px` and **Split** on wider displays), with a collapsible **CLI command** bar in the header and contextual **Save changes** indicator when editing an active profile:
+- **Models (progressive disclosure):** essential fields first (detected `.basalt` pack selector, `alias`, `max-context` presets `8K`–`1M`, `gpu` with detected GPU dropdown, `kv`, and `vision`). Multi-GPU fields (`gpu-mode`, `gpu-share`) appear only when relevant; `idle-sleep` hides on Windows; `max-running`, `kv-pool`, `kv-resident`, `idle-unload`, `min-free-vram-mib`, `media-cache`, `fit-max-tokens`, and `grammar` live inside an expandable **Advanced memory & engine settings** panel. Real `basalt --list-flags` validation warns when switching models or binaries.
 - **Hardware & MoE:** `pool-workers` (with `basalt-probe` auto-tune button), `pool-affinity`, `expert-cache`, MoE offload (`resident-experts`, `resident-budget-gib`, `mmap-experts`, `resident-cpu-experts`, `peer-exclusive`), VRAM/RAM/peer reserves, n-gram table (`ple-io`, `ple-row-cache`), prefill chunking, adaptive swaps, speculative decoding (`spec`, `drafter`, `suffix-draft`, `mtp-window`, `relaxed-drafting`), `expert-profile-save`, and disk conversation cache.
 - **Server & API:** `host`, `port`, `web-host`/`web-port`, `health-loading` (`200`/`503`), `max-loaded-models`, `max-queue`, `queue-timeout`, `stall-seconds`, `max-payload-mib`, `cors-origin`, `allowed-host`, `session-headers`, `totals-file`, `more-samplers`, `gbnf-grammar`, `open`, `lazy`, `debug`, and `request-lines`.
 - **Sampling & Thinking:** `reasoning-effort`, `reasoning-budget-tokens`, `reasoning-wrap-up`, `thinking-loop-tokens`, `thinking-max-codeblocks`, `answer-room`, `script-filter`, `force-call-on-reopen`, default sampling (`temperature`, `thinking-temperature`, `top-p`, `top-k`, `min-p`, penalties, `seed`), and extended samplers (`tfs`, `typical`, `top-a`, `xtc-*`, `dynatemp-*`, `smoothing-*`).
 - **Advanced / Custom:** arbitrary key-value editor for `engine`, `server`, `models[i]`, or root powered by **Zod `.passthrough()`**, plus an **Extra CLI Arguments** field with quick chips (`--api-key`, `--api-key-file`, `--debug`, `--stats`, `--reproducible`, `--decode-timing`, `--trace-ring`).
-- **JSON v2 Editor:** lightweight syntax highlighter, line numbers, `//` comment stripping (matching Basalt), live Zod validation, format, open, save, and copy.
-- **CLI Preview Bar:** exact copyable `basalt serve` invocation generated locally with zero IPC latency.
+- **JSON v2 Editor:** lightweight syntax highlighter, line numbers, `//` comment stripping (matching Basalt), live Zod validation, format, open, **Export…**, and copy.
 
-### 3. Live Chat with `tok/s` & `prefill` Telemetry
+### 3. Minimalist Live Chat (`tok/s` & `prefill`)
+- **Minimalist interface:** single-row header with synced model selector, online/offline indicator, icon-only controls with active-params badge, offline banner with one-click **Launch Basalt**, and two-step clear confirmation.
 - **CORS-free Rust SSE streaming:** sends `/v1/chat/completions` through `reqwest` (`rustls-tls`) in the Rust backend, supports `--api-key` automatically, allows instant cancellation, and measures timestamps with high-resolution `std::time::Instant`.
-- **Per-turn & live metrics strip:** **Decode (`tok/s`)**, **Prefill (`tok/s`)**, **TTFT (`ms`)**, **Tokens (`prompt → completion` + `cache` hits)**, and **Total duration**. Prefers exact server `timings` when Basalt reports them (`server` badge), falling back cleanly to SSE estimates (`~` prefix during streaming).
-- **Thinking & parameters:** collapsible **`reasoning_content`** blocks, adjustable `system prompt`, `temperature`, `top_p`, `max_tokens`, `reasoning_effort`, quick prompts, copy button, and persistent conversation history across tab switches.
+- **Compact telemetry strip:** **Decode (`tok/s`)**, **Prefill (`tok/s`)**, **TTFT (`ms`)**, **Tokens (`prompt → completion` + `cache` hits)**, and **Total duration** without duplicating values on the last message. Prefers exact server `timings` (`server` badge), falling back cleanly to SSE estimates (`~` prefix during streaming).
+- **Thinking & parameters:** collapsible **`reasoning_content`** blocks, adjustable `system prompt`, `temperature`, `top_p`, `max_tokens`, `reasoning_effort`, code blocks with copy button, regenerate, and persistent conversation history across tab switches.
 
 ### 4. Native Hugging Face `.basalt` Downloader (`HF Models`)
-- **Curated catalog** matching Basalt's documented repositories (`Qwen4-35B-A3B`, `Qwen3.8-Flash-Next`, `Qwen3.8-27B`, `Qwen3.6-35B-A3B`, `Gemma-4`, `DeepSeek-V4.1-Flash`, `Mistral-5-Nano`, `Hy4-flash`, `Inkling-2-Mini`, `ERNIE-5.5-Flash`).
-- **Search & direct inspect** via Hugging Face API using `owner/repo` slugs or full URLs.
-- **Pure Rust & resumable:** `reqwest` + `rustls-tls` + shared 256 KiB `BufWriter`, temporary `.part` files, pause & resume via HTTP `Range`, live MB/s speed and percentage, installed detection, one-click **Use** in Configurator, and ephemeral in-memory HF Token for private/gated repos.
+- **Smart single search bar:** automatically detects whether you pasted an `owner/repo` slug / Hugging Face URL (inspects `.basalt` files directly) or entered a search keyword.
+- **Pure Rust & resumable:** `reqwest` + `rustls-tls` + shared 256 KiB `BufWriter`, temporary `.part` files, pause & resume via HTTP `Range`, SHA-256 verification, atomic replace, live MB/s speed and percentage, installed detection, one-click **Use** in Configurator, and an optional collapsed **HF Token** toggle kept strictly in memory.
 
-### 5. AI Coding Agents Launcher (`Agents`)
-- Auto-detects **Claude Code**, **OpenCode**, **Hermes Agent**, **Codex CLI**, **Pi Agent**, **Qwen Code**, **Aider**, and **Goose** in `PATH` and standard user locations (`~/.local/bin`, `%APPDATA%\npm`, `~/.pi/agent/bin`, `%LOCALAPPDATA%\hermes\bin`, `/opt/homebrew/bin`, etc.).
-- Opens the chosen CLI in a new terminal pointed at Basalt's Anthropic root or OpenAI `/v1` endpoint, active model, and context **without modifying global agent config files**.
-- Generates uniquely named `.ps1` (with **UTF-8 BOM** for Windows PowerShell 5.1) / `.sh` scripts with strict quoting that **delete themselves right after loading env vars** so API keys/tokens never linger on disk, plus a masked command preview.
+### 5. Installed AI Coding Agents Launcher (`Agents`)
+- **Shows only installed agents** detected across `PATH` and standard user locations (`~/.local/bin`, `%APPDATA%\npm`, `~/.pi/agent/bin`, `%LOCALAPPDATA%\hermes\bin`, `/opt/homebrew/bin`, etc.): **Claude Code**, **OpenCode**, **Hermes Agent**, **Codex CLI**, **Pi Agent**, **Qwen Code**, **Aider**, and **Goose**.
+- **Isolated JSON configs without touching global settings:** generates tailored config files under `runtime/agents/<id>/` with **zero raw API keys on disk** (env-var references + `Command::env`) for **Claude Code** (`--settings .../claude/settings.json`), **OpenCode** (`OPENCODE_CONFIG=.../opencode/opencode.json`), and **Pi Agent** (`--agent-dir .../pi --provider basalt --model ...`), plus verified CLI flags/env vars for **Qwen Code**, **Codex CLI**, **Hermes Agent**, **Aider**, and **Goose**.
+- **Offline-aware launching:** displays an inline warning with **Start & launch** vs. **Launch only** when Basalt is stopped, badges each card (`Isolated JSON` vs. `CLI / env`), shows a copyable masked command preview and generated JSON path, and deletes temporary `.ps1` (UTF-8 BOM) / `.sh` wrapper scripts right after launch.
 
-### 6. Environment Auto-Detection & Diagnostics (`Environment & Doctor`)
-- Discovers `basalt` / `basalt.exe` across `PATH` and common directories (`~/basalt`, `~/basalt-*`, `*/bin`, `C:\basalt\bin`, `/usr/local/bin`, `/opt/basalt/bin`) while excluding both `basalt-gui` and `basalt-desktop` source folders, plus `.venv` Python, `models/`, and optional `basalt-probe`.
-- **Multi-build switcher:** switch between multiple local Basalt builds in one click.
+### 6. Global Settings Modal (`Ctrl+,`) & Diagnostics
+- **Persistent Settings modal** accessible from the header gear icon at any window width: **Language** (instant UI + tray switch), **Minimize to tray**, **Local environment paths** (`basalt`, `models/`, Python `.venv`, `basalt-probe`, multi-build switcher), **Setup wizard**, and **Engine / Desktop Updates**.
 - **Integrated `basalt doctor --json`:** parses schema v1 (with automatic text fallback for legacy builds) into cards for GPUs/VRAM, driver/CUDA 13/cuBLAS, RAM, disk, and check messages.
 - **Extra tools:** `basalt-probe` CPU auto-tuner (fills `--pool-workers`), `basalt config check` (writes to internal `runtimeConfigPath` without overwriting external user files), and `basalt --list-flags`.
 
@@ -146,11 +148,11 @@ Real-time bidirectional sync between **Form**, **Split**, and **JSON v2** views:
 - Ships with starter presets: **`Coding 128K`**, **`Bajo VRAM`**, and **`Multi-GPU`**.
 - **★ Favorites bar:** pin frequent presets to the header with optional per-profile `executable` binary override to switch models and engine builds in one click.
 
-### 9. Server Lifecycle, Live Monitor & System Tray
-- Persistent **Launch**, **Restart**, and **Stop** controls in the header.
-- Real-time ANSI-stripped `stdout`/`stderr` log stream (5,000-line ring buffer), pausable auto-scroll, text/level/stream filters, clear, and export.
-- Lightweight byte-safe HTTP/1.1 `GET /health` polling (handles chunked UTF-8 safely) showing `Stopped`, `Starting`, `Loading weights (%)`, `Ready`, `Error`, and **`External · Ready`** if an external Basalt instance is already listening.
-- Quick links to the web dashboard, `/docs` (OpenAPI), and copyable `/v1` base URL.
+### 9. Unified Monitor & System, Throughput Chart & System Tray
+- Persistent **Launch**, **Restart** (highlighted when config changed while running), and **Stop** controls with progress spinners, stacked toast notifications (persistent copyable error alerts), and keyboard shortcuts (`Ctrl+1..6`, `Ctrl+S`, `Ctrl+,`).
+- **Live Throughput Chart (`tok/s`)** using Basalt Desktop's exact brand palette (`#111419`, `#1c2129`, `#262c36`, `#ea7a3d`, mineral slate `#94a3b8`/`#cbd5e1`) with a persisted toggle between **Area**, **Bars**, and **Line** designs, fed by real `/v1/status` `last_timings`, engine log lines, and Chat completions (compact strip when empty).
+- **Reactive `unknown argument` fix:** parses startup errors and offers one-click removal + restart.
+- Real-time GPU/RAM/concurrency telemetry, active models & processes management (hot unload / per-PID stop / stop all), ANSI-stripped `stdout`/`stderr` log stream (5,000-line ring buffer) with accessible **Live log console** | **Environment & Doctor** sub-tabs.
 - **System Tray:** optional minimize-to-tray keeping Basalt alive, with dynamically localized menu (`Show Basalt Desktop`, `Stop server`, `Quit`) and reactive status tooltip.
 
 ### 10. Multi-Language Support (7 Languages)
@@ -226,7 +228,7 @@ flowchart LR
         Store["Zustand Slices\nconfig · profile · server\nwizard · updater · chat"]
     end
 
-    subgraph Backend["Backend Rust (Tauri v2 · 47 IPC commands)"]
+    subgraph Backend["Backend Rust (Tauri v2 · 46 IPC commands)"]
         CM["config_manager.rs\nSettings, profiles, JSON v2"]
         PM["process_manager.rs\nserve, doctor, probe, Job Object / PGID"]
         SI["system_inspector.rs\nGPU, CUDA 13, Python, RAM, disk"]
@@ -284,7 +286,7 @@ basalt-desktop/
     ├── capabilities/           # Minimal window permission manifest
     ├── icons/                  # PNG, ICO & ICNS app icons
     └── src/
-        ├── commands/mod.rs     # 47 IPC commands exposed to the frontend
+        ├── commands/mod.rs     # 46 IPC commands exposed to the frontend
         ├── agents_manager.rs   # Cross-platform agent detection & self-cleaning scripts
         ├── chat_manager.rs     # Rust SSE streaming + timings (+ chat_manager_tests.rs)
         ├── config_manager.rs   # Settings, auto-detect, JSON v2, profiles (+ tests)
@@ -343,7 +345,7 @@ npm run tauri build -- --bundles msi,nsis
 
 ## CI/CD & Releases
 
-- **`ci.yml`:** runs on every `push` to `main` and `pull_request` — frontend lint, typecheck, Vitest (`18` tests), Vite production build (`452.50 kB` initial JS chunk, code-split by tab and locale), plus `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (`41` tests) on `ubuntu-latest` and `windows-latest`.
+- **`ci.yml`:** runs on every `push` to `main` and `pull_request` — frontend lint, typecheck, Vitest (`25` tests), Vite production build (code-split by tab and locale), plus `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (`45` tests) on `ubuntu-latest`, `windows-latest`, and `macos-latest`.
 - **`release.yml`:** on `v*.*.*` tags (or manual dispatch), creates a **Draft Release** with generated notes, builds native installers via `tauri-apps/tauri-action@v0` across **Windows**, **Ubuntu 22.04**, and **macOS**, and uploads **`SHA256SUMS.txt`**.
 
 ---

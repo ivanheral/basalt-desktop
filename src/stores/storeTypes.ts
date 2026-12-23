@@ -95,6 +95,8 @@ export interface ConfigSlice {
   validationIssues: ConfigValidationIssue[];
   extraArgsRaw: string;
   extraArgsError: string | null;
+  configDirty: boolean;
+  needsRestart: boolean;
 
   setSelectedModelIndex: (index: number) => void;
   updateConfig: (next: BasaltConfigV2) => void;
@@ -198,10 +200,15 @@ export interface ServerSlice {
   hfDownloads: Record<string, HfDownloadProgress>;
   busyAction: string | null;
   toast: ToastMessage | null;
+  toasts: ToastMessage[];
+  settingsOpen: boolean;
+  preferredModel: string;
 
   setActiveSection: (section: AppSection) => void;
+  setSettingsOpen: (open: boolean) => void;
+  setPreferredModel: (model: string) => void;
   notify: (kind: ToastMessage["kind"], text: string) => void;
-  dismissToast: () => void;
+  dismissToast: (id?: number) => void;
   appendLog: (entry: LogEntry) => void;
   setServerSnapshot: (snapshot: ServerSnapshot) => void;
   upsertHfDownload: (progress: HfDownloadProgress) => void;
@@ -227,7 +234,8 @@ export interface ServerSlice {
   exportLogs: (path: string, contentOverride?: string) => Promise<void>;
   runDoctor: () => Promise<void>;
   runProbe: (applyWorkers?: boolean) => Promise<void>;
-  fetchSupportedFlags: () => Promise<void>;
+  fetchSupportedFlags: (silent?: boolean) => Promise<void>;
+  removeFlagsAndRestart: (flags: string[]) => Promise<void>;
   runConfigCheck: () => Promise<void>;
 }
 

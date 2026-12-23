@@ -38,6 +38,7 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         profile.executable && profile.executable.trim()
           ? profile.executable.trim()
           : prevSettings.basaltExecutable;
+      const running = get().serverSnapshot.pid !== null;
       set({
         config: profile.config,
         jsonText: prettyJson(profile.config),
@@ -46,6 +47,9 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         extraArgsRaw: extraRaw,
         extraArgsError: splitCliArgs(extraRaw).error,
         selectedModelIndex: 0,
+        configDirty: false,
+        needsRestart: running,
+        preferredModel: "",
         settings: {
           ...prevSettings,
           basaltExecutable: nextExecutable,
@@ -53,6 +57,9 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
           activeProfileId: profile.id,
         },
       });
+      if (isTauriRuntime() && nextExecutable && nextExecutable !== prevSettings.basaltExecutable) {
+        void get().fetchSupportedFlags(true);
+      }
     },
 
     createProfile: async (name, description = "", favorite = false) => {
@@ -73,6 +80,7 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         });
         await get().loadProfiles();
         await get().persistSettings({ activeProfileId: saved.id });
+        set({ configDirty: false });
         notify("success", `Perfil '${saved.name}' creado.`);
       });
     },
@@ -115,6 +123,7 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
           updatedAtMs: Date.now(),
         });
         await get().loadProfiles();
+        set({ configDirty: false });
         notify("success", `Cambios guardados en '${active.name}'.`);
       });
     },

@@ -5,8 +5,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::models::{
-    ConcurrencyTelemetry, GpuTelemetry, HealthStatus, LoadedModelInfo, RamTelemetry, ServerStatus,
-    ServerTelemetry,
+    ConcurrencyTelemetry, GpuTelemetry, HealthStatus, LastTimings, LoadedModelInfo, RamTelemetry,
+    ServerStatus, ServerTelemetry,
 };
 use crate::platform::{build_http_client, format_host_port, normalize_connect_host};
 
@@ -277,7 +277,22 @@ pub fn parse_v1_telemetry(val: &Value) -> Option<ServerTelemetry> {
             queued: c.get("queued").and_then(Value::as_u64),
         })
     });
-    if uptime_s.is_none() && gpu.is_none() && ram.is_none() && concurrency.is_none() {
+    let last_timings = val.get("last_timings").and_then(|t| {
+        t.is_object().then(|| LastTimings {
+            at: t.get("at").and_then(Value::as_u64),
+            prompt_n: t.get("prompt_n").and_then(Value::as_u64),
+            prompt_per_second: t.get("prompt_per_second").and_then(Value::as_f64),
+            predicted_n: t.get("predicted_n").and_then(Value::as_u64),
+            predicted_per_second: t.get("predicted_per_second").and_then(Value::as_f64),
+            cache_n: t.get("cache_n").and_then(Value::as_u64),
+        })
+    });
+    if uptime_s.is_none()
+        && gpu.is_none()
+        && ram.is_none()
+        && concurrency.is_none()
+        && last_timings.is_none()
+    {
         None
     } else {
         Some(ServerTelemetry {
@@ -285,6 +300,7 @@ pub fn parse_v1_telemetry(val: &Value) -> Option<ServerTelemetry> {
             gpu,
             ram,
             concurrency,
+            last_timings,
         })
     }
 }
@@ -550,6 +566,7 @@ mod tests {
         let with_tel = serde_json::json!({
             "uptime_s": 120,
             "concurrency": { "running": 2, "queued": 1 },
+            "last_timings": { "at": 1797976754, "prompt_n": 256, "prompt_per_second": 2400.5, "predicted_n": 64, "predicted_per_second": 48.2, "cache_n": 128 },
             "machine": {
                 "gpu": { "name": "RTX 5090", "used_mib": 19500, "total_mib": 32607, "util_pct": 88.5, "temp_c": 61, "power_w": 420 },
                 "ram": { "used_gib": 14.2, "total_gib": 64.0 }
@@ -560,5 +577,12 @@ mod tests {
         assert_eq!(tel.gpu.as_ref().and_then(|g| g.used_mib), Some(19500));
         assert_eq!(tel.ram.as_ref().and_then(|r| r.total_gib), Some(64.0));
         assert_eq!(tel.concurrency.as_ref().and_then(|c| c.queued), Some(1));
+        assert_eq!(
+            tel.last_timings
+                .as_ref()
+                .and_then(|t| t.predicted_per_second),
+            Some(48.2)
+        );
+        assert_eq!(tel.last_timings.as_ref().and_then(|t| t.cache_n), Some(128));
     }
 }

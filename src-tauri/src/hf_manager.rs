@@ -19,19 +19,6 @@ use crate::system_inspector::query_disk_space;
 
 pub const EVENT_HF_PROGRESS: &str = "basalt://hf-progress";
 
-/// Entrada del catálogo curado de repositorios `.basalt` en Hugging Face.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HfCatalogItem {
-    pub id: String,
-    pub name: String,
-    pub repo_id: String,
-    pub model_type: String,
-    pub max_context: u64,
-    pub input: Vec<String>,
-    pub description: String,
-}
-
 /// Resultado de búsqueda de repositorios en Hugging Face.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -361,104 +348,6 @@ async fn run_streaming_download(
     progress.speed_bytes_per_sec = session_bytes / elapsed;
     let _ = app.emit(EVENT_HF_PROGRESS, &progress);
     Ok(progress)
-}
-
-/// Catálogo curado de repositorios `.basalt` conocidos de la documentación oficial de Basalt.
-pub fn curated_catalog() -> Vec<HfCatalogItem> {
-    vec![
-        HfCatalogItem {
-            id: "Qwen4-35B-A3B".into(),
-            name: "Qwen4 35B A3B".into(),
-            repo_id: "jesdga/Qwen4-35B-A3B-Basalt".into(),
-            model_type: "moe".into(),
-            max_context: 1_048_576,
-            input: vec!["text".into(), "image".into(), "video".into()],
-            description: "MoE de 35B (3B activos) con visión, vídeo y contexto hasta 1M.".into(),
-        },
-        HfCatalogItem {
-            id: "Qwen3.8-Flash-Next".into(),
-            name: "Qwen3.8 Flash-Next".into(),
-            repo_id: "jesdga/Qwen3.8-Flash-Next-Basalt".into(),
-            model_type: "moe".into(),
-            max_context: 262_144,
-            input: vec!["text".into(), "image".into(), "video".into()],
-            description: "Motor principal qwen4exp con soporte multimodal y offload MoE a RAM."
-                .into(),
-        },
-        HfCatalogItem {
-            id: "Qwen3.8-27B".into(),
-            name: "Qwen3.8 27B".into(),
-            repo_id: "jesdga/Qwen3.8-27B-Basalt".into(),
-            model_type: "dense".into(),
-            max_context: 262_144,
-            input: vec!["text".into(), "image".into(), "video".into()],
-            description: "Modelo denso de 27B con soporte de visión y RoPE extendido.".into(),
-        },
-        HfCatalogItem {
-            id: "Qwen3.6-35B-A3B".into(),
-            name: "Qwen3.6 35B A3B".into(),
-            repo_id: "jesdga/Qwen3.6-35B-A3B-Basalt".into(),
-            model_type: "moe".into(),
-            max_context: 262_144,
-            input: vec!["text".into(), "image".into(), "video".into()],
-            description: "MoE compacto de 35B optimizado para una sola GPU Blackwell.".into(),
-        },
-        HfCatalogItem {
-            id: "Gemma-4".into(),
-            name: "Gemma 4 (12B / 26B / 31B)".into(),
-            repo_id: "jesdga/Gemma-4-Basalt".into(),
-            model_type: "moe / dense".into(),
-            max_context: 262_144,
-            input: vec!["text".into(), "image".into()],
-            description: "Familia Gemma 4 en formato .basalt (variantes 12B, 26B-A4B y 31B)."
-                .into(),
-        },
-        HfCatalogItem {
-            id: "DeepSeek-V4.1-Flash".into(),
-            name: "DeepSeek V4.1 Flash".into(),
-            repo_id: "jesdga/DeepSeek-V4.1-Flash-1017-Basalt".into(),
-            model_type: "moe".into(),
-            max_context: 1_048_576,
-            input: vec!["text".into(), "image".into()],
-            description: "MoE de gran escala con soporte multi-GPU y tabla n-gram.".into(),
-        },
-        HfCatalogItem {
-            id: "Mistral-5-Nano".into(),
-            name: "Mistral 5 Nano".into(),
-            repo_id: "jesdga/Mistral-5-Nano-Basalt".into(),
-            model_type: "moe".into(),
-            max_context: 1_048_576,
-            input: vec!["text".into(), "image".into()],
-            description: "MoE con atención dispersa y KV FP8/int8.".into(),
-        },
-        HfCatalogItem {
-            id: "Hy4-flash".into(),
-            name: "Hy4-flash".into(),
-            repo_id: "jesdga/Hy4-flash-Basalt".into(),
-            model_type: "moe".into(),
-            max_context: 1_048_576,
-            input: vec!["text".into(), "image".into()],
-            description: "MoE rápido con soporte multi-GPU y tabla n-gram.".into(),
-        },
-        HfCatalogItem {
-            id: "Inkling-2-Mini".into(),
-            name: "Inkling 2 Mini".into(),
-            repo_id: "jesdga/Inkling-2-Mini-Basalt".into(),
-            model_type: "moe".into(),
-            max_context: 1_048_576,
-            input: vec!["text".into(), "image".into()],
-            description: "MoE ligero con drafting DSpark y KV nvfp4/int8/fp8.".into(),
-        },
-        HfCatalogItem {
-            id: "ERNIE-5.5-Flash".into(),
-            name: "ERNIE 5.5 Flash".into(),
-            repo_id: "florian862-art/ERNIE-5.5-Flash-Preview-Basalt".into(),
-            model_type: "moe".into(),
-            max_context: 1_048_576,
-            input: vec!["text".into()],
-            description: "Pack comunitario de ERNIE 5.5 Flash en formato .basalt.".into(),
-        },
-    ]
 }
 
 #[derive(Debug, Deserialize)]

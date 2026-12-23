@@ -17,7 +17,6 @@ import type {
   DoctorReport,
   HealthStatus,
   HfBasaltFile,
-  HfCatalogItem,
   HfDownloadProgress,
   HfRepoSummary,
   LaunchAgentRequest,
@@ -131,7 +130,6 @@ export const api = {
       configPath: params.configPath,
       pythonPath: params.pythonPath ?? null,
     }),
-  getHfCatalog: () => call<HfCatalogItem[]>("get_hf_catalog"),
   searchHfRepos: (query: string, token?: string) =>
     call<HfRepoSummary[]>("search_hf_repos", { query, token: token || null }),
   listHfBasaltFiles: (repoId: string, destDir?: string, token?: string) =>

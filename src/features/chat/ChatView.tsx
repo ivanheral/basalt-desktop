@@ -1,22 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  Bot,
   Check,
   Copy,
   Gauge,
-  MessageSquare,
+  Loader2,
+  Play,
   RotateCcw,
   Send,
   SlidersHorizontal,
   Square,
   Trash2,
-  User,
   Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -49,60 +47,32 @@ function parseOptionalNumber(raw: string): number | undefined {
 }
 
 function MetricsStrip({ metrics, streaming }: { metrics: ChatMetrics; streaming: boolean }) {
-  const { t } = useI18n();
   const approxDecode = !metrics.fromServerTimings && metrics.completionTokens === null;
   const completionCount = metrics.completionTokens ?? metrics.estimatedTokens;
 
   return (
-    <div className="grid grid-cols-2 gap-3 rounded-lg border border-border/70 bg-background/60 px-4 py-2.5 sm:grid-cols-5">
-      <div>
-        <p className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-          <Zap className="h-3 w-3 text-brand" />
-          {t.chat.decode}
-        </p>
-        <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
-          {formatRate(metrics.decodeTokPerSec, approxDecode)}
-        </p>
-      </div>
-
-      <div>
-        <p className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-          <Gauge className="h-3 w-3 text-sky-400" />
-          {t.chat.prefill}
-        </p>
-        <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
-          {formatRate(metrics.prefillTokPerSec, false)}
-        </p>
-      </div>
-
-      <div>
-        <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t.chat.ttft}</p>
-        <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
-          {formatMs(metrics.prefillMs)}
-        </p>
-      </div>
-
-      <div>
-        <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t.chat.tokens}</p>
-        <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
-          {metrics.promptTokens ?? "—"} → {completionCount > 0 ? completionCount : "—"}
-          {metrics.cachedTokens ? (
-            <span className="ml-1 text-[10px] text-success">({metrics.cachedTokens} cache)</span>
-          ) : null}
-        </p>
-      </div>
-
-      <div>
-        <p className="flex items-center justify-between text-[10px] uppercase tracking-wide text-muted-foreground">
-          <span>{t.chat.total}</span>
-          <span className="font-mono text-[9px] normal-case text-muted-foreground/75">
-            {streaming ? "live" : metrics.fromServerTimings ? "server" : "SSE"}
-          </span>
-        </p>
-        <p className="mt-0.5 font-mono text-sm font-medium text-foreground tabular-nums">
-          {formatMs(metrics.totalMs)}
-        </p>
-      </div>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 font-mono text-[11px] text-muted-foreground tabular-nums">
+      <span className="inline-flex items-center gap-1 text-foreground">
+        <Zap className="h-3 w-3 text-brand" />
+        {formatRate(metrics.decodeTokPerSec, approxDecode)}
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <Gauge className="h-3 w-3 text-sky-400" />
+        {formatRate(metrics.prefillTokPerSec, false)}
+      </span>
+      <span>{formatMs(metrics.prefillMs)}</span>
+      <span>
+        {metrics.promptTokens ?? "—"} → {completionCount > 0 ? completionCount : "—"}
+        {metrics.cachedTokens ? (
+          <span className="ml-1 text-success">({metrics.cachedTokens} cache)</span>
+        ) : null}
+      </span>
+      <span className="ml-auto inline-flex items-center gap-1.5 text-[10px]">
+        <span>{formatMs(metrics.totalMs)}</span>
+        <span className="text-muted-foreground">
+          {streaming ? "live" : metrics.fromServerTimings ? "server" : "SSE"}
+        </span>
+      </span>
     </div>
   );
 }
@@ -124,7 +94,7 @@ function CodeBlockView({ code, lang, onCopied }: { code: string; lang: string; o
           className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 hover:bg-secondary hover:text-foreground"
         >
           {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
-          {t.chat.copy}
+          {copied ? t.extra.copiedLabel : t.chat.copy}
         </button>
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed text-foreground/90">
@@ -174,12 +144,14 @@ function renderFormattedContent(content: string, onCopied: () => void) {
 function AssistantMessageCard({
   message,
   isLast,
+  showInlineMetrics,
   canRegenerate,
   onRegenerate,
   onCopied,
 }: {
   message: ChatMessage;
   isLast: boolean;
+  showInlineMetrics: boolean;
   canRegenerate: boolean;
   onRegenerate: () => void;
   onCopied: () => void;
@@ -191,95 +163,89 @@ function AssistantMessageCard({
   const approxDecode = m ? !m.fromServerTimings && m.completionTokens === null : false;
 
   return (
-    <div className="flex items-start gap-3">
-      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-secondary/50 text-foreground/80">
-        <Bot className="h-3.5 w-3.5" />
-      </div>
+    <div className="min-w-0 space-y-1.5">
+      {message.reasoning && (
+        <details
+          open={isStreaming && !message.content}
+          className="rounded-lg border border-border/50 bg-background/40 px-3 py-1.5"
+        >
+          <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
+            {t.chat.thinking}
+            {isStreaming && !message.content ? "…" : ""}
+          </summary>
+          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-muted-foreground">
+            {message.reasoning}
+          </pre>
+        </details>
+      )}
 
-      <div className="min-w-0 flex-1 space-y-2 rounded-xl border border-border/70 bg-card px-4 py-3">
-        {message.reasoning && (
-          <details
-            open={isStreaming && !message.content}
-            className="rounded-lg border border-border/60 bg-background/50 px-3 py-2"
-          >
-            <summary className="cursor-pointer select-none text-[11px] font-medium text-muted-foreground hover:text-foreground">
-              {t.chat.thinking} {isStreaming && !message.content ? "…" : ""}
-            </summary>
-            <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-muted-foreground">
-              {message.reasoning}
-            </pre>
-          </details>
-        )}
+      {message.content ? (
+        <div className="text-xs leading-relaxed text-foreground">
+          {renderFormattedContent(message.content, onCopied)}
+          {isStreaming && (
+            <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-brand align-middle" />
+          )}
+        </div>
+      ) : isStreaming ? (
+        <span className="inline-block h-3.5 w-1.5 animate-pulse bg-brand" />
+      ) : message.error ? null : (
+        <p className="text-xs text-muted-foreground">—</p>
+      )}
 
-        {message.content ? (
-          <div className="text-xs leading-relaxed text-foreground">
-            {renderFormattedContent(message.content, onCopied)}
-            {isStreaming && (
-              <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-brand align-middle" />
-            )}
-          </div>
-        ) : isStreaming ? (
-          <p className="animate-pulse text-xs text-muted-foreground">
-            {message.reasoning ? t.chat.generating : t.chat.waitingFirstToken}
-          </p>
-        ) : message.error ? null : (
-          <p className="text-xs italic text-muted-foreground">—</p>
-        )}
+      {message.error && (
+        <p className="rounded-md bg-destructive/10 px-2.5 py-1.5 font-mono text-[11px] text-destructive">
+          {message.error}
+        </p>
+      )}
 
-        {message.error && (
-          <p className="rounded-md bg-destructive/10 px-2.5 py-1.5 font-mono text-[11px] text-destructive">
-            {message.error}
-          </p>
-        )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono tabular-nums">
+          {showInlineMetrics && m && (
+            <>
+              <span className="text-foreground/85">
+                {formatRate(m.decodeTokPerSec, approxDecode)}
+              </span>
+              <span>{formatRate(m.prefillTokPerSec, false)}</span>
+              <span>{formatMs(m.prefillMs)}</span>
+              <span>
+                {m.promptTokens ?? "—"}→{m.completionTokens ?? m.estimatedTokens}
+              </span>
+            </>
+          )}
+          {message.status === "cancelled" && (
+            <Badge variant="warning" className="text-[10px]">
+              {t.status.stopped}
+            </Badge>
+          )}
+        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-2 text-[11px] text-muted-foreground">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-            {m && (
-              <>
-                <span className="text-foreground/85">
-                  {formatRate(m.decodeTokPerSec, approxDecode)}
-                </span>
-                <span>prefill {formatRate(m.prefillTokPerSec, false)}</span>
-                <span>TTFT {formatMs(m.prefillMs)}</span>
-                <span>
-                  {m.promptTokens ?? "—"}→{m.completionTokens ?? m.estimatedTokens} tok
-                </span>
-                <span>{formatMs(m.totalMs)}</span>
-              </>
-            )}
-            {message.status === "cancelled" && (
-              <Badge variant="warning" className="text-[10px]">
-                {t.status.stopped}
-              </Badge>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1">
-            {isLast && canRegenerate && (
-              <button
-                type="button"
-                onClick={onRegenerate}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-              >
-                <RotateCcw className="h-3 w-3" />
-                {t.extra.chatRegenerate}
-              </button>
-            )}
-            {message.content && (
-              <button
-                type="button"
-                onClick={() => {
-                  void copy(message.content).then((ok) => {
-                    if (ok) onCopied();
-                  });
-                }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-              >
-                {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
-                {t.chat.copy}
-              </button>
-            )}
-          </div>
+        <div className="flex items-center gap-0.5">
+          {isLast && canRegenerate && (
+            <button
+              type="button"
+              aria-label={t.extra.chatRegenerate}
+              title={t.extra.chatRegenerate}
+              onClick={onRegenerate}
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {message.content && (
+            <button
+              type="button"
+              aria-label={t.chat.copy}
+              title={t.chat.copy}
+              onClick={() => {
+                void copy(message.content).then((ok) => {
+                  if (ok) onCopied();
+                });
+              }}
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -291,8 +257,11 @@ export function ChatView() {
   const config = useBasaltStore((s) => s.config);
   const snapshot = useBasaltStore((s) => s.serverSnapshot);
   const health = useBasaltStore((s) => s.health);
+  const busyAction = useBasaltStore((s) => s.busyAction);
+  const startServer = useBasaltStore((s) => s.startServer);
   const extraArgsRaw = useBasaltStore((s) => s.extraArgsRaw);
-  const setActiveSection = useBasaltStore((s) => s.setActiveSection);
+  const preferredModel = useBasaltStore((s) => s.preferredModel);
+  const setPreferredModel = useBasaltStore((s) => s.setPreferredModel);
   const notify = useBasaltStore((s) => s.notify);
 
   const messages = useChatStore((s) => s.messages);
@@ -310,7 +279,6 @@ export function ChatView() {
 
   const [input, setInput] = useState("");
   const [showParams, setShowParams] = useState(false);
-  const [selectedModel, setSelectedModel] = useState("");
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
 
@@ -329,13 +297,17 @@ export function ChatView() {
     [config.models, defaultModel],
   );
   const activeModel =
-    selectedModel && modelOptions.includes(selectedModel) ? selectedModel : defaultModel;
+    preferredModel && modelOptions.includes(preferredModel) ? preferredModel : defaultModel;
   const isGenerating = activeRequestId !== null;
+  const activeParamCount = [systemPrompt, temperature, topP, maxTokens, reasoningEffort].filter(
+    (v) => v.trim().length > 0,
+  ).length;
 
-  const lastAssistantMetrics = useMemo(() => {
+  const lastMetricsEntry = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === "assistant" && messages[i].metrics) {
         return {
+          index: i,
           metrics: messages[i].metrics!,
           streaming: messages[i].status === "streaming",
         };
@@ -357,10 +329,10 @@ export function ChatView() {
 
   const handleSend = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
-    if (!text || isGenerating) return;
+    if (!text || isGenerating || !serverOnline) return;
 
     if (!isTauriRuntime()) {
-      notify("warn", "El chat en streaming requiere ejecutar la app de escritorio Tauri.");
+      notify("warn", t.extra.agentsTauriOnly);
       return;
     }
 
@@ -406,197 +378,185 @@ export function ChatView() {
     try {
       await api.cancelChatStream(activeRequestId);
     } catch (err) {
-      notify("error", `No se pudo detener la generación: ${String(err)}`);
+      notify("error", String(err));
     }
   };
 
   return (
-    <div className="flex flex-1 flex-col gap-4">
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0 pb-4">
-          <div className="space-y-1">
-            <CardTitle className="flex items-center gap-2">
-              <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
-              {t.chat.title}
-            </CardTitle>
-            <CardDescription className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-              {modelOptions.length > 1 ? (
-                <Select
-                  aria-label="Model"
-                  className="h-6 w-auto min-w-[9rem] pr-2 font-mono text-[11px]"
-                  value={activeModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                >
-                  {modelOptions.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </Select>
-              ) : (
-                <span className="text-foreground/90">{activeModel}</span>
-              )}
-              <span className="text-border">·</span>
-              <span>
-                http://{displayHost}:{targetPort}/v1
-              </span>
-              <span className="inline-flex items-center gap-1 font-sans">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${serverOnline ? "bg-success" : "bg-warning"}`}
-                />
-                {serverOnline ? t.chat.online : t.chat.offline}
-              </span>
-            </CardDescription>
-          </div>
+    <div className="flex flex-1 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="flex min-w-0 items-center gap-2 font-mono text-xs">
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${serverOnline ? "bg-success" : "bg-warning"}`}
+            title={serverOnline ? t.chat.online : t.chat.offline}
+          />
+          {modelOptions.length > 1 ? (
+            <Select
+              aria-label="Model"
+              className="h-8 w-auto min-w-[9rem] pr-2 font-mono text-xs"
+              value={activeModel}
+              onChange={(e) => setPreferredModel(e.target.value)}
+            >
+              {modelOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <span className="truncate font-medium text-foreground">{activeModel}</span>
+          )}
+          <span className="hidden text-[11px] text-muted-foreground sm:inline">
+            {displayHost}:{targetPort}
+          </span>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {!serverOnline && (
-              <Button variant="outline" size="sm" onClick={() => setActiveSection("monitor")}>
-                <Activity className="h-3.5 w-3.5" />
-                {t.chat.goMonitor}
-              </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            variant={showParams ? "secondary" : "ghost"}
+            size="icon"
+            className="relative"
+            aria-label={t.chat.params}
+            aria-pressed={showParams}
+            title={
+              activeParamCount > 0
+                ? `${t.chat.params} (${t.extra.chatActiveParams}: ${activeParamCount})`
+                : t.chat.params
+            }
+            onClick={() => setShowParams((v) => !v)}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            {activeParamCount > 0 && (
+              <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-brand" />
             )}
-            <Button
-              variant={showParams ? "secondary" : "ghost"}
-              size="sm"
-              onClick={() => setShowParams((v) => !v)}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              {t.chat.params}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={messages.length === 0 || isGenerating}
-              onClick={clearMessages}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              {t.chat.clear}
-            </Button>
+          </Button>
+          <ConfirmButton
+            variant="ghost"
+            size="icon"
+            aria-label={t.chat.clear}
+            title={t.chat.clear}
+            disabled={messages.length === 0 || isGenerating}
+            confirmLabel={t.extra.chatClearConfirm}
+            cancelLabel={t.extra.profileCancel}
+            onConfirm={clearMessages}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </ConfirmButton>
+        </div>
+      </div>
+
+      {!serverOnline && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/[0.08] px-4 py-2.5 text-xs">
+          <span className="text-foreground/90">
+            {t.extra.chatOfflineTitle}{" "}
+            <span className="font-mono text-muted-foreground">:{targetPort}</span>
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busyAction !== null}
+            onClick={() => void startServer()}
+          >
+            {busyAction === "start" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3 w-3 fill-current" />
+            )}
+            {t.extra.chatLaunchBtn}
+          </Button>
+        </div>
+      )}
+
+      {showParams && (
+        <div className="grid gap-3 rounded-xl border border-border/70 bg-card p-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1 sm:col-span-2 lg:col-span-4">
+            <Label htmlFor="chat-system">{t.chat.systemPrompt}</Label>
+            <Textarea
+              id="chat-system"
+              rows={2}
+              className="text-xs"
+              value={systemPrompt}
+              onChange={(e) => setParams({ systemPrompt: e.target.value })}
+            />
           </div>
-        </CardHeader>
 
-        {showParams && (
-          <CardContent className="grid gap-4 border-t border-border/50 pt-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
-              <Label htmlFor="chat-system">{t.chat.systemPrompt}</Label>
-              <Textarea
-                id="chat-system"
-                rows={2}
-                className="text-xs"
-                placeholder="Ej. Responde siempre de forma clara y concisa en español."
-                value={systemPrompt}
-                onChange={(e) => setParams({ systemPrompt: e.target.value })}
-              />
-            </div>
+          <div className="space-y-1">
+            <Label htmlFor="chat-temp">Temperature</Label>
+            <Input
+              id="chat-temp"
+              type="number"
+              step="0.05"
+              min={0}
+              className="h-8 font-mono text-xs tabular-nums"
+              placeholder="auto"
+              value={temperature}
+              onChange={(e) => setParams({ temperature: e.target.value })}
+            />
+          </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="chat-temp">Temperature</Label>
-              <Input
-                id="chat-temp"
-                type="number"
-                step="0.05"
-                min={0}
-                className="font-mono text-xs tabular-nums"
-                placeholder="modelo"
-                value={temperature}
-                onChange={(e) => setParams({ temperature: e.target.value })}
-              />
-            </div>
+          <div className="space-y-1">
+            <Label htmlFor="chat-top-p">Top-P</Label>
+            <Input
+              id="chat-top-p"
+              type="number"
+              step="0.01"
+              min={0}
+              max={1}
+              className="h-8 font-mono text-xs tabular-nums"
+              placeholder="auto"
+              value={topP}
+              onChange={(e) => setParams({ topP: e.target.value })}
+            />
+          </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="chat-top-p">Top-P</Label>
-              <Input
-                id="chat-top-p"
-                type="number"
-                step="0.01"
-                min={0}
-                max={1}
-                className="font-mono text-xs tabular-nums"
-                placeholder="modelo"
-                value={topP}
-                onChange={(e) => setParams({ topP: e.target.value })}
-              />
-            </div>
+          <div className="space-y-1">
+            <Label htmlFor="chat-max-tokens">Max tokens</Label>
+            <Input
+              id="chat-max-tokens"
+              type="number"
+              min={1}
+              className="h-8 font-mono text-xs tabular-nums"
+              placeholder="auto"
+              value={maxTokens}
+              onChange={(e) => setParams({ maxTokens: e.target.value })}
+            />
+          </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="chat-max-tokens">Max tokens</Label>
-              <Input
-                id="chat-max-tokens"
-                type="number"
-                min={1}
-                className="font-mono text-xs tabular-nums"
-                placeholder="auto"
-                value={maxTokens}
-                onChange={(e) => setParams({ maxTokens: e.target.value })}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="chat-effort">{t.chat.reasoningEffort}</Label>
-              <Select
-                id="chat-effort"
-                className="text-xs"
-                value={reasoningEffort}
-                onChange={(e) => setParams({ reasoningEffort: e.target.value })}
-              >
-                <option value="">{t.chat.defaultOption}</option>
-                <option value="none">none</option>
-                <option value="low">low</option>
-                <option value="medium">medium</option>
-                <option value="high">high</option>
-                <option value="xhigh">xhigh</option>
-                <option value="max">max</option>
-              </Select>
-            </div>
-          </CardContent>
-        )}
-      </Card>
-
-      {lastAssistantMetrics && (
-        <MetricsStrip
-          metrics={lastAssistantMetrics.metrics}
-          streaming={lastAssistantMetrics.streaming}
-        />
+          <div className="space-y-1">
+            <Label htmlFor="chat-effort">{t.chat.reasoningEffort}</Label>
+            <Select
+              id="chat-effort"
+              className="h-8 text-xs"
+              value={reasoningEffort}
+              onChange={(e) => setParams({ reasoningEffort: e.target.value })}
+            >
+              <option value="">{t.chat.defaultOption}</option>
+              <option value="none">none</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="xhigh">xhigh</option>
+              <option value="max">max</option>
+            </Select>
+          </div>
+        </div>
       )}
 
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex min-h-[380px] max-h-[54vh] flex-1 flex-col gap-4 overflow-y-auto rounded-xl border border-border/70 bg-[#08090c] p-5"
+        className="flex min-h-[400px] max-h-[64vh] flex-1 flex-col gap-5 overflow-y-auto rounded-xl border border-border/60 bg-[#08090c] p-5"
       >
         {messages.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-foreground">
-                {t.chat.emptyPrefix} {activeModel}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {t.chat.emptyDesc}
-              </p>
-            </div>
-            <div className="flex flex-wrap justify-center gap-2">
-              {[t.extra.chatQuick1, t.extra.chatQuick2, t.extra.chatQuick3].map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  onClick={() => void handleSend(prompt)}
-                  className="cursor-pointer rounded-full border border-border/70 bg-card px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
-                >
-                  {prompt}
-                </button>
-              ))}
-            </div>
+          <div className="flex flex-1 items-center justify-center">
+            <p className="font-mono text-xs text-muted-foreground">{activeModel}</p>
           </div>
         ) : (
           messages.map((msg, idx) =>
             msg.role === "user" ? (
-              <div key={msg.id} className="flex items-start justify-end gap-3">
-                <div className="max-w-[82%] whitespace-pre-wrap break-words rounded-xl bg-secondary px-4 py-2.5 text-xs leading-relaxed text-foreground">
+              <div key={msg.id} className="flex justify-end">
+                <div className="max-w-[78%] whitespace-pre-wrap break-words rounded-2xl bg-secondary/90 px-4 py-2 text-xs leading-relaxed text-foreground">
                   {msg.content}
-                </div>
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background text-muted-foreground">
-                  <User className="h-3.5 w-3.5" />
                 </div>
               </div>
             ) : (
@@ -604,30 +564,38 @@ export function ChatView() {
                 key={msg.id}
                 message={msg}
                 isLast={idx === messages.length - 1}
-                canRegenerate={!isGenerating && idx > 0 && messages[idx - 1].role === "user"}
+                showInlineMetrics={lastMetricsEntry?.index !== idx}
+                canRegenerate={!isGenerating && serverOnline && idx > 0 && messages[idx - 1].role === "user"}
                 onRegenerate={() => {
                   const prevPrompt = dropLastTurn();
                   if (prevPrompt) void handleSend(prevPrompt);
                 }}
-                onCopied={() => notify("success", "Copiado.")}
+                onCopied={() => notify("success", t.extra.copiedLabel)}
               />
             ),
           )
         )}
       </div>
 
+      {lastMetricsEntry && (
+        <MetricsStrip
+          metrics={lastMetricsEntry.metrics}
+          streaming={lastMetricsEntry.streaming}
+        />
+      )}
+
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void handleSend();
         }}
-        className="flex items-end gap-2 rounded-xl border border-border/80 bg-card p-2.5"
+        className="flex items-end gap-2 rounded-xl border border-border/80 bg-card px-2.5 py-2"
       >
         <Textarea
           aria-label="Mensaje para el modelo"
-          rows={2}
-          className="min-h-[48px] flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-xs focus-visible:ring-0"
-          placeholder={t.chat.placeholder}
+          rows={1}
+          className="min-h-[36px] max-h-36 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-xs focus-visible:ring-0"
+          placeholder={activeModel}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -638,14 +606,27 @@ export function ChatView() {
           }}
         />
         {isGenerating ? (
-          <Button type="button" variant="destructive" size="sm" onClick={() => void handleStop()}>
+          <Button
+            type="button"
+            variant="destructive"
+            size="icon"
+            className="shrink-0"
+            aria-label={t.chat.stop}
+            title={t.chat.stop}
+            onClick={() => void handleStop()}
+          >
             <Square className="h-3 w-3 fill-current" />
-            {t.chat.stop}
           </Button>
         ) : (
-          <Button type="submit" size="sm" disabled={!input.trim()}>
+          <Button
+            type="submit"
+            size="icon"
+            className="shrink-0"
+            aria-label={t.chat.send}
+            title={t.chat.send}
+            disabled={!input.trim() || !serverOnline}
+          >
             <Send className="h-3.5 w-3.5" />
-            {t.chat.send}
           </Button>
         )}
       </form>

@@ -231,11 +231,32 @@ export interface ConcurrencyTelemetry {
   queued: number | null;
 }
 
+export interface LastTimings {
+  at: number | null;
+  promptN: number | null;
+  promptPerSecond: number | null;
+  predictedN: number | null;
+  predictedPerSecond: number | null;
+  cacheN: number | null;
+}
+
 export interface ServerTelemetry {
   uptimeS: number | null;
   gpu: GpuTelemetry | null;
   ram: RamTelemetry | null;
   concurrency: ConcurrencyTelemetry | null;
+  lastTimings: LastTimings | null;
+}
+
+export interface ThroughputSample {
+  id: string;
+  timestampMs: number;
+  decodeTokPerSec: number | null;
+  prefillTokPerSec: number | null;
+  promptTokens: number | null;
+  outputTokens: number | null;
+  cachedTokens: number | null;
+  source: "server" | "log" | "chat";
 }
 
 export interface LoadedModelsSnapshot {
@@ -259,16 +280,6 @@ export interface AppInfo {
   version: string;
   os: string;
   arch: string;
-}
-
-export interface HfCatalogItem {
-  id: string;
-  name: string;
-  repoId: string;
-  modelType: string;
-  maxContext: number;
-  input: string[];
-  description: string;
 }
 
 export interface HfRepoSummary {
@@ -327,6 +338,7 @@ export interface LaunchAgentResult {
   executablePath: string;
   endpoint: string;
   commandPreview: string;
+  configPath?: string | null;
 }
 
 export interface GpuInfo {
@@ -503,6 +515,5 @@ export type AppSection =
   | "chat"
   | "models-hf"
   | "agents"
-  | "diagnostics"
   | "profiles"
   | "monitor";

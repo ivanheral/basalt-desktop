@@ -44,6 +44,7 @@ pub struct LaunchAgentResult {
     pub executable_path: String,
     pub endpoint: String,
     pub command_preview: String,
+    pub config_path: Option<String>,
 }
 
 struct AgentSpec {
@@ -140,6 +141,151 @@ pub struct LaunchPlan {
     pub endpoint: String,
 }
 
+/// Archivos de configuración JSON aislados que se generan bajo `runtime/agents/<id>/`.
+#[derive(Debug, Clone)]
+pub struct PreparedAgentConfig {
+    pub primary_path: PathBuf,
+    pub files: Vec<(PathBuf, Vec<u8>)>,
+    pub extra_env: Vec<(String, String)>,
+    pub extra_args: Vec<String>,
+}
+
+/// Resuelve las rutas y el contenido JSON aislado por agente sin tocar la configuración global
+/// del usuario ni persistir secretos (API keys/tokens) en disco.
+pub fn build_agent_config_files(
+    runtime_dir: &Path,
+    req: &LaunchAgentRequest,
+) -> Result<Option<PreparedAgentConfig>, String> {
+    let normalized_host = normalize_connect_host(&req.host);
+    let root_url = format!("http://{}", format_host_port(&normalized_host, req.port));
+    let openai_url = format!("{root_url}/v1");
+    let model = req
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("basalt-local");
+    let ctx = req.max_context.filter(|c| *c > 0).unwrap_or(131_072);
+    let max_output = 16_384_u64.min(ctx);
+
+    match req.agent_id.as_str() {
+        "claude" => {
+            let dir = runtime_dir.join("agents").join("claude");
+            let path = dir.join("settings.json");
+            let mut env_obj = serde_json::Map::new();
+            env_obj.insert("ANTHROPIC_BASE_URL".into(), serde_json::json!(root_url));
+            env_obj.insert("ANTHROPIC_MODEL".into(), serde_json::json!(model));
+            env_obj.insert(
+                "ANTHROPIC_SMALL_FAST_MODEL".into(),
+                serde_json::json!(model),
+            );
+            if let Some(explicit_ctx) = req.max_context.filter(|c| *c > 0) {
+                env_obj.insert(
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS".into(),
+                    serde_json::json!(explicit_ctx.to_string()),
+                );
+            }
+            let payload = serde_json::json!({
+                "env": env_obj,
+                "model": model,
+            });
+            let bytes = serde_json::to_vec_pretty(&payload)
+                .map_err(|e| format!("error serializando settings.json de Claude: {e}"))?;
+            let path_str = path.to_string_lossy().into_owned();
+            Ok(Some(PreparedAgentConfig {
+                primary_path: path.clone(),
+                files: vec![(path, bytes)],
+                extra_env: Vec::new(),
+                extra_args: vec!["--settings".into(), path_str],
+            }))
+        }
+        "opencode" => {
+            let dir = runtime_dir.join("agents").join("opencode");
+            let path = dir.join("opencode.json");
+            let payload = serde_json::json!({
+                "$schema": "https://opencode.ai/config.json",
+                "provider": {
+                    "basalt": {
+                        "npm": "@ai-sdk/openai-compatible",
+                        "name": "Basalt (local)",
+                        "options": {
+                            "baseURL": openai_url,
+                            "apiKey": "{env:OPENAI_API_KEY}",
+                        },
+                        "models": {
+                            model: {
+                                "name": model,
+                                "limit": {
+                                    "context": ctx,
+                                    "output": max_output,
+                                },
+                            },
+                        },
+                    },
+                },
+                "model": format!("basalt/{model}"),
+            });
+            let bytes = serde_json::to_vec_pretty(&payload)
+                .map_err(|e| format!("error serializando opencode.json: {e}"))?;
+            let path_str = path.to_string_lossy().into_owned();
+            Ok(Some(PreparedAgentConfig {
+                primary_path: path.clone(),
+                files: vec![(path, bytes)],
+                extra_env: vec![("OPENCODE_CONFIG".into(), path_str)],
+                extra_args: Vec::new(),
+            }))
+        }
+        "pi" => {
+            let dir = runtime_dir.join("agents").join("pi");
+            let path = dir.join("models.json");
+            let payload = serde_json::json!({
+                "providers": {
+                    "basalt": {
+                        "baseUrl": openai_url,
+                        "api": "openai-completions",
+                        "apiKey": "OPENAI_API_KEY",
+                        "compat": {
+                            "supportsDeveloperRole": false,
+                            "supportsReasoningEffort": true,
+                        },
+                        "models": [{
+                            "id": model,
+                            "name": format!("{model} (Basalt, local)"),
+                            "reasoning": true,
+                            "input": ["text", "image"],
+                            "contextWindow": ctx,
+                            "maxTokens": max_output,
+                            "cost": {
+                                "input": 0,
+                                "output": 0,
+                                "cacheRead": 0,
+                                "cacheWrite": 0,
+                            },
+                        }],
+                    },
+                },
+            });
+            let bytes = serde_json::to_vec_pretty(&payload)
+                .map_err(|e| format!("error serializando models.json de Pi: {e}"))?;
+            let dir_str = dir.to_string_lossy().into_owned();
+            Ok(Some(PreparedAgentConfig {
+                primary_path: path.clone(),
+                files: vec![(path, bytes)],
+                extra_env: Vec::new(),
+                extra_args: vec![
+                    "--agent-dir".into(),
+                    dir_str,
+                    "--provider".into(),
+                    "basalt".into(),
+                    "--model".into(),
+                    model.to_string(),
+                ],
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Construye el plan de lanzamiento (env vars, argumentos y endpoint) para un agente.
 pub fn build_launch_plan(req: &LaunchAgentRequest) -> Result<LaunchPlan, String> {
     let spec = AGENT_SPECS
@@ -197,7 +343,13 @@ pub fn build_launch_plan(req: &LaunchAgentRequest) -> Result<LaunchPlan, String>
         "qwen" => {
             env.push(("OPENAI_BASE_URL".into(), openai_url.clone()));
             env.push(("OPENAI_API_KEY".into(), api_key));
-            env.push(("OPENAI_MODEL".into(), model));
+            env.push(("OPENAI_MODEL".into(), model.clone()));
+            args.push("--openai-base-url".into());
+            args.push(openai_url.clone());
+            args.push("-m".into());
+            args.push(model);
+            args.push("--auth-type".into());
+            args.push("openai".into());
             openai_url
         }
         "aider" => {
@@ -246,7 +398,18 @@ pub fn launch_agent_in_terminal(
         .ok_or_else(|| format!("no se encontró '{}' instalado en este equipo", spec.name))?;
     let exe_str = executable.to_string_lossy().into_owned();
 
-    let plan = build_launch_plan(req)?;
+    let mut plan = build_launch_plan(req)?;
+    let config_path = if let Some(prepared) = build_agent_config_files(runtime_dir, req)? {
+        for (path, bytes) in prepared.files {
+            write_atomic(&path, &bytes)?;
+        }
+        plan.env.extend(prepared.extra_env);
+        plan.args.extend(prepared.extra_args);
+        Some(prepared.primary_path.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+
     let working_dir = req
         .working_dir
         .as_deref()
@@ -274,6 +437,7 @@ pub fn launch_agent_in_terminal(
         executable_path: exe_str,
         endpoint: plan.endpoint,
         command_preview,
+        config_path,
     })
 }
 
@@ -631,5 +795,130 @@ mod tests {
         assert!(text.contains(r"C:\Users\Iván\claude.exe"));
         assert!(!text.contains("ANTHROPIC_AUTH_TOKEN"));
         assert!(!text.contains("tok"));
+    }
+
+    #[test]
+    fn agent_config_files_use_expected_schemas_without_secrets() {
+        let runtime = Path::new(r"C:\runtime");
+        let secret = "super-secret-basalt-key";
+
+        let claude = build_agent_config_files(
+            runtime,
+            &LaunchAgentRequest {
+                agent_id: "claude".into(),
+                host: "0.0.0.0".into(),
+                port: 8080,
+                model: Some("muse-glimmer".into()),
+                max_context: Some(131_072),
+                api_key: Some(secret.into()),
+                working_dir: None,
+            },
+        )
+        .expect("claude ok")
+        .expect("claude config");
+        let claude_text = String::from_utf8(claude.files[0].1.clone()).expect("utf8");
+        let claude_json: serde_json::Value = serde_json::from_str(&claude_text).expect("json");
+        assert!(!claude_text.contains(secret));
+        assert_eq!(
+            claude_json["env"]["ANTHROPIC_BASE_URL"],
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(claude_json["env"]["ANTHROPIC_MODEL"], "muse-glimmer");
+        assert_eq!(
+            claude_json["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
+            "131072"
+        );
+        assert_eq!(claude_json["model"], "muse-glimmer");
+        assert_eq!(claude.extra_args[0], "--settings");
+
+        let opencode = build_agent_config_files(
+            runtime,
+            &LaunchAgentRequest {
+                agent_id: "opencode".into(),
+                host: "127.0.0.1".into(),
+                port: 8080,
+                model: Some("swift-qwen4".into()),
+                max_context: Some(65_536),
+                api_key: Some(secret.into()),
+                working_dir: None,
+            },
+        )
+        .expect("opencode ok")
+        .expect("opencode config");
+        let opencode_text = String::from_utf8(opencode.files[0].1.clone()).expect("utf8");
+        let opencode_json: serde_json::Value = serde_json::from_str(&opencode_text).expect("json");
+        assert!(!opencode_text.contains(secret));
+        assert_eq!(opencode_json["model"], "basalt/swift-qwen4");
+        assert_eq!(
+            opencode_json["provider"]["basalt"]["options"]["baseURL"],
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(
+            opencode_json["provider"]["basalt"]["options"]["apiKey"],
+            "{env:OPENAI_API_KEY}"
+        );
+        assert_eq!(
+            opencode_json["provider"]["basalt"]["models"]["swift-qwen4"]["limit"]["context"],
+            65_536
+        );
+        assert_eq!(opencode.extra_env[0].0, "OPENCODE_CONFIG");
+
+        let pi = build_agent_config_files(
+            runtime,
+            &LaunchAgentRequest {
+                agent_id: "pi".into(),
+                host: "127.0.0.1".into(),
+                port: 9090,
+                model: Some("muse-glimmer".into()),
+                max_context: Some(8_192),
+                api_key: Some(secret.into()),
+                working_dir: None,
+            },
+        )
+        .expect("pi ok")
+        .expect("pi config");
+        let pi_text = String::from_utf8(pi.files[0].1.clone()).expect("utf8");
+        let pi_json: serde_json::Value = serde_json::from_str(&pi_text).expect("json");
+        assert!(!pi_text.contains(secret));
+        assert_eq!(
+            pi_json["providers"]["basalt"]["baseUrl"],
+            "http://127.0.0.1:9090/v1"
+        );
+        assert_eq!(pi_json["providers"]["basalt"]["apiKey"], "OPENAI_API_KEY");
+        assert_eq!(
+            pi_json["providers"]["basalt"]["models"][0]["contextWindow"],
+            8_192
+        );
+        assert_eq!(
+            pi_json["providers"]["basalt"]["models"][0]["maxTokens"],
+            8_192
+        );
+        assert_eq!(pi.extra_args[0], "--agent-dir");
+        assert_eq!(pi.extra_args[2], "--provider");
+        assert_eq!(pi.extra_args[3], "basalt");
+        assert_eq!(pi.extra_args[4], "--model");
+        assert_eq!(pi.extra_args[5], "muse-glimmer");
+
+        let qwen = build_launch_plan(&LaunchAgentRequest {
+            agent_id: "qwen".into(),
+            host: "127.0.0.1".into(),
+            port: 8080,
+            model: Some("swift-qwen4".into()),
+            max_context: None,
+            api_key: Some(secret.into()),
+            working_dir: None,
+        })
+        .expect("qwen plan");
+        assert_eq!(
+            qwen.args,
+            vec![
+                "--openai-base-url",
+                "http://127.0.0.1:8080/v1",
+                "-m",
+                "swift-qwen4",
+                "--auth-type",
+                "openai"
+            ]
+        );
     }
 }

@@ -21,12 +21,12 @@ describe("App (Fase 3)", () => {
     render(<App />);
     expect(screen.getByText("Basalt Desktop")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Configurador" })).toBeInTheDocument();
-    expect(screen.getByText("basalt_config.json")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Comando CLI" })).toBeInTheDocument();
     expect(screen.getByText("Lanzar")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Chat" }));
     expect(
-      await screen.findByText("Chat con el modelo cargado", {}, { timeout: 5000 }),
+      await screen.findByRole("textbox", { name: "Mensaje para el modelo" }, { timeout: 5000 }),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Modelos HF" }));
@@ -41,19 +41,21 @@ describe("App (Fase 3)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Perfiles" }));
     expect(
-      await screen.findByText("Guardar configuración actual como perfil", {}, { timeout: 5000 }),
+      await screen.findByRole("button", { name: "Nuevo perfil" }, { timeout: 5000 }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Entorno y Doctor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Monitor y Entorno" }));
+    expect(
+      await screen.findByText("Rendimiento en tiempo real (tok/s)", {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText("Consola de logs en vivo", {}, { timeout: 5000 })).length,
+    ).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole("tab", { name: "Entorno y Doctor" }));
     expect(
       await screen.findByText("Rutas del entorno local", {}, { timeout: 5000 }),
     ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Monitor y Logs" }));
-    expect(
-      await screen.findByText("Consola de logs en vivo", {}, { timeout: 5000 }),
-    ).toBeInTheDocument();
-  });
+  }, 15000);
 
   it("muestra el botón de actualización en la cabecera cuando hay nueva release de Basalt", () => {
     useBasaltStore.setState({
@@ -77,9 +79,10 @@ describe("App (Fase 3)", () => {
     expect(screen.getByRole("button", { name: "Actualizar v0.11.0" })).toBeInTheDocument();
   });
 
-  it("permite cambiar el idioma de la interfaz en tiempo real", async () => {
+  it("permite cambiar el idioma de la interfaz en tiempo real desde Ajustes", async () => {
     render(<App />);
-    const selector = screen.getByLabelText("Idioma");
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    const selector = await screen.findByLabelText("Idioma");
     fireEvent.change(selector, { target: { value: "en" } });
     expect(await screen.findByRole("heading", { name: "Configurator" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Launch" })).toBeInTheDocument();
