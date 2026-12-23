@@ -4,6 +4,27 @@ Todos los cambios notables de **Basalt Desktop** se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.5.0] - 2026-12-23
+
+### Añadido
+
+- **Búsqueda universal en Hugging Face y convertidor a `.basalt` (`tools/convert/convert.py`):**
+  - El buscador de *Modelos HF* busca ahora **cualquier** modelo (con filtro opcional `.basalt` desactivado por defecto) e inspecciona archivos `.basalt`, `.gguf` y checkpoints `safetensors` (`list_hf_repo_files`).
+  - Nuevo módulo Rust `converter.rs` y panel `ConvertPanel.tsx` (`detect_convert_tool`, `convert_to_basalt`, `cancel_conversion`, `download_hf_source_file` — **51 comandos IPC** en total) que descargan fuentes (selector de cuantización `.gguf` + `mmproj` y shards, o checkpoint completo) y ejecutan `tools/convert/convert.py` del propio Basalt con salida en vivo y cancelación.
+- **Pre-validación `.basalt` antes de lanzar (`validate_config_models_exist`):** evita arrancar `basalt serve` con rutas faltantes o placeholders (`models/model.basalt`) y muestra aviso visual en `ModelsTab`.
+- **Solución reactiva de 1 clic para OOM / `--max-context`:** detecta errores `--max-context N needs X MiB, Y MiB available` en los logs de *Monitor y Entorno* con acciones para bajar el contexto al siguiente escalón (`262K → 128K → 64K → ...`) o desactivar `vision` y reintentar.
+- **`pythonPath` por perfil + caché de `--list-flags` por binario (`flagsByExecutable`):** cada perfil recuerda su ejecutable y su `.venv` sin perder flags cacheadas al alternar entre builds.
+- **Chat Vision, multi-sesión, exportación y memoización:** adjuntar imágenes (`image_url` data URL para modelos `vision: dynamic`), varias conversaciones persistentes (`basalt-desktop-chat-v2` con migración desde `v1`), exportación Markdown/JSON y `memo()` en tarjetas de respuesta.
+- **Agentes mejorados:** botón **Ver JSON** inline (desde `configPreview` sin secretos), **Abrir carpeta** (`plugin:opener|reveal_item_in_dir`) y `workingDir` recordado por agente.
+- **`ThroughputChart` comparativo y exportable:** cada muestra guarda el modelo activo (`model`), con filtro desplegable por modelo cuando hay varios y exportación **CSV/JSON**.
+- **Paleta rápida `Ctrl+K` (`CommandPalette.tsx`):** navegación instantánea a secciones, perfiles favoritos, **Ajustes**, **`basalt doctor`** y controles del servidor.
+- **Preferencias de apariencia:** tema **Oscuro / Claro** y densidad **Normal / Compacta** en **Ajustes**.
+- **Modularización:** `SetupWizardSteps.tsx` dividido en submódulos bajo `src/features/setup/steps/`.
+
+### Cambiado
+
+- **CI/CD migrado a Node 24 y autopublicación:** actualizados `actions/checkout@v6`, `actions/setup-node@v6` y `softprops/action-gh-release@v3` en `ci.yml` y `release.yml`; añadido paso final `gh release edit "$TAG" --draft=false --latest` para publicar automáticamente cuando todos los instaladores y `SHA256SUMS.txt` terminen en verde.
+
 ## [0.4.1] - 2026-12-23
 
 ### Añadido

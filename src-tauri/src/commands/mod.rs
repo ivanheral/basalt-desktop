@@ -10,8 +10,11 @@ use tauri::{AppHandle, State};
 use crate::agents_manager::{self, DetectedAgent, LaunchAgentRequest, LaunchAgentResult};
 use crate::chat_manager::{ChatManager, ChatMetrics, ChatStreamRequest};
 use crate::config_manager::{detect_environment as detect_env_impl, write_atomic, ConfigManager};
+use crate::converter::{self, ConvertManager, ConvertRequest, ConvertToolInfo};
 use crate::healthcheck;
-use crate::hf_manager::{self, HfBasaltFile, HfDownloadProgress, HfManager, HfRepoSummary};
+use crate::hf_manager::{
+    self, HfBasaltFile, HfDownloadProgress, HfManager, HfRepoFiles, HfRepoSummary,
+};
 use crate::models::{
     AppSettings, DesktopUpdateInfo, DetectedEnvironment, DoctorReport, HealthStatus,
     LoadedModelsSnapshot, LogEntry, ModelFileInfo, ProbeResult, ProfileRecord, ServerSnapshot,
@@ -403,8 +406,15 @@ pub async fn search_hf_repos(
     hf: State<'_, HfManager>,
     query: String,
     token: Option<String>,
+    basalt_only: Option<bool>,
 ) -> Result<Vec<HfRepoSummary>, String> {
-    hf_manager::search_repos(hf.client(), &query, token.as_deref()).await
+    hf_manager::search_repos(
+        hf.client(),
+        &query,
+        token.as_deref(),
+        basalt_only.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -416,6 +426,52 @@ pub async fn list_hf_basalt_files(
 ) -> Result<Vec<HfBasaltFile>, String> {
     hf_manager::list_basalt_files(hf.client(), &repo_id, dest_dir.as_deref(), token.as_deref())
         .await
+}
+
+#[tauri::command]
+pub async fn list_hf_repo_files(
+    hf: State<'_, HfManager>,
+    repo_id: String,
+    dest_dir: Option<String>,
+    token: Option<String>,
+) -> Result<HfRepoFiles, String> {
+    hf_manager::list_repo_files(hf.client(), &repo_id, dest_dir.as_deref(), token.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn download_hf_source_file(
+    app: AppHandle,
+    hf: State<'_, HfManager>,
+    repo_id: String,
+    file_path: String,
+    dest_dir: String,
+    token: Option<String>,
+    expected_sha256: Option<String>,
+) -> Result<HfDownloadProgress, String> {
+    hf.download_source_file(app, repo_id, file_path, dest_dir, token, expected_sha256)
+        .await
+}
+
+#[tauri::command]
+pub fn detect_convert_tool(
+    basalt_executable: String,
+    python_path: Option<String>,
+) -> ConvertToolInfo {
+    converter::inspect_convert_tool(&basalt_executable, python_path.as_deref())
+}
+
+#[tauri::command]
+pub async fn convert_to_basalt(
+    app: AppHandle,
+    conv: State<'_, ConvertManager>,
+    request: ConvertRequest,
+) -> Result<String, String> {
+    conv.run_conversion(app, request).await
+}
+
+#[tauri::command]
+pub async fn cancel_conversion(conv: State<'_, ConvertManager>) -> Result<bool, String> {
+    Ok(conv.cancel().await)
 }
 
 #[tauri::command]

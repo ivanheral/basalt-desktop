@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   extractUnknownArguments,
+  extractVramOomContextError,
   findMatchingProfileForModel,
   getUnsupportedConfigFlags,
   removeFlagFromCliArgs,
   removeFlagFromConfig,
+  stepDownContext,
 } from "./modelSwitch";
 import type { BasaltConfigV2, LogEntry, ProfileRecord } from "@/types/config";
 
@@ -83,5 +85,26 @@ describe("modelSwitch", () => {
     ];
     expect(findMatchingProfileForModel(profiles, "c:/other/muse-glimmer.basalt")?.id).toBe("muse");
     expect(findMatchingProfileForModel(profiles, "c:/models/other.basalt")).toBeNull();
+  });
+
+  it("detecta errores de VRAM/contexto en logs y calcula el escalón inferior", () => {
+    const logs: LogEntry[] = [
+      { id: 1, timestampMs: 1, stream: "system", level: "info", message: "Lanzando (PID 16808): basalt.exe" },
+      {
+        id: 2,
+        timestampMs: 2,
+        stream: "stderr",
+        level: "error",
+        message: "[server] error: muse-glimmer did not load: --max-context 262144 needs 2504 MiB, 2375 MiB available; lower --max-context",
+      },
+    ];
+    expect(extractVramOomContextError(logs)).toEqual({
+      context: 262144,
+      neededMib: 2504,
+      availableMib: 2375,
+    });
+    expect(stepDownContext(262144)).toBe(131072);
+    expect(stepDownContext(131072)).toBe(65536);
+    expect(stepDownContext(8192)).toBeNull();
   });
 });

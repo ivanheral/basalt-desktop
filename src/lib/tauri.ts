@@ -11,6 +11,9 @@ import type {
   ChatMetrics,
   ChatStreamEvent,
   ChatStreamRequest,
+  ConvertEvent,
+  ConvertRequest,
+  ConvertToolInfo,
   DesktopUpdateInfo,
   DetectedAgent,
   DetectedEnvironment,
@@ -18,6 +21,7 @@ import type {
   HealthStatus,
   HfBasaltFile,
   HfDownloadProgress,
+  HfRepoFiles,
   HfRepoSummary,
   LaunchAgentRequest,
   LaunchAgentResult,
@@ -130,10 +134,20 @@ export const api = {
       configPath: params.configPath,
       pythonPath: params.pythonPath ?? null,
     }),
-  searchHfRepos: (query: string, token?: string) =>
-    call<HfRepoSummary[]>("search_hf_repos", { query, token: token || null }),
+  searchHfRepos: (query: string, token?: string, basaltOnly = false) =>
+    call<HfRepoSummary[]>("search_hf_repos", {
+      query,
+      token: token || null,
+      basaltOnly,
+    }),
   listHfBasaltFiles: (repoId: string, destDir?: string, token?: string) =>
     call<HfBasaltFile[]>("list_hf_basalt_files", {
+      repoId,
+      destDir: destDir || null,
+      token: token || null,
+    }),
+  listHfRepoFiles: (repoId: string, destDir?: string, token?: string) =>
+    call<HfRepoFiles>("list_hf_repo_files", {
       repoId,
       destDir: destDir || null,
       token: token || null,
@@ -152,6 +166,28 @@ export const api = {
       token: params.token || null,
       expectedSha256: params.expectedSha256 || null,
     }),
+  downloadHfSourceFile: (params: {
+    repoId: string;
+    filePath: string;
+    destDir: string;
+    token?: string;
+    expectedSha256?: string | null;
+  }) =>
+    call<HfDownloadProgress>("download_hf_source_file", {
+      repoId: params.repoId,
+      filePath: params.filePath,
+      destDir: params.destDir,
+      token: params.token || null,
+      expectedSha256: params.expectedSha256 || null,
+    }),
+  detectConvertTool: (basaltExecutable: string, pythonPath?: string) =>
+    call<ConvertToolInfo>("detect_convert_tool", {
+      basaltExecutable,
+      pythonPath: pythonPath || null,
+    }),
+  convertToBasalt: (request: ConvertRequest) =>
+    call<string>("convert_to_basalt", { request }),
+  cancelConversion: () => call<boolean>("cancel_conversion"),
   cancelHfDownload: (downloadId: string) =>
     call<boolean>("cancel_hf_download", { downloadId }),
   detectAgents: () => call<DetectedAgent[]>("detect_agents"),
@@ -181,6 +217,15 @@ export const api = {
   setAppLanguage: (language: string) =>
     call<void>("set_app_language", { language }),
 };
+
+export async function listenConvertEvents(
+  handler: (event: ConvertEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<ConvertEvent>("basalt://convert-event", (event) =>
+    handler(event.payload),
+  );
+}
 
 export async function listenUpdateProgressEvents(
   handler: (progress: BasaltUpdateProgress) => void,
@@ -266,6 +311,11 @@ export async function openExternalUrl(url: string): Promise<void> {
   } else {
     window.open(url, "_blank", "noopener,noreferrer");
   }
+}
+
+export async function revealPathInFolder(targetPath: string): Promise<void> {
+  if (!isTauriRuntime() || !targetPath.trim()) return;
+  await invoke("plugin:opener|reveal_item_in_dir", { paths: [targetPath] });
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

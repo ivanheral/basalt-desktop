@@ -22,6 +22,8 @@ const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 pub struct ChatMessageInput {
     pub role: String,
     pub content: String,
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 
 /// Petición de chat en streaming desde el frontend.
@@ -167,7 +169,28 @@ fn build_request_body(req: &ChatStreamRequest) -> Value {
     let messages: Vec<Value> = req
         .messages
         .iter()
-        .map(|m| json!({ "role": m.role, "content": m.content }))
+        .map(|m| {
+            let valid_images: Vec<&String> = m
+                .images
+                .iter()
+                .filter(|u| u.starts_with("data:image/"))
+                .collect();
+            if valid_images.is_empty() {
+                json!({ "role": m.role, "content": m.content })
+            } else {
+                let mut parts = Vec::with_capacity(valid_images.len() + 1);
+                if !m.content.is_empty() {
+                    parts.push(json!({ "type": "text", "text": m.content }));
+                }
+                for url in valid_images {
+                    parts.push(json!({
+                        "type": "image_url",
+                        "image_url": { "url": url }
+                    }));
+                }
+                json!({ "role": m.role, "content": parts })
+            }
+        })
         .collect();
 
     let mut body = serde_json::Map::new();

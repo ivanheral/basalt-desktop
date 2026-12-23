@@ -389,6 +389,28 @@ export interface TranslationDict {
     favoritesLabel: string;
     sidebarCollapse: string;
     sidebarExpand: string;
+    chatNewConv: string;
+    chatDeleteConv: string;
+    chatAttachImage: string;
+    chatExportMd: string;
+    chatExportJson: string;
+    agentsViewJson: string;
+    agentsOpenFolder: string;
+    chartFilterModelAll: string;
+    chartExportCsv: string;
+    chartExportJson: string;
+    oomTitle: string;
+    oomLowerBtn: string;
+    oomDisableVisionBtn: string;
+    modelsMissingWarn: string;
+    cmdPalettePlaceholder: string;
+    cmdPaletteEmpty: string;
+    cmdPaletteBtn: string;
+    appearanceTitle: string;
+    themeDark: string;
+    themeLight: string;
+    densityNormal: string;
+    densityCompact: string;
   };
 }
 
@@ -769,6 +791,28 @@ const es: TranslationDict = {
     favoritesLabel: "Favoritos",
     sidebarCollapse: "Contraer barra lateral",
     sidebarExpand: "Expandir barra lateral",
+    chatNewConv: "Nueva conversación",
+    chatDeleteConv: "Eliminar conversación",
+    chatAttachImage: "Adjuntar imagen",
+    chatExportMd: "Exportar Markdown",
+    chatExportJson: "Exportar JSON",
+    agentsViewJson: "Ver JSON",
+    agentsOpenFolder: "Abrir carpeta",
+    chartFilterModelAll: "Todos los modelos",
+    chartExportCsv: "CSV",
+    chartExportJson: "JSON",
+    oomTitle: "Sin VRAM suficiente para este contexto",
+    oomLowerBtn: "Bajar contexto a",
+    oomDisableVisionBtn: "Quitar visión y reintentar",
+    modelsMissingWarn: "Esta ruta parece una plantilla o no existe entre tus modelos detectados.",
+    cmdPalettePlaceholder: "Ir a sección, perfil favorito o acción…",
+    cmdPaletteEmpty: "Sin coincidencias.",
+    cmdPaletteBtn: "Buscar (Ctrl+K)",
+    appearanceTitle: "Apariencia",
+    themeDark: "Oscuro",
+    themeLight: "Claro",
+    densityNormal: "Normal",
+    densityCompact: "Compacta",
   },
 };
 

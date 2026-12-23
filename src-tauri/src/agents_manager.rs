@@ -45,6 +45,7 @@ pub struct LaunchAgentResult {
     pub endpoint: String,
     pub command_preview: String,
     pub config_path: Option<String>,
+    pub config_preview: Option<String>,
 }
 
 struct AgentSpec {
@@ -399,16 +400,24 @@ pub fn launch_agent_in_terminal(
     let exe_str = executable.to_string_lossy().into_owned();
 
     let mut plan = build_launch_plan(req)?;
-    let config_path = if let Some(prepared) = build_agent_config_files(runtime_dir, req)? {
-        for (path, bytes) in prepared.files {
-            write_atomic(&path, &bytes)?;
-        }
-        plan.env.extend(prepared.extra_env);
-        plan.args.extend(prepared.extra_args);
-        Some(prepared.primary_path.to_string_lossy().into_owned())
-    } else {
-        None
-    };
+    let (config_path, config_preview) =
+        if let Some(prepared) = build_agent_config_files(runtime_dir, req)? {
+            let mut preview_text = None;
+            for (path, bytes) in &prepared.files {
+                write_atomic(path, bytes)?;
+                if preview_text.is_none() {
+                    preview_text = String::from_utf8(bytes.clone()).ok();
+                }
+            }
+            plan.env.extend(prepared.extra_env);
+            plan.args.extend(prepared.extra_args);
+            (
+                Some(prepared.primary_path.to_string_lossy().into_owned()),
+                preview_text,
+            )
+        } else {
+            (None, None)
+        };
 
     let working_dir = req
         .working_dir
@@ -438,6 +447,7 @@ pub fn launch_agent_in_terminal(
         endpoint: plan.endpoint,
         command_preview,
         config_path,
+        config_preview,
     })
 }
 

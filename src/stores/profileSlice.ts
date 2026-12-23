@@ -38,6 +38,12 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         profile.executable && profile.executable.trim()
           ? profile.executable.trim()
           : prevSettings.basaltExecutable;
+      const nextPython =
+        profile.pythonPath && profile.pythonPath.trim()
+          ? profile.pythonPath.trim()
+          : prevSettings.pythonPath;
+      const cacheKey = nextExecutable.toLowerCase();
+      const cachedFlags = get().flagsByExecutable[cacheKey];
       const running = get().serverSnapshot.pid !== null;
       set({
         config: profile.config,
@@ -50,14 +56,16 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         configDirty: false,
         needsRestart: running,
         preferredModel: "",
+        supportedFlags: cachedFlags ?? get().supportedFlags,
         settings: {
           ...prevSettings,
           basaltExecutable: nextExecutable,
+          pythonPath: nextPython,
           lastConfigPath: "",
           activeProfileId: profile.id,
         },
       });
-      if (isTauriRuntime() && nextExecutable && nextExecutable !== prevSettings.basaltExecutable) {
+      if (isTauriRuntime() && nextExecutable && !cachedFlags) {
         void get().fetchSupportedFlags(true);
       }
     },
@@ -73,6 +81,7 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
           description,
           favorite,
           executable: settings.basaltExecutable || null,
+          pythonPath: settings.pythonPath || null,
           createdAtMs: Date.now(),
           updatedAtMs: Date.now(),
           config,
@@ -118,6 +127,7 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         await api.saveProfile({
           ...active,
           executable: settings.basaltExecutable || active.executable || null,
+          pythonPath: settings.pythonPath || active.pythonPath || null,
           config,
           extraArgs: args,
           updatedAtMs: Date.now(),

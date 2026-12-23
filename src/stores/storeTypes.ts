@@ -197,15 +197,18 @@ export interface ServerSlice {
   probeResult: ProbeResult | null;
   probeRunning: boolean;
   supportedFlags: string[];
+  flagsByExecutable: Record<string, string[]>;
   hfDownloads: Record<string, HfDownloadProgress>;
   busyAction: string | null;
   toast: ToastMessage | null;
   toasts: ToastMessage[];
   settingsOpen: boolean;
+  commandPaletteOpen: boolean;
   preferredModel: string;
 
   setActiveSection: (section: AppSection) => void;
   setSettingsOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
   setPreferredModel: (model: string) => void;
   notify: (kind: ToastMessage["kind"], text: string) => void;
   dismissToast: (id?: number) => void;
@@ -236,6 +239,7 @@ export interface ServerSlice {
   runProbe: (applyWorkers?: boolean) => Promise<void>;
   fetchSupportedFlags: (silent?: boolean) => Promise<void>;
   removeFlagsAndRestart: (flags: string[]) => Promise<void>;
+  lowerContextAndRestart: (nextContext: number, disableVision?: boolean) => Promise<void>;
   runConfigCheck: () => Promise<void>;
 }
 

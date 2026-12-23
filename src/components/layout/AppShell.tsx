@@ -12,6 +12,7 @@ import {
   PanelLeftOpen,
   Play,
   RotateCw,
+  Search,
   Settings,
   SlidersHorizontal,
   Square,
@@ -45,6 +46,7 @@ export function AppShell({ children }: AppShellProps) {
   const activeSection = useBasaltStore((s) => s.activeSection);
   const setActiveSection = useBasaltStore((s) => s.setActiveSection);
   const setSettingsOpen = useBasaltStore((s) => s.setSettingsOpen);
+  const setCommandPaletteOpen = useBasaltStore((s) => s.setCommandPaletteOpen);
   const snapshot = useBasaltStore((s) => s.serverSnapshot);
   const health = useBasaltStore((s) => s.health);
   const loadedModels = useBasaltStore((s) => s.loadedModels);
@@ -384,6 +386,16 @@ export function AppShell({ children }: AppShellProps) {
                 </Button>
               </div>
             )}
+
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t.extra.cmdPaletteBtn}
+              title={t.extra.cmdPaletteBtn}
+              onClick={() => setCommandPaletteOpen(true)}
+            >
+              <Search className="h-4 w-4" />
+            </Button>
 
             <Button
               size="icon"

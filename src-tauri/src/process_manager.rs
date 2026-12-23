@@ -154,12 +154,17 @@ impl ProcessManager {
         };
 
         if let Some(ref cfg_json) = options.config_json {
+            validate_config_models_exist(cfg_json, &config_path)?;
             config_manager.write_config_file(&config_path, cfg_json)?;
         } else if !config_path.is_file() {
             return Err(format!(
                 "el archivo de configuración '{}' no existe",
                 config_path.display()
             ));
+        } else if let Ok(raw_cfg) = std::fs::read_to_string(&config_path) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_cfg) {
+                validate_config_models_exist(&parsed, &config_path)?;
+            }
         }
 
         let extra_args = merge_extra_args(&options.extra_args, options.extra_args_raw.as_deref())?;
@@ -517,6 +522,40 @@ async fn monitor_child_exit(
     if let Some(msg) = message {
         pm.push_log(&app, LogStream::System, log_level, msg).await;
     }
+}
+
+/// Verifica antes de lanzar `basalt serve` que cada ruta `model` en `basalt_config.json`
+/// exista en disco (resuelve rutas relativas respecto al directorio del archivo de configuración).
+pub fn validate_config_models_exist(config: &Value, config_path: &Path) -> Result<(), String> {
+    let Some(models) = config.get("models").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let base_dir = config_path.parent().unwrap_or_else(|| Path::new("."));
+    for (idx, entry) in models.iter().enumerate() {
+        let Some(raw_model) = entry.get("model").and_then(Value::as_str) else {
+            continue;
+        };
+        let trimmed = raw_model.trim();
+        if trimmed.is_empty() {
+            return Err(format!(
+                "modelo #{}: la clave 'model' está vacía en basalt_config.json",
+                idx + 1
+            ));
+        }
+        let candidate = Path::new(trimmed);
+        let resolved = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            base_dir.join(candidate)
+        };
+        if !resolved.is_file() {
+            return Err(format!(
+                "archivo .basalt no encontrado: {} (elige un modelo válido antes de lanzar)",
+                resolved.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Resuelve el intérprete Python más adecuado para un ejecutable Basalt.

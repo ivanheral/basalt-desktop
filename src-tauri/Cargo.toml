@@ -1,6 +1,6 @@
 [package]
 name = "basalt-desktop"
-version = "0.4.1"
+version = "0.5.0"
 description = "Aplicación de escritorio multiplataforma para el motor de inferencia local Basalt"
 authors = ["Basalt Desktop Contributors"]
 license = "MIT"

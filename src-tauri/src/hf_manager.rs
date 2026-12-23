@@ -157,6 +157,91 @@ impl HfManager {
         self.active.lock().await.remove(&download_id);
         result
     }
+    /// Descarga un archivo fuente de un repo HF (`.gguf`, `.safetensors`, `.json`, `.txt`, `.model`)
+    /// preservando subrutas dentro de `dest_dir` para poder convertirlo con `tools/convert/convert.py`.
+    pub async fn download_source_file(
+        &self,
+        app: AppHandle,
+        repo_id_raw: String,
+        file_path_raw: String,
+        dest_dir_raw: String,
+        token: Option<String>,
+        expected_sha256: Option<String>,
+    ) -> Result<HfDownloadProgress, String> {
+        let repo_id = normalize_repo_id(&repo_id_raw)?;
+        let file_path = validate_repo_file_path(&file_path_raw)?;
+        let lower = file_path.to_lowercase();
+        let allowed = [
+            ".gguf",
+            ".safetensors",
+            ".json",
+            ".txt",
+            ".model",
+            ".tiktoken",
+        ]
+        .iter()
+        .any(|ext| lower.ends_with(ext));
+        if !allowed {
+            return Err(format!(
+                "extensión no permitida para conversión: '{file_path}'"
+            ));
+        }
+
+        let dest_dir = PathBuf::from(dest_dir_raw.trim());
+        if dest_dir_raw.trim().is_empty() {
+            return Err("debes seleccionar una carpeta de destino".to_string());
+        }
+        let final_path = dest_dir.join(file_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if let Some(parent) = final_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| format!("no se pudo crear '{}': {e}", parent.display()))?;
+        }
+        let file_name = final_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| "nombre de archivo inválido".to_string())?
+            .to_string();
+        let part_path = PathBuf::from(format!("{}.part", final_path.display()));
+        let download_id = format!("src::{repo_id}::{file_path}");
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+
+        {
+            let mut guard = self.active.lock().await;
+            if guard.contains_key(&download_id) {
+                return Err(format!("ya hay una descarga en curso para '{file_name}'"));
+            }
+            guard.insert(download_id.clone(), Arc::clone(&cancel_flag));
+        }
+
+        let result = run_streaming_download(
+            &self.client,
+            &app,
+            &download_id,
+            &repo_id,
+            &file_path,
+            &file_name,
+            &final_path,
+            &part_path,
+            token.as_deref(),
+            expected_sha256.as_deref(),
+            &cancel_flag,
+        )
+        .await;
+
+        self.active.lock().await.remove(&download_id);
+        result
+    }
+}
+
+/// Archivo convertible detectado en un repositorio Hugging Face (`.gguf`, `.safetensors`, config).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HfRepoFiles {
+    pub repo_id: String,
+    pub repo_kind: String, // "basalt" | "gguf" | "checkpoint" | "mixed" | "unknown"
+    pub basalt_files: Vec<HfBasaltFile>,
+    pub convertible_files: Vec<HfBasaltFile>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -398,19 +483,20 @@ async fn hf_get_json<T: serde::de::DeserializeOwned>(
         .map_err(|e| format!("respuesta inesperada de Hugging Face: {e}"))
 }
 
-/// Busca repositorios en Hugging Face relacionados con `basalt`.
+/// Busca repositorios en Hugging Face (cualquier modelo por defecto, o solo `basalt`).
 pub async fn search_repos(
     client: &Client,
     query: &str,
     token: Option<&str>,
+    basalt_only: bool,
 ) -> Result<Vec<HfRepoSummary>, String> {
     let trimmed = query.trim();
     let effective_query = if trimmed.is_empty() {
         "basalt".to_string()
-    } else if trimmed.to_lowercase().contains("basalt") {
-        trimmed.to_string()
-    } else {
+    } else if basalt_only && !trimmed.to_lowercase().contains("basalt") {
         format!("{trimmed} basalt")
+    } else {
+        trimmed.to_string()
     };
 
     let raw: Vec<RawHfModelSearch> = hf_get_json(
@@ -458,13 +544,13 @@ struct RawHfLfs {
     oid: Option<String>,
 }
 
-/// Lista todos los archivos `.basalt` disponibles en un repositorio Hugging Face.
-pub async fn list_basalt_files(
+/// Lista archivos `.basalt` y también fuentes convertibles (`.gguf`, `.safetensors`, config) de un repo HF.
+pub async fn list_repo_files(
     client: &Client,
     repo_id_raw: &str,
     dest_dir: Option<&str>,
     token: Option<&str>,
-) -> Result<Vec<HfBasaltFile>, String> {
+) -> Result<HfRepoFiles, String> {
     let repo_id = normalize_repo_id(repo_id_raw)?;
     let url = format!("https://huggingface.co/api/models/{repo_id}/tree/main?recursive=true");
     let entries: Vec<RawHfTreeEntry> = hf_get_json(
@@ -481,9 +567,28 @@ pub async fn list_basalt_files(
         .filter(|s| !s.is_empty())
         .map(Path::new);
 
-    let mut files = Vec::new();
+    let mut basalt_files = Vec::new();
+    let mut convertible_files = Vec::new();
+    let mut has_gguf = false;
+    let mut has_safetensors = false;
+
     for entry in entries {
-        if entry.entry_type != "file" || !entry.path.to_lowercase().ends_with(".basalt") {
+        if entry.entry_type != "file" {
+            continue;
+        }
+        let lower = entry.path.to_lowercase();
+        let is_basalt = lower.ends_with(".basalt");
+        let is_gguf = lower.ends_with(".gguf");
+        let is_st = lower.ends_with(".safetensors");
+        let is_meta = lower.ends_with(".json")
+            || lower.ends_with(".model")
+            || lower.ends_with(".tiktoken")
+            || lower.ends_with("tokenizer.txt")
+            || Path::new(&entry.path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("license"));
+        if !is_basalt && !is_gguf && !is_st && !is_meta {
             continue;
         }
         let Some(file_name) = Path::new(&entry.path).file_name().and_then(|s| s.to_str()) else {
@@ -496,20 +601,24 @@ pub async fn list_basalt_files(
             .map(|o| o.trim().trim_start_matches("sha256:").to_ascii_lowercase())
             .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
         let size_bytes = entry.lfs.and_then(|l| l.size).or(entry.size);
-        let (already_installed, partial_bytes) = if let Some(d) = dest_path {
-            let installed = tokio::fs::metadata(d.join(file_name))
-                .await
-                .is_ok_and(|m| m.is_file());
-            let partial = tokio::fs::metadata(d.join(format!("{file_name}.part")))
-                .await
-                .map(|m| m.len())
-                .unwrap_or(0);
-            (installed, partial)
+        let (already_installed, partial_bytes) = if is_basalt {
+            if let Some(d) = dest_path {
+                let installed = tokio::fs::metadata(d.join(file_name))
+                    .await
+                    .is_ok_and(|m| m.is_file());
+                let partial = tokio::fs::metadata(d.join(format!("{file_name}.part")))
+                    .await
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                (installed, partial)
+            } else {
+                (false, 0)
+            }
         } else {
             (false, 0)
         };
 
-        files.push(HfBasaltFile {
+        let item = HfBasaltFile {
             repo_id: repo_id.clone(),
             download_url: build_hf_download_url(&repo_id, &entry.path),
             file_name: file_name.to_string(),
@@ -518,10 +627,58 @@ pub async fn list_basalt_files(
             already_installed,
             partial_bytes,
             sha256,
-        });
+        };
+        if is_basalt {
+            basalt_files.push(item);
+        } else {
+            if is_gguf {
+                has_gguf = true;
+            }
+            if is_st {
+                has_safetensors = true;
+            }
+            convertible_files.push(item);
+        }
     }
-    files.sort_by_key(|f| f.file_name.to_lowercase());
-    Ok(files)
+
+    basalt_files.sort_by_key(|f| f.file_name.to_lowercase());
+    convertible_files.sort_by_key(|f| f.path.to_lowercase());
+
+    let repo_kind = if !basalt_files.is_empty() && (has_gguf || has_safetensors) {
+        "mixed"
+    } else if !basalt_files.is_empty() {
+        "basalt"
+    } else if has_gguf {
+        "gguf"
+    } else if has_safetensors {
+        "checkpoint"
+    } else {
+        "unknown"
+    }
+    .to_string();
+
+    if !has_gguf && !has_safetensors {
+        convertible_files.clear();
+    }
+
+    Ok(HfRepoFiles {
+        repo_id,
+        repo_kind,
+        basalt_files,
+        convertible_files,
+    })
+}
+
+/// Lista todos los archivos `.basalt` disponibles en un repositorio Hugging Face.
+pub async fn list_basalt_files(
+    client: &Client,
+    repo_id_raw: &str,
+    dest_dir: Option<&str>,
+    token: Option<&str>,
+) -> Result<Vec<HfBasaltFile>, String> {
+    Ok(list_repo_files(client, repo_id_raw, dest_dir, token)
+        .await?
+        .basalt_files)
 }
 
 fn replace_file_atomic(src: &Path, dst: &Path) -> Result<(), String> {
@@ -603,10 +760,9 @@ pub fn validate_repo_file_path(path: &str) -> Result<String, String> {
     if cleaned.is_empty() {
         return Err("ruta de archivo vacía".to_string());
     }
-    if cleaned
-        .split('/')
-        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
-    {
+    if cleaned.split('/').any(|seg| {
+        seg.is_empty() || seg == "." || seg == ".." || (cfg!(windows) && seg.contains(':'))
+    }) {
         return Err("ruta de archivo remota inválida".to_string());
     }
     Ok(cleaned.to_string())

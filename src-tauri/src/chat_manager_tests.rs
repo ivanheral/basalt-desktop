@@ -57,6 +57,7 @@ fn build_request_body_includes_stream_options_and_optional_params() {
         messages: vec![ChatMessageInput {
             role: "user".into(),
             content: "Hola".into(),
+            images: Vec::new(),
         }],
         temperature: Some(0.6),
         top_p: None,
@@ -70,4 +71,23 @@ fn build_request_body_includes_stream_options_and_optional_params() {
     assert_eq!(body["max_tokens"], 1024);
     assert_eq!(body["reasoning_effort"], "medium");
     assert!(body.get("top_p").is_none());
+
+    let vision_req = ChatStreamRequest {
+        messages: vec![ChatMessageInput {
+            role: "user".into(),
+            content: "Describe esta imagen".into(),
+            images: vec!["data:image/png;base64,iVBORw0KGgo=".into()],
+        }],
+        ..req
+    };
+    let vision_body = build_request_body(&vision_req);
+    assert_eq!(vision_body["messages"][0]["content"][0]["type"], "text");
+    assert_eq!(
+        vision_body["messages"][0]["content"][1]["type"],
+        "image_url"
+    );
+    assert_eq!(
+        vision_body["messages"][0]["content"][1]["image_url"]["url"],
+        "data:image/png;base64,iVBORw0KGgo="
+    );
 }

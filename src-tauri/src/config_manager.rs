@@ -210,6 +210,7 @@ impl ConfigManager {
             description: source.description,
             favorite: false,
             executable: source.executable,
+            python_path: source.python_path,
             created_at_ms: now,
             updated_at_ms: now,
             config: source.config,
@@ -283,6 +284,7 @@ impl ConfigManager {
                 description: format!("Importado desde {}", path.display()),
                 favorite: false,
                 executable: None,
+                python_path: None,
                 created_at_ms: now,
                 updated_at_ms: now,
                 config: value,
@@ -753,6 +755,7 @@ fn default_profiles() -> Vec<ProfileRecord> {
                 .to_string(),
             favorite: false,
             executable: None,
+            python_path: None,
             created_at_ms: now,
             updated_at_ms: now,
             config: json!({
@@ -790,6 +793,7 @@ fn default_profiles() -> Vec<ProfileRecord> {
                 .to_string(),
             favorite: false,
             executable: None,
+            python_path: None,
             created_at_ms: now,
             updated_at_ms: now,
             config: json!({
@@ -825,6 +829,7 @@ fn default_profiles() -> Vec<ProfileRecord> {
                 .to_string(),
             favorite: false,
             executable: None,
+            python_path: None,
             created_at_ms: now,
             updated_at_ms: now,
             config: json!({

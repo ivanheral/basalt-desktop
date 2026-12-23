@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect } from "react";
 import { AppShell } from "@/components/layout/AppShell";
+import { CommandPalette } from "@/components/layout/CommandPalette";
 import { SettingsModal } from "@/components/layout/SettingsModal";
 import { ConfiguratorView } from "@/features/configurator/ConfiguratorView";
+import { applyAppearance, readAppearance } from "@/lib/appearance";
 import {
   listenChatEvents,
   listenHfProgressEvents,
@@ -47,10 +49,12 @@ export default function App() {
   const activeSection = useBasaltStore((s) => s.activeSection);
   const wizardOpen = useBasaltStore((s) => s.wizardOpen);
   const settingsOpen = useBasaltStore((s) => s.settingsOpen);
+  const commandPaletteOpen = useBasaltStore((s) => s.commandPaletteOpen);
   const toasts = useBasaltStore((s) => s.toasts);
   const dismissToast = useBasaltStore((s) => s.dismissToast);
   const setActiveSection = useBasaltStore((s) => s.setActiveSection);
   const setSettingsOpen = useBasaltStore((s) => s.setSettingsOpen);
+  const setCommandPaletteOpen = useBasaltStore((s) => s.setCommandPaletteOpen);
   const saveCurrentToActiveProfile = useBasaltStore((s) => s.saveCurrentToActiveProfile);
   const activeProfileId = useBasaltStore((s) => s.settings.activeProfileId);
   const serverPid = useBasaltStore((s) => s.serverSnapshot.pid);
@@ -64,6 +68,8 @@ export default function App() {
   const applyChatEvent = useChatStore((s) => s.applyStreamEvent);
 
   useEffect(() => {
+    const { theme, density } = readAppearance();
+    applyAppearance(theme, density);
     void bootstrap();
     let active = true;
     const unlisteners: Array<() => void> = [];
@@ -94,14 +100,20 @@ export default function App() {
     };
   }, [bootstrap, appendLog, setServerSnapshot, upsertHfDownload, applyChatEvent, setUpdateProgress]);
 
-  // Atajos globales: Ctrl+1..6 (vistas), Ctrl+, (Ajustes), Ctrl+S (guardar perfil), Esc (cerrar modal).
+  // Atajos globales: Ctrl+K (paleta), Ctrl+1..6 (vistas), Ctrl+, (Ajustes), Ctrl+S (guardar perfil), Esc.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && settingsOpen) {
-        setSettingsOpen(false);
+      if (e.key === "Escape") {
+        if (commandPaletteOpen) setCommandPaletteOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
         return;
       }
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen(!commandPaletteOpen);
+        return;
+      }
       if (e.key === ",") {
         e.preventDefault();
         setSettingsOpen(!settingsOpen);
@@ -120,7 +132,15 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [settingsOpen, setSettingsOpen, setActiveSection, saveCurrentToActiveProfile, activeProfileId]);
+  }, [
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    settingsOpen,
+    setSettingsOpen,
+    setActiveSection,
+    saveCurrentToActiveProfile,
+    activeProfileId,
+  ]);
 
   // Polling ligero de /health y telemetría en vivo en Monitor y Entorno.
   useEffect(() => {
@@ -159,6 +179,7 @@ export default function App() {
         {wizardOpen && <SetupWizard />}
       </Suspense>
       <SettingsModal />
+      <CommandPalette />
     </AppShell>
   );
 }

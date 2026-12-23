@@ -233,3 +233,45 @@ export function findMatchingProfileForModel(
     }) ?? null
   );
 }
+
+export interface VramOomError {
+  context: number;
+  neededMib: number;
+  availableMib: number;
+}
+
+const CONTEXT_STEPS = [1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192];
+
+/** Devuelve el siguiente escalón seguro por debajo del `max-context` actual. */
+export function stepDownContext(currentContext: number): number | null {
+  for (const step of CONTEXT_STEPS) {
+    if (step < currentContext) return step;
+  }
+  return null;
+}
+
+/**
+ * Detecta el error real de Basalt cuando `--max-context` no cabe en VRAM:
+ * `--max-context 131072 needs 2480 MiB, 0 MiB available; lower --max-context`.
+ */
+export function extractVramOomContextError(logs: LogEntry[]): VramOomError | null {
+  let startIdx = 0;
+  for (let i = logs.length - 1; i >= 0; i--) {
+    if (logs[i].stream === "system" && logs[i].message.includes("Lanzando (PID")) {
+      startIdx = i;
+      break;
+    }
+  }
+  const re = /--max-context\s+(\d+)\s+needs\s+(\d+)\s*MiB,\s*(\d+)\s*MiB\s+available/i;
+  for (let i = logs.length - 1; i >= startIdx; i--) {
+    const match = re.exec(logs[i].message);
+    if (match) {
+      return {
+        context: Number(match[1]),
+        neededMib: Number(match[2]),
+        availableMib: Number(match[3]),
+      };
+    }
+  }
+  return null;
+}

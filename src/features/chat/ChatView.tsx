@@ -1,15 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Copy,
+  Download,
   Gauge,
+  ImagePlus,
   Loader2,
+  MessageSquarePlus,
   Play,
   RotateCcw,
   Send,
   SlidersHorizontal,
   Square,
   Trash2,
+  X,
   Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +25,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/useI18n";
 import { resolveActiveServer } from "@/lib/status";
-import { api, isTauriRuntime } from "@/lib/tauri";
+import { api, isTauriRuntime, pickSavePath } from "@/lib/tauri";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { extractCliApiKey } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
@@ -97,7 +101,7 @@ function CodeBlockView({ code, lang, onCopied }: { code: string; lang: string; o
           {copied ? t.extra.copiedLabel : t.chat.copy}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed text-foreground/90">
+      <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed text-zinc-100">
         <code>{code}</code>
       </pre>
     </div>
@@ -141,7 +145,7 @@ function renderFormattedContent(content: string, onCopied: () => void) {
   );
 }
 
-function AssistantMessageCard({
+const AssistantMessageCard = memo(function AssistantMessageCard({
   message,
   isLast,
   showInlineMetrics,
@@ -161,6 +165,10 @@ function AssistantMessageCard({
   const isStreaming = message.status === "streaming";
   const m = message.metrics;
   const approxDecode = m ? !m.fromServerTimings && m.completionTokens === null : false;
+  const renderedContent = useMemo(
+    () => (message.content ? renderFormattedContent(message.content, onCopied) : null),
+    [message.content, onCopied],
+  );
 
   return (
     <div className="min-w-0 space-y-1.5">
@@ -179,9 +187,9 @@ function AssistantMessageCard({
         </details>
       )}
 
-      {message.content ? (
+      {renderedContent ? (
         <div className="text-xs leading-relaxed text-foreground">
-          {renderFormattedContent(message.content, onCopied)}
+          {renderedContent}
           {isStreaming && (
             <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-brand align-middle" />
           )}
@@ -250,7 +258,7 @@ function AssistantMessageCard({
       </div>
     </div>
   );
-}
+});
 
 export function ChatView() {
   const { t } = useI18n();
@@ -264,6 +272,8 @@ export function ChatView() {
   const setPreferredModel = useBasaltStore((s) => s.setPreferredModel);
   const notify = useBasaltStore((s) => s.notify);
 
+  const conversations = useChatStore((s) => s.conversations);
+  const activeConversationId = useChatStore((s) => s.activeConversationId);
   const messages = useChatStore((s) => s.messages);
   const activeRequestId = useChatStore((s) => s.activeRequestId);
   const systemPrompt = useChatStore((s) => s.systemPrompt);
@@ -272,14 +282,19 @@ export function ChatView() {
   const maxTokens = useChatStore((s) => s.maxTokens);
   const reasoningEffort = useChatStore((s) => s.reasoningEffort);
   const setParams = useChatStore((s) => s.setParams);
+  const newConversation = useChatStore((s) => s.newConversation);
+  const selectConversation = useChatStore((s) => s.selectConversation);
+  const deleteConversation = useChatStore((s) => s.deleteConversation);
   const startTurn = useChatStore((s) => s.startTurn);
   const dropLastTurn = useChatStore((s) => s.dropLastTurn);
   const failTurn = useChatStore((s) => s.failTurn);
   const clearMessages = useChatStore((s) => s.clearMessages);
 
   const [input, setInput] = useState("");
+  const [pendingImages, setPendingImages] = useState<string[]>([]);
   const [showParams, setShowParams] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const stickToBottomRef = useRef(true);
 
   const { targetHost, targetPort, displayHost, activeModel: defaultModel, serverOnline } =
@@ -327,9 +342,56 @@ export function ChatView() {
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
 
-  const handleSend = async (textOverride?: string) => {
+  const handleCopied = useMemo(() => () => notify("success", t.extra.copiedLabel), [notify, t.extra.copiedLabel]);
+
+  const handleAttachFiles = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    Array.from(files).slice(0, 4).forEach((file) => {
+      if (!file.type.startsWith("image/")) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          setPendingImages((prev) => [...prev.slice(0, 3), reader.result as string]);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleExport = async (format: "md" | "json") => {
+    if (messages.length === 0) return;
+    const content =
+      format === "json"
+        ? JSON.stringify({ model: activeModel, messages }, null, 2)
+        : messages
+            .map((m) => `### ${m.role === "user" ? "User" : activeModel}\n\n${m.content}\n`)
+            .join("\n");
+    const defaultName = `basalt-chat.${format}`;
+    if (isTauriRuntime()) {
+      const picked = await pickSavePath({
+        title: format === "json" ? t.extra.chatExportJson : t.extra.chatExportMd,
+        defaultPath: defaultName,
+        filters: [{ name: format.toUpperCase(), extensions: [format] }],
+      });
+      if (picked) {
+        await api.exportLogs(picked, content);
+        notify("success", picked);
+      }
+      return;
+    }
+    const blob = new Blob([content], { type: format === "json" ? "application/json" : "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = defaultName;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSend = async (textOverride?: string, imagesOverride?: string[]) => {
     const text = (textOverride ?? input).trim();
-    if (!text || isGenerating || !serverOnline) return;
+    const imagesToSend = imagesOverride ?? pendingImages;
+    if ((!text && imagesToSend.length === 0) || isGenerating || !serverOnline) return;
 
     if (!isTauriRuntime()) {
       notify("warn", t.extra.agentsTauriOnly);
@@ -346,14 +408,19 @@ export function ChatView() {
       history.push({ role: "system", content: systemPrompt.trim() });
     }
     for (const msg of messages) {
-      if (msg.status === "error" || !msg.content.trim()) continue;
-      history.push({ role: msg.role, content: msg.content });
+      if (msg.status === "error" || (!msg.content.trim() && !msg.images?.length)) continue;
+      history.push({ role: msg.role, content: msg.content, images: msg.images });
     }
-    history.push({ role: "user", content: text });
+    history.push({
+      role: "user",
+      content: text,
+      images: imagesToSend.length > 0 ? imagesToSend : undefined,
+    });
 
     stickToBottomRef.current = true;
     setInput("");
-    startTurn(requestId, text);
+    setPendingImages([]);
+    startTurn(requestId, text, imagesToSend, activeModel);
 
     try {
       await api.chatStream({
@@ -385,7 +452,7 @@ export function ChatView() {
   return (
     <div className="flex flex-1 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <div className="flex min-w-0 items-center gap-2 font-mono text-xs">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-xs">
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${serverOnline ? "bg-success" : "bg-warning"}`}
             title={serverOnline ? t.chat.online : t.chat.offline}
@@ -409,9 +476,45 @@ export function ChatView() {
           <span className="hidden text-[11px] text-muted-foreground sm:inline">
             {displayHost}:{targetPort}
           </span>
+          {conversations.length > 1 && (
+            <Select
+              aria-label={t.extra.chatNewConv}
+              className="h-8 w-auto max-w-[12rem] font-sans text-xs"
+              value={activeConversationId}
+              disabled={isGenerating}
+              onChange={(e) => selectConversation(e.target.value)}
+            >
+              {conversations.map((conv) => (
+                <option key={conv.id} value={conv.id}>
+                  {conv.title}
+                </option>
+              ))}
+            </Select>
+          )}
         </div>
 
         <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t.extra.chatNewConv}
+            title={t.extra.chatNewConv}
+            disabled={isGenerating}
+            onClick={newConversation}
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+          </Button>
+          {messages.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t.extra.chatExportMd}
+              title={t.extra.chatExportMd}
+              onClick={() => void handleExport("md")}
+            >
+              <Download className="h-3.5 w-3.5" />
+            </Button>
+          )}
           <Button
             variant={showParams ? "secondary" : "ghost"}
             size="icon"
@@ -435,10 +538,13 @@ export function ChatView() {
             size="icon"
             aria-label={t.chat.clear}
             title={t.chat.clear}
-            disabled={messages.length === 0 || isGenerating}
+            disabled={(messages.length === 0 && conversations.length <= 1) || isGenerating}
             confirmLabel={t.extra.chatClearConfirm}
             cancelLabel={t.extra.profileCancel}
-            onConfirm={clearMessages}
+            onConfirm={() => {
+              if (messages.length > 0) clearMessages();
+              else if (conversations.length > 1) deleteConversation(activeConversationId);
+            }}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </ConfirmButton>
@@ -554,10 +660,24 @@ export function ChatView() {
         ) : (
           messages.map((msg, idx) =>
             msg.role === "user" ? (
-              <div key={msg.id} className="flex justify-end">
-                <div className="max-w-[78%] whitespace-pre-wrap break-words rounded-2xl bg-secondary/90 px-4 py-2 text-xs leading-relaxed text-foreground">
-                  {msg.content}
-                </div>
+              <div key={msg.id} className="flex flex-col items-end gap-1.5">
+                {msg.images && msg.images.length > 0 && (
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {msg.images.map((src, i) => (
+                      <img
+                        key={i}
+                        src={src}
+                        alt=""
+                        className="h-24 w-24 rounded-lg border border-border/60 object-cover"
+                      />
+                    ))}
+                  </div>
+                )}
+                {msg.content && (
+                  <div className="max-w-[78%] whitespace-pre-wrap break-words rounded-2xl bg-secondary/90 px-4 py-2 text-xs leading-relaxed text-foreground">
+                    {msg.content}
+                  </div>
+                )}
               </div>
             ) : (
               <AssistantMessageCard
@@ -565,12 +685,14 @@ export function ChatView() {
                 message={msg}
                 isLast={idx === messages.length - 1}
                 showInlineMetrics={lastMetricsEntry?.index !== idx}
-                canRegenerate={!isGenerating && serverOnline && idx > 0 && messages[idx - 1].role === "user"}
+                canRegenerate={
+                  !isGenerating && serverOnline && idx > 0 && messages[idx - 1].role === "user"
+                }
                 onRegenerate={() => {
-                  const prevPrompt = dropLastTurn();
-                  if (prevPrompt) void handleSend(prevPrompt);
+                  const prev = dropLastTurn();
+                  if (prev) void handleSend(prev.text, prev.images);
                 }}
-                onCopied={() => notify("success", t.extra.copiedLabel)}
+                onCopied={handleCopied}
               />
             ),
           )
@@ -584,6 +706,28 @@ export function ChatView() {
         />
       )}
 
+      {pendingImages.length > 0 && (
+        <div className="flex flex-wrap gap-2 px-1">
+          {pendingImages.map((src, idx) => (
+            <div key={idx} className="relative">
+              <img
+                src={src}
+                alt=""
+                className="h-14 w-14 rounded-lg border border-border/70 object-cover"
+              />
+              <button
+                type="button"
+                aria-label="Remove image"
+                onClick={() => setPendingImages((prev) => prev.filter((_, i) => i !== idx))}
+                className="absolute -top-1.5 -right-1.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-popover text-foreground ring-1 ring-border hover:bg-destructive hover:text-destructive-foreground"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -591,6 +735,28 @@ export function ChatView() {
         }}
         className="flex items-end gap-2 rounded-xl border border-border/80 bg-card px-2.5 py-2"
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            handleAttachFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="shrink-0"
+          aria-label={t.extra.chatAttachImage}
+          title={t.extra.chatAttachImage}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <ImagePlus className="h-4 w-4" />
+        </Button>
         <Textarea
           aria-label="Mensaje para el modelo"
           rows={1}
@@ -624,7 +790,7 @@ export function ChatView() {
             className="shrink-0"
             aria-label={t.chat.send}
             title={t.chat.send}
-            disabled={!input.trim() || !serverOnline}
+            disabled={(!input.trim() && pendingImages.length === 0) || !serverOnline}
           >
             <Send className="h-3.5 w-3.5" />
           </Button>

@@ -73,6 +73,8 @@ pub struct ProfileRecord {
     pub favorite: bool,
     #[serde(default)]
     pub executable: Option<String>,
+    #[serde(default)]
+    pub python_path: Option<String>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
     /// Contenido de `basalt_config.json` v2.

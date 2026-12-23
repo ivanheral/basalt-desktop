@@ -60,15 +60,18 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   probeResult: null,
   probeRunning: false,
   supportedFlags: [],
+  flagsByExecutable: {},
   hfDownloads: {},
   busyAction: null,
   toast: null,
   toasts: [],
   settingsOpen: false,
+  commandPaletteOpen: false,
   preferredModel: "",
 
   setActiveSection: (section) => set({ activeSection: section }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setPreferredModel: (model) => set({ preferredModel: model }),
   notify: (kind, text) =>
     set((state) => {
@@ -85,7 +88,16 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
 
   appendLog: (entry) => {
     const sample = parseThroughputLogLine(entry.id, entry.timestampMs, entry.message);
-    if (sample) useThroughputStore.getState().recordSample(sample);
+    if (sample) {
+      const snap = get().serverSnapshot;
+      const cfgModel = get().config.models[0];
+      const activeModel =
+        snap.model ||
+        cfgModel?.alias ||
+        cfgModel?.model?.split(/[\\/]/).pop() ||
+        null;
+      useThroughputStore.getState().recordSample({ ...sample, model: activeModel });
+    }
     set((state) => ({
       logs:
         state.logs.length >= MAX_UI_LOGS
@@ -330,6 +342,11 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
       const lt = snap.telemetry?.lastTimings;
       if (lt && ((lt.predictedPerSecond ?? 0) > 0 || (lt.promptPerSecond ?? 0) > 0)) {
         const atMs = lt.at ? lt.at * 1000 : Date.now();
+        const activeModel =
+          snap.models.find((m) => m.status === "loaded")?.id ||
+          get().serverSnapshot.model ||
+          config.models[0]?.alias ||
+          null;
         useThroughputStore.getState().recordSample({
           id: `srv-${lt.at ?? `${lt.promptN ?? 0}-${lt.predictedN ?? 0}-${lt.predictedPerSecond ?? 0}`}`,
           timestampMs: atMs,
@@ -341,6 +358,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
           outputTokens: lt.predictedN ?? null,
           cachedTokens: lt.cacheN ?? null,
           source: "server",
+          model: activeModel,
         });
       }
     } catch {
@@ -478,13 +496,18 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
 
   fetchSupportedFlags: async (silent = false) => {
     const { settings, notify } = get();
-    if (!settings.basaltExecutable.trim()) {
+    const exe = settings.basaltExecutable.trim();
+    if (!exe) {
       if (!silent) notify("warn", "Selecciona primero el ejecutable basalt.");
       return;
     }
     try {
-      const flags = await api.listBasaltFlags(settings.basaltExecutable);
-      set({ supportedFlags: flags });
+      const flags = await api.listBasaltFlags(exe);
+      const cacheKey = exe.toLowerCase();
+      set((state) => ({
+        supportedFlags: flags,
+        flagsByExecutable: { ...state.flagsByExecutable, [cacheKey]: flags },
+      }));
       if (!silent) {
         notify("success", `${flags.length} flags reportados por tu binario de Basalt.`);
       }
@@ -505,6 +528,18 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     }
     get().updateConfig(nextConfig);
     get().setExtraArgsRaw(nextArgs);
+    await get().restartServer();
+  },
+
+  lowerContextAndRestart: async (nextContext, disableVision = false) => {
+    const cfg = get().config;
+    const models = cfg.models.map((entry, idx) => {
+      if (idx !== 0) return entry;
+      const updated = { ...entry, "max-context": nextContext };
+      if (disableVision) delete updated.vision;
+      return updated;
+    });
+    get().updateConfig({ ...cfg, models });
     await get().restartServer();
   },
 

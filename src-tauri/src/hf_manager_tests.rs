@@ -22,6 +22,8 @@ fn validate_repo_file_path_blocks_traversal() {
     );
     assert!(validate_repo_file_path("../secret.basalt").is_err());
     assert!(validate_repo_file_path("a/../b.basalt").is_err());
+    #[cfg(windows)]
+    assert!(validate_repo_file_path("C:evil.gguf").is_err());
 }
 
 #[test]

@@ -102,3 +102,45 @@
     color: var(--foreground);
   }
 }
+
+/* Tema claro opcional */
+.light {
+  color-scheme: light;
+  --background: #f5f6f8;
+  --foreground: #111419;
+  --card: #ffffff;
+  --card-foreground: #111419;
+  --popover: #ffffff;
+  --popover-foreground: #111419;
+  --primary: #111419;
+  --primary-foreground: #f8fafc;
+  --secondary: #e9ecf1;
+  --secondary-foreground: #1f2937;
+  --muted: #eef0f4;
+  --muted-foreground: #4b5563;
+  --accent: #e5e9f0;
+  --accent-foreground: #111419;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --success: #059669;
+  --warning: #d97706;
+  --brand: #d96426;
+  --border: #d8dee6;
+  --input: #cbd3de;
+  --ring: #64748b;
+}
+
+/* Densidad compacta opcional */
+.compact main {
+  gap: 1rem;
+  padding-top: 1rem;
+  padding-bottom: 1rem;
+}
+
+.compact .space-y-5 > :not(:first-child) {
+  margin-top: 0.875rem;
+}
+
+.compact .space-y-6 > :not(:first-child) {
+  margin-top: 1rem;
+}

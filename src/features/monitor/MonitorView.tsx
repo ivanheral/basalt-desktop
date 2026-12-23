@@ -23,7 +23,11 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { DiagnosticsView } from "@/features/diagnostics/DiagnosticsView";
 import { useI18n } from "@/i18n/useI18n";
-import { extractUnknownArguments } from "@/lib/modelSwitch";
+import {
+  extractUnknownArguments,
+  extractVramOomContextError,
+  stepDownContext,
+} from "@/lib/modelSwitch";
 import { SERVER_STATUS_META } from "@/lib/status";
 import { openExternalUrl, pickSavePath } from "@/lib/tauri";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
@@ -63,6 +67,7 @@ export function MonitorView() {
   const stopBasaltProcess = useBasaltStore((s) => s.stopBasaltProcess);
   const stopAllModels = useBasaltStore((s) => s.stopAllModels);
   const removeFlagsAndRestart = useBasaltStore((s) => s.removeFlagsAndRestart);
+  const lowerContextAndRestart = useBasaltStore((s) => s.lowerContextAndRestart);
   const config = useBasaltStore((s) => s.config);
   const logs = useBasaltStore((s) => s.logs);
   const clearLogs = useBasaltStore((s) => s.clearLogs);
@@ -103,6 +108,9 @@ export function MonitorView() {
   const activeModelsList = loadedModels?.models ?? [];
   const activeProcesses = loadedModels?.processes ?? [];
   const unknownArgs = useMemo(() => extractUnknownArguments(logs), [logs]);
+  const oomError = useMemo(() => extractVramOomContextError(logs), [logs]);
+  const nextContextStep = oomError ? stepDownContext(oomError.context) : null;
+  const hasVisionEnabled = Boolean(config.models[0]?.vision);
   const canStopAny =
     snapshot.pid !== null ||
     activeProcesses.length > 0 ||
@@ -276,6 +284,43 @@ export function MonitorView() {
           >
             {t.extra.unknownArgFixBtn} ({unknownArgs.map((f) => `--${f}`).join(", ")})
           </Button>
+        </div>
+      )}
+
+      {oomError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <div>
+              <p className="font-medium text-foreground">{t.extra.oomTitle}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                --max-context {oomError.context.toLocaleString(locale)}: {oomError.neededMib} MiB /{" "}
+                {oomError.availableMib} MiB
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {nextContextStep && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busyAction !== null}
+                onClick={() => void lowerContextAndRestart(nextContextStep, false)}
+              >
+                {t.extra.oomLowerBtn} {nextContextStep.toLocaleString(locale)}
+              </Button>
+            )}
+            {hasVisionEnabled && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busyAction !== null}
+                onClick={() => void lowerContextAndRestart(oomError.context, true)}
+              >
+                {t.extra.oomDisableVisionBtn}
+              </Button>
+            )}
+          </div>
         </div>
       )}
 

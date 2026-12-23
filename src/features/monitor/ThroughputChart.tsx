@@ -3,6 +3,7 @@ import {
   Activity,
   AreaChart,
   BarChart3,
+  Download,
   Flame,
   Gauge,
   LineChart,
@@ -12,7 +13,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmButton } from "@/components/ui/confirm-button";
+import { Select } from "@/components/ui/select";
 import { useI18n } from "@/i18n/useI18n";
+import { api, isTauriRuntime, pickSavePath } from "@/lib/tauri";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import { useThroughputStore } from "@/stores/useThroughputStore";
 import type { ThroughputSample } from "@/types/config";
@@ -127,12 +130,75 @@ function niceCeil(val: number): number {
 
 export function ThroughputChart() {
   const { locale, t } = useI18n();
-  const samples = useThroughputStore((s) => s.samples);
+  const allSamples = useThroughputStore((s) => s.samples);
   const clearSamples = useThroughputStore((s) => s.clearSamples);
   const setActiveSection = useBasaltStore((s) => s.setActiveSection);
+  const notify = useBasaltStore((s) => s.notify);
   const [mode, setMode] = useState<ChartMode>("both");
+  const [modelFilter, setModelFilter] = useState<string>("all");
   const [design, setDesign] = useState<ChartDesign>(readSavedDesign);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const modelNames = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          allSamples
+            .map((s) => s.model?.trim())
+            .filter((m): m is string => Boolean(m)),
+        ),
+      ),
+    [allSamples],
+  );
+
+  const samples = useMemo(
+    () =>
+      modelFilter === "all"
+        ? allSamples
+        : allSamples.filter((s) => (s.model ?? "") === modelFilter),
+    [allSamples, modelFilter],
+  );
+
+  const handleExport = async (format: "csv" | "json") => {
+    const content =
+      format === "json"
+        ? JSON.stringify(samples, null, 2)
+        : [
+            "timestamp,model,source,decode_tok_s,prefill_tok_s,prompt_tokens,output_tokens,cached_tokens",
+            ...samples.map((s) =>
+              [
+                new Date(s.timestampMs).toISOString(),
+                JSON.stringify(s.model ?? ""),
+                s.source,
+                s.decodeTokPerSec ?? "",
+                s.prefillTokPerSec ?? "",
+                s.promptTokens ?? "",
+                s.outputTokens ?? "",
+                s.cachedTokens ?? "",
+              ].join(","),
+            ),
+          ].join("\n");
+    const defaultName = `basalt-throughput.${format}`;
+    if (isTauriRuntime()) {
+      const picked = await pickSavePath({
+        title: format === "json" ? t.extra.chartExportJson : t.extra.chartExportCsv,
+        defaultPath: defaultName,
+        filters: [{ name: format.toUpperCase(), extensions: [format] }],
+      });
+      if (picked) {
+        await api.exportLogs(picked, content);
+        notify("success", picked);
+      }
+      return;
+    }
+    const blob = new Blob([content], { type: format === "json" ? "application/json" : "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = defaultName;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleSelectDesign = (next: ChartDesign) => {
     setDesign(next);
@@ -335,6 +401,33 @@ export function ThroughputChart() {
               </button>
             ))}
           </div>
+
+          {modelNames.length > 1 && (
+            <Select
+              aria-label={t.extra.chartFilterModelAll}
+              className="h-8 w-auto max-w-[11rem] text-[11px]"
+              value={modelFilter}
+              onChange={(e) => setModelFilter(e.target.value)}
+            >
+              <option value="all">{t.extra.chartFilterModelAll}</option>
+              {modelNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          )}
+
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-8 px-2 text-[11px]"
+            onClick={() => void handleExport("csv")}
+            title={t.extra.chartExportCsv}
+          >
+            <Download className="h-3.5 w-3.5" />
+            {t.extra.chartExportCsv}
+          </Button>
 
           <ConfirmButton
             size="icon"

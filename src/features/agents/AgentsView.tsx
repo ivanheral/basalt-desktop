@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Copy,
   FileJson,
+  FolderOpen,
   Loader2,
   Play,
   RefreshCw,
@@ -22,13 +23,23 @@ import { PathField } from "@/components/ui/path-field";
 import { Select } from "@/components/ui/select";
 import { useI18n } from "@/i18n/useI18n";
 import { resolveActiveServer } from "@/lib/status";
-import { api, isTauriRuntime, pickDirectory } from "@/lib/tauri";
+import { api, isTauriRuntime, pickDirectory, revealPathInFolder } from "@/lib/tauri";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { extractCliApiKey } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { DetectedAgent, LaunchAgentResult } from "@/types/config";
 
 const JSON_CONFIG_AGENTS = new Set(["claude", "opencode", "pi"]);
+const WORKDIRS_STORAGE_KEY = "basalt-desktop-agent-workdirs";
+
+function readWorkdirs(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(WORKDIRS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
 
 export function AgentsView() {
   const { t } = useI18n();
@@ -44,14 +55,35 @@ export function AgentsView() {
 
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [scanning, setScanning] = useState(false);
-  const [workingDir, setWorkingDir] = useState("");
+  const [workdirs, setWorkdirs] = useState<Record<string, string>>(readWorkdirs);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [pendingOfflineAgent, setPendingOfflineAgent] = useState<DetectedAgent | null>(null);
   const [lastLaunch, setLastLaunch] = useState<LaunchAgentResult | null>(null);
+  const [showJsonPreview, setShowJsonPreview] = useState(false);
   const { copy } = useCopyFeedback();
 
-  const { targetHost, targetPort, displayHost, activeModel: defaultModel, activeContext, serverOnline } =
-    resolveActiveServer(config, snapshot, health);
+  const workingDir = workdirs["__default__"] ?? "";
+  const setDefaultWorkdir = (dir: string) => {
+    setWorkdirs((prev) => {
+      const next = { ...prev, __default__: dir };
+      try {
+        window.localStorage.setItem(WORKDIRS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignorar errores de almacenamiento.
+      }
+      return next;
+    });
+  };
+
+  const {
+    targetHost,
+    targetPort,
+    displayHost,
+    activeModel: defaultModel,
+    activeContext,
+    serverOnline,
+  } = resolveActiveServer(config, snapshot, health);
+
   const modelOptions = useMemo(
     () =>
       Array.from(
@@ -89,12 +121,13 @@ export function AgentsView() {
 
   const handleBrowseDir = async () => {
     const picked = await pickDirectory(t.agents.workdirLabel);
-    if (picked) setWorkingDir(picked);
+    if (picked) setDefaultWorkdir(picked);
   };
 
   const executeLaunch = async (agent: DetectedAgent) => {
     setLaunchingId(agent.id);
     setPendingOfflineAgent(null);
+    const chosenDir = (workdirs[agent.id] || workingDir || "").trim() || undefined;
     try {
       const result = await api.launchAgent({
         agentId: agent.id,
@@ -103,9 +136,21 @@ export function AgentsView() {
         model: activeModel,
         maxContext: activeContext,
         apiKey: extractCliApiKey(extraArgsRaw),
-        workingDir: workingDir || undefined,
+        workingDir: chosenDir,
       });
       setLastLaunch(result);
+      setShowJsonPreview(false);
+      if (chosenDir) {
+        setWorkdirs((prev) => {
+          const next = { ...prev, [agent.id]: chosenDir };
+          try {
+            window.localStorage.setItem(WORKDIRS_STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // Ignorar errores de almacenamiento.
+          }
+          return next;
+        });
+      }
       notify("success", `${agent.name} → ${result.endpoint}`);
     } catch (err) {
       notify("error", String(err));
@@ -133,9 +178,7 @@ export function AgentsView() {
               <Bot className="h-3.5 w-3.5 text-muted-foreground" />
               {t.agents.title}
             </CardTitle>
-            <CardDescription className="mt-1">
-              {t.agents.subtitle}
-            </CardDescription>
+            <CardDescription className="mt-1">{t.agents.subtitle}</CardDescription>
           </div>
           <Button
             variant="secondary"
@@ -154,7 +197,7 @@ export function AgentsView() {
             value={workingDir}
             placeholder={t.extra.agentsWorkdirPh}
             browseTitle={t.agents.workdirLabel}
-            onChange={setWorkingDir}
+            onChange={setDefaultWorkdir}
             onBrowse={() => void handleBrowseDir()}
           />
 
@@ -243,11 +286,7 @@ export function AgentsView() {
             >
               {t.extra.agentsLaunchAnyway}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setPendingOfflineAgent(null)}
-            >
+            <Button size="sm" variant="ghost" onClick={() => setPendingOfflineAgent(null)}>
               {t.extra.profileCancel}
             </Button>
           </div>
@@ -276,28 +315,59 @@ export function AgentsView() {
             </Button>
           </div>
           {lastLaunch.configPath && (
-            <div className="flex items-center gap-2 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-              <FileJson className="h-3.5 w-3.5 shrink-0 text-brand" />
-              <span className="shrink-0">{t.extra.agentsConfigLabel}:</span>
-              <code
-                className="min-w-0 flex-1 truncate font-mono text-foreground/85"
-                title={lastLaunch.configPath}
-              >
-                {lastLaunch.configPath}
-              </code>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="shrink-0 text-[11px]"
-                onClick={() => {
-                  void copy(lastLaunch.configPath ?? "").then((ok) => {
-                    if (ok) notify("success", t.extra.copiedLabel);
-                  });
-                }}
-              >
-                <Copy className="h-3 w-3" />
-                {t.extra.agentsCopyPath}
-              </Button>
+            <div className="space-y-2 border-t border-border/50 pt-2">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <FileJson className="h-3.5 w-3.5 shrink-0 text-brand" />
+                <span className="shrink-0">{t.extra.agentsConfigLabel}:</span>
+                <code
+                  className="min-w-0 flex-1 truncate font-mono text-foreground/85"
+                  title={lastLaunch.configPath}
+                >
+                  {lastLaunch.configPath}
+                </code>
+                {lastLaunch.configPreview && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="shrink-0 text-[11px]"
+                    onClick={() => setShowJsonPreview((v) => !v)}
+                  >
+                    <FileJson className="h-3 w-3" />
+                    {t.extra.agentsViewJson}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 text-[11px]"
+                  onClick={() => {
+                    void revealPathInFolder(lastLaunch.configPath ?? "").catch((err) =>
+                      notify("error", String(err)),
+                    );
+                  }}
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {t.extra.agentsOpenFolder}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 text-[11px]"
+                  onClick={() => {
+                    void copy(lastLaunch.configPath ?? "").then((ok) => {
+                      if (ok) notify("success", t.extra.copiedLabel);
+                    });
+                  }}
+                >
+                  <Copy className="h-3 w-3" />
+                  {t.extra.agentsCopyPath}
+                </Button>
+              </div>
+              {showJsonPreview && lastLaunch.configPreview && (
+                <pre className="max-h-60 overflow-auto rounded-lg bg-[#08090c] p-3 font-mono text-[11px] text-zinc-200">
+                  {lastLaunch.configPreview}
+                </pre>
+              )}
             </div>
           )}
         </div>

@@ -92,6 +92,11 @@ export function ModelsTab() {
     ? findMatchingProfileForModel(profiles, current.model)
     : null;
   const showSwitchBanner = Boolean(unsupportedFlags.length > 0 || matchingProfile);
+  const modelLooksMissing =
+    current.model.trim() === "models/model.basalt" ||
+    (detectedModels.length > 0 &&
+      current.model.trim().length > 0 &&
+      !detectedModels.some((m) => m.path.toLowerCase() === current.model.trim().toLowerCase()));
 
   const applyModelSelection = (nextPath: string) => {
     if (nextPath && nextPath !== current.model) {
@@ -210,6 +215,12 @@ export function ModelsTab() {
                 </Button>
               </div>
             </div>
+            {modelLooksMissing && (
+              <p className="flex items-center gap-1.5 text-[11px] text-warning">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                {t.extra.modelsMissingWarn}
+              </p>
+            )}
             {showSwitchBanner && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] text-warning">
                 <div className="flex items-start gap-2">

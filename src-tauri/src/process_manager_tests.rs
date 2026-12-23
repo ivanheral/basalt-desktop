@@ -98,6 +98,33 @@ fn resolve_python_prefers_sibling_venv_for_other_build() {
 }
 
 #[test]
+fn validate_config_models_exist_rejects_missing_and_placeholder_paths() {
+    let base = std::env::temp_dir().join(format!(
+        "basalt-model-check-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let cfg_path = base.join("basalt_config.json");
+    let real_model = base.join("real.basalt");
+    std::fs::create_dir_all(&base).expect("base dir");
+    std::fs::write(&real_model, b"pack").expect("model");
+
+    let missing_cfg = serde_json::json!({
+        "version": 2,
+        "models": [{ "model": "models/model.basalt" }]
+    });
+    let err = validate_config_models_exist(&missing_cfg, &cfg_path).unwrap_err();
+    assert!(err.contains("no encontrado"));
+
+    let ok_cfg = serde_json::json!({
+        "version": 2,
+        "models": [{ "model": "real.basalt" }]
+    });
+    assert!(validate_config_models_exist(&ok_cfg, &cfg_path).is_ok());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn parse_doctor_json_matches_schema_v1() {
     let raw = r#"{
   "schema": 1,

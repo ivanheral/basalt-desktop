@@ -89,6 +89,7 @@ export interface ProfileRecord {
   description: string;
   favorite?: boolean;
   executable?: string | null;
+  pythonPath?: string | null;
   createdAtMs: number;
   updatedAtMs: number;
   config: BasaltConfigV2;
@@ -257,6 +258,7 @@ export interface ThroughputSample {
   outputTokens: number | null;
   cachedTokens: number | null;
   source: "server" | "log" | "chat";
+  model?: string | null;
 }
 
 export interface LoadedModelsSnapshot {
@@ -301,6 +303,41 @@ export interface HfBasaltFile {
   sha256?: string | null;
 }
 
+export interface HfRepoFiles {
+  repoId: string;
+  repoKind: "basalt" | "gguf" | "checkpoint" | "mixed" | "unknown" | string;
+  basaltFiles: HfBasaltFile[];
+  convertibleFiles: HfBasaltFile[];
+}
+
+export interface ConvertToolInfo {
+  available: boolean;
+  scriptPath: string | null;
+  pythonPath: string | null;
+}
+
+export interface ConvertRequest {
+  basaltExecutable: string;
+  pythonPath?: string;
+  mode: "gguf" | "checkpoint";
+  sourcePath: string;
+  outputPath: string;
+  mmprojPath?: string;
+  drafterDir?: string;
+  sectionsFrom?: string;
+  modelName?: string;
+  noVision: boolean;
+  force: boolean;
+  dryRun: boolean;
+}
+
+export interface ConvertEvent {
+  kind: "started" | "log" | "done" | "cancelled" | "error";
+  message: string;
+  outputPath: string | null;
+  exitCode: number | null;
+}
+
 export interface HfDownloadProgress {
   downloadId: string;
   repoId: string;
@@ -339,6 +376,7 @@ export interface LaunchAgentResult {
   endpoint: string;
   commandPreview: string;
   configPath?: string | null;
+  configPreview?: string | null;
 }
 
 export interface GpuInfo {
@@ -429,6 +467,7 @@ export interface WorkspaceInitResult {
 export interface ChatMessageInput {
   role: "system" | "user" | "assistant";
   content: string;
+  images?: string[];
 }
 
 export interface ChatMetrics {

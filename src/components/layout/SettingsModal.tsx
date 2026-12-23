@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ArrowUpCircle,
   ExternalLink,
@@ -15,6 +16,7 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { LOCALE_OPTIONS, type Locale } from "@/i18n/translations";
 import { useI18n } from "@/i18n/useI18n";
+import { applyAppearance, readAppearance, type AppDensity, type AppTheme } from "@/lib/appearance";
 import { openExternalUrl, pickDirectory, pickFile } from "@/lib/tauri";
 import { formatBytes } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
@@ -42,6 +44,13 @@ export function SettingsModal() {
   const checkForDesktopUpdate = useBasaltStore((s) => s.checkForDesktopUpdate);
   const installBasaltUpdate = useBasaltStore((s) => s.installBasaltUpdate);
   const serverRunning = useBasaltStore((s) => s.serverSnapshot.pid !== null);
+  const [appearance, setAppearance] = useState(readAppearance);
+
+  const updateAppearance = (patch: { theme?: AppTheme; density?: AppDensity }) => {
+    const next = { ...appearance, ...patch };
+    setAppearance(next);
+    applyAppearance(next.theme, next.density);
+  };
 
   if (!settingsOpen) return null;
 
@@ -138,6 +147,30 @@ export function SettingsModal() {
                 onCheckedChange={(checked) => void setMinimizeToTray(checked)}
                 aria-label={t.diagnostics.trayTitle}
               />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border/50 pt-4">
+              <p className="text-xs font-medium text-foreground">{t.extra.appearanceTitle}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  aria-label={`${t.extra.appearanceTitle} theme`}
+                  className="h-8 w-28 text-xs"
+                  value={appearance.theme}
+                  onChange={(e) => updateAppearance({ theme: e.target.value as AppTheme })}
+                >
+                  <option value="dark">{t.extra.themeDark}</option>
+                  <option value="light">{t.extra.themeLight}</option>
+                </Select>
+                <Select
+                  aria-label={`${t.extra.appearanceTitle} density`}
+                  className="h-8 w-28 text-xs"
+                  value={appearance.density}
+                  onChange={(e) => updateAppearance({ density: e.target.value as AppDensity })}
+                >
+                  <option value="normal">{t.extra.densityNormal}</option>
+                  <option value="compact">{t.extra.densityCompact}</option>
+                </Select>
+              </div>
             </div>
           </div>
 

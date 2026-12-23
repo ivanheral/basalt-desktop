@@ -27,6 +27,7 @@ import { api, openExternalUrl, pickDirectory } from "@/lib/tauri";
 import { formatBytes } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { HfBasaltFile, HfRepoSummary } from "@/types/config";
+import { ConvertPanel } from "./ConvertPanel";
 
 function formatSpeed(bytesPerSec: number): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return "0 MB/s";
@@ -50,14 +51,17 @@ export function HuggingFaceView() {
   const notify = useBasaltStore((s) => s.notify);
 
   const [query, setQuery] = useState("");
+  const [basaltOnly, setBasaltOnly] = useState(false);
   const [searchResults, setSearchResults] = useState<HfRepoSummary[]>([]);
   const [searching, setSearching] = useState(false);
 
   const [selectedRepo, setSelectedRepo] = useState("");
+  const [repoKind, setRepoKind] = useState<string>("unknown");
   const [hfToken, setHfToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [destDir, setDestDir] = useState(settings.modelsDir);
   const [files, setFiles] = useState<HfBasaltFile[]>([]);
+  const [convertibleFiles, setConvertibleFiles] = useState<HfBasaltFile[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
 
   useEffect(() => {
@@ -77,17 +81,21 @@ export function HuggingFaceView() {
     setSelectedRepo(target);
     setLoadingFiles(true);
     try {
-      const list = await api.listHfBasaltFiles(
+      const info = await api.listHfRepoFiles(
         target,
         destDir || settings.modelsDir || undefined,
         hfToken || undefined,
       );
-      setFiles(list);
-      if (list.length === 0) {
-        notify("warn", `No .basalt files in '${target}'.`);
+      setFiles(info.basaltFiles);
+      setConvertibleFiles(info.convertibleFiles);
+      setRepoKind(info.repoKind);
+      if (info.basaltFiles.length === 0 && info.convertibleFiles.length === 0) {
+        notify("warn", `No .basalt / .gguf / .safetensors files in '${target}'.`);
       }
     } catch (err) {
       setFiles([]);
+      setConvertibleFiles([]);
+      setRepoKind("unknown");
       notify("error", String(err));
     } finally {
       setLoadingFiles(false);
@@ -103,7 +111,7 @@ export function HuggingFaceView() {
     }
     setSearching(true);
     try {
-      const results = await api.searchHfRepos(raw, hfToken || undefined);
+      const results = await api.searchHfRepos(raw, hfToken || undefined, basaltOnly);
       setSearchResults(results);
       if (results.length === 0) {
         notify("info", t.extra.hfEmptyHint);
@@ -263,7 +271,7 @@ export function HuggingFaceView() {
           <CardDescription>{t.hf.subtitle}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form onSubmit={(e) => void handleSmartSubmit(e)} className="flex flex-wrap gap-2">
+          <form onSubmit={(e) => void handleSmartSubmit(e)} className="flex flex-wrap items-center gap-2">
             <Input
               aria-label={t.hf.searchBtn}
               className="min-w-[16rem] flex-1 text-xs"
@@ -271,6 +279,18 @@ export function HuggingFaceView() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            <button
+              type="button"
+              aria-pressed={basaltOnly}
+              onClick={() => setBasaltOnly((v) => !v)}
+              className={`h-8 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors ${
+                basaltOnly
+                  ? "bg-brand/20 text-[#f29a66] ring-1 ring-brand/45"
+                  : "bg-secondary/50 text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              .basalt
+            </button>
             <Button type="submit" size="sm" disabled={searching || loadingFiles}>
               <Search className="h-3.5 w-3.5" />
               {searching || loadingFiles
@@ -323,7 +343,7 @@ export function HuggingFaceView() {
         </CardContent>
       </Card>
 
-      {searchResults.length === 0 && files.length === 0 ? (
+      {searchResults.length === 0 && files.length === 0 && convertibleFiles.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-xs text-muted-foreground">
             {t.extra.hfEmptyHint}
@@ -466,6 +486,15 @@ export function HuggingFaceView() {
           )}
         </div>
       )}
+
+      <ConvertPanel
+        repoId={selectedRepo}
+        repoKind={repoKind}
+        convertibleFiles={convertibleFiles}
+        destDir={destDir}
+        hfToken={hfToken}
+        onUseModel={handleUseModel}
+      />
     </div>
   );
 }
