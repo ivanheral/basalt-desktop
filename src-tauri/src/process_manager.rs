@@ -22,7 +22,7 @@ use crate::tray;
 
 pub const EVENT_LOG: &str = "basalt://log";
 pub const EVENT_STATUS: &str = "basalt://status";
-const MAX_LOG_ENTRIES: usize = 5000;
+const MAX_LOG_ENTRIES: usize = 2000;
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct RunningChild {

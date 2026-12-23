@@ -33,8 +33,8 @@ interface ChatParams {
 
 const STORAGE_KEY = "basalt-desktop-chat-v2";
 const LEGACY_STORAGE_KEY = "basalt-desktop-chat-v1";
-const MAX_PERSISTED_MESSAGES = 50;
-const MAX_CONVERSATIONS = 20;
+const MAX_PERSISTED_MESSAGES = 40;
+const MAX_CONVERSATIONS = 15;
 
 interface PersistedChatState extends ChatParams {
   activeConversationId: string;
@@ -145,7 +145,11 @@ function savePersistedChat(state: ChatStore): void {
       activeConversationId: state.activeConversationId,
       conversations: state.conversations.slice(0, MAX_CONVERSATIONS).map((c) => ({
         ...c,
-        messages: c.messages.slice(-MAX_PERSISTED_MESSAGES),
+        messages: c.messages.slice(-MAX_PERSISTED_MESSAGES).map((m) => ({
+          ...m,
+          // No persistir imágenes base64 pesadas en localStorage/JSON.
+          images: undefined,
+        })),
       })),
       systemPrompt: state.systemPrompt,
       temperature: state.temperature,

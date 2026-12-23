@@ -59,7 +59,7 @@ export default function App() {
   const activeProfileId = useBasaltStore((s) => s.settings.activeProfileId);
   const serverPid = useBasaltStore((s) => s.serverSnapshot.pid);
   const bootstrap = useBasaltStore((s) => s.bootstrap);
-  const appendLog = useBasaltStore((s) => s.appendLog);
+  const appendLogs = useBasaltStore((s) => s.appendLogs);
   const setServerSnapshot = useBasaltStore((s) => s.setServerSnapshot);
   const upsertHfDownload = useBasaltStore((s) => s.upsertHfDownload);
   const pollHealth = useBasaltStore((s) => s.pollHealth);
@@ -74,8 +74,26 @@ export default function App() {
     let active = true;
     const unlisteners: Array<() => void> = [];
 
+    // Agrupa ráfagas de basalt://log para evitar clonar el array en cada línea.
+    let pendingLogs: Parameters<typeof appendLogs>[0] = [];
+    let flushTimer: number | null = null;
+    const flushLogs = () => {
+      flushTimer = null;
+      if (!active || pendingLogs.length === 0) {
+        pendingLogs = [];
+        return;
+      }
+      const batch = pendingLogs;
+      pendingLogs = [];
+      appendLogs(batch);
+    };
+
     void listenLogEvents((entry) => {
-      if (active) appendLog(entry);
+      if (!active) return;
+      pendingLogs.push(entry);
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(flushLogs, 150);
+      }
     }).then((fn) => unlisteners.push(fn));
 
     void listenStatusEvents((snap) => {
@@ -96,9 +114,11 @@ export default function App() {
 
     return () => {
       active = false;
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
+      pendingLogs = [];
       for (const unlisten of unlisteners) unlisten();
     };
-  }, [bootstrap, appendLog, setServerSnapshot, upsertHfDownload, applyChatEvent, setUpdateProgress]);
+  }, [bootstrap, appendLogs, setServerSnapshot, upsertHfDownload, applyChatEvent, setUpdateProgress]);
 
   // Atajos globales: Ctrl+K (paleta), Ctrl+1..6 (vistas), Ctrl+, (Ajustes), Ctrl+S (guardar perfil), Esc.
   useEffect(() => {
@@ -142,17 +162,26 @@ export default function App() {
     activeProfileId,
   ]);
 
-  // Polling ligero de /health y telemetría en vivo en Monitor y Entorno.
+  // Polling ligero de /health y telemetría en vivo; se pausa cuando la ventana está oculta.
   useEffect(() => {
-    void pollHealth();
-    const intervalMs = serverPid !== null ? 2000 : 6000;
-    const timer = window.setInterval(() => {
+    const runTick = () => {
+      if (document.hidden) return;
       void pollHealth();
       if (activeSection === "monitor" && serverPid !== null) {
         void refreshLoadedModels();
       }
-    }, intervalMs);
-    return () => window.clearInterval(timer);
+    };
+    const onVisibility = () => {
+      if (!document.hidden) runTick();
+    };
+    runTick();
+    const intervalMs = serverPid !== null ? 2500 : 8000;
+    const timer = window.setInterval(runTick, intervalMs);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [serverPid, activeSection, pollHealth, refreshLoadedModels]);
 
   // Los avisos informativos se cierran solos; los errores permanecen hasta leerlos o copiarlos.

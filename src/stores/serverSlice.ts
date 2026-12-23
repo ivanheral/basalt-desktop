@@ -86,24 +86,31 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
       return { toasts, toast: toasts.length > 0 ? toasts[toasts.length - 1] : null };
     }),
 
-  appendLog: (entry) => {
-    const sample = parseThroughputLogLine(entry.id, entry.timestampMs, entry.message);
-    if (sample) {
-      const snap = get().serverSnapshot;
-      const cfgModel = get().config.models[0];
-      const activeModel =
-        snap.model ||
-        cfgModel?.alias ||
-        cfgModel?.model?.split(/[\\/]/).pop() ||
-        null;
-      useThroughputStore.getState().recordSample({ ...sample, model: activeModel });
+  appendLog: (entry) => get().appendLogs([entry]),
+
+  appendLogs: (entries) => {
+    if (entries.length === 0) return;
+    const snap = get().serverSnapshot;
+    const cfgModel = get().config.models[0];
+    const activeModel =
+      snap.model ||
+      cfgModel?.alias ||
+      cfgModel?.model?.split(/[\\/]/).pop() ||
+      null;
+    const throughputStore = useThroughputStore.getState();
+    for (const entry of entries) {
+      const sample = parseThroughputLogLine(entry.id, entry.timestampMs, entry.message);
+      if (sample) {
+        throughputStore.recordSample({ ...sample, model: activeModel });
+      }
     }
-    set((state) => ({
-      logs:
-        state.logs.length >= MAX_UI_LOGS
-          ? [...state.logs.slice(state.logs.length - MAX_UI_LOGS + 1), entry]
-          : [...state.logs, entry],
-    }));
+    set((state) => {
+      const merged =
+        state.logs.length + entries.length > MAX_UI_LOGS
+          ? [...state.logs, ...entries].slice(-MAX_UI_LOGS)
+          : [...state.logs, ...entries];
+      return { logs: merged };
+    });
   },
 
   setServerSnapshot: (snapshot) => set({ serverSnapshot: snapshot }),

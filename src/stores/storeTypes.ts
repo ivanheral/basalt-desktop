@@ -19,7 +19,7 @@ import type {
   WorkspaceInitResult,
 } from "@/types/config";
 
-export const MAX_UI_LOGS = 5000;
+export const MAX_UI_LOGS = 1500;
 
 export interface ToastMessage {
   id: number;
@@ -213,6 +213,7 @@ export interface ServerSlice {
   notify: (kind: ToastMessage["kind"], text: string) => void;
   dismissToast: (id?: number) => void;
   appendLog: (entry: LogEntry) => void;
+  appendLogs: (entries: LogEntry[]) => void;
   setServerSnapshot: (snapshot: ServerSnapshot) => void;
   upsertHfDownload: (progress: HfDownloadProgress) => void;
 

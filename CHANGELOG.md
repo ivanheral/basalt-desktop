@@ -4,6 +4,16 @@ Todos los cambios notables de **Basalt Desktop** se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.5.2] - 2026-12-23
+
+### Cambiado
+
+- **Optimización de memoria y CPU en segundo plano:**
+  - Configurado `additionalBrowserArgs` en WebView2 (Windows) manteniendo `msWebOOUI,msPdfOOUI,msSmartScreenProtection`, desactivando `Translate`, `MediaRouter`, `OptimizationHints`, `background-networking`, `component-update`, `default-apps`, `extensions` y `sync`, y limitando el heap de V8 (`--js-flags=--max-old-space-size=192`).
+  - Reducido el buffer de logs de `5.000` a `2.000` entradas en Rust (`process_manager.rs`) y `1.500` en UI (`storeTypes.ts`), agrupando ráfagas `basalt://log` cada `150 ms` (`appendLogs`) y limitando el DOM visible de *Monitor y Entorno* a las últimas `500` líneas.
+  - Pausado el polling de `/health` y `/v1/status` cuando la ventana está oculta/minimizada (`document.hidden`), e intervalos ajustados (`2 s → 2,5 s` activo / `6 s → 8 s` parado).
+  - `useChatStore` deja de persistir imágenes base64 en `localStorage` y reduce los topes a `40` mensajes / `15` conversaciones.
+
 ## [0.5.1] - 2026-12-23
 
 ### Añadido

@@ -36,6 +36,8 @@ import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { LogLevel, LogStream } from "@/types/config";
 import { ThroughputChart } from "./ThroughputChart";
 
+const MAX_RENDERED_LOGS = 500;
+
 const LEVEL_CLASS: Record<LogLevel, string> = {
   debug: "text-muted-foreground/75",
   info: "text-foreground/85",
@@ -96,6 +98,14 @@ export function MonitorView() {
     });
   }, [logs, query, levelFilter, streamFilter]);
 
+  const renderedLogs = useMemo(
+    () =>
+      filteredLogs.length > MAX_RENDERED_LOGS
+        ? filteredLogs.slice(-MAX_RENDERED_LOGS)
+        : filteredLogs,
+    [filteredLogs],
+  );
+
   useEffect(() => {
     void refreshLoadedModels();
   }, [refreshLoadedModels, snapshot.pid, snapshot.status]);
@@ -103,7 +113,7 @@ export function MonitorView() {
   useEffect(() => {
     if (!autoScroll || !logContainerRef.current) return;
     logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
-  }, [filteredLogs, autoScroll]);
+  }, [renderedLogs, autoScroll]);
 
   const activeModelsList = loadedModels?.models ?? [];
   const activeProcesses = loadedModels?.processes ?? [];
@@ -534,7 +544,9 @@ export function MonitorView() {
             <Terminal className="h-3.5 w-3.5 text-muted-foreground" />
             <CardTitle>{t.monitor.logsTitle}</CardTitle>
             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              {filteredLogs.length} / {logs.length}
+              {renderedLogs.length < filteredLogs.length
+                ? `${renderedLogs.length}/${filteredLogs.length} (${logs.length})`
+                : `${filteredLogs.length} / ${logs.length}`}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -612,7 +624,7 @@ export function MonitorView() {
                   : "—"}
               </div>
             ) : (
-              filteredLogs.map((entry) => (
+              renderedLogs.map((entry) => (
                 <div key={entry.id} className="flex gap-2.5 whitespace-pre-wrap break-all">
                   <span className="shrink-0 select-none text-muted-foreground tabular-nums">
                     {formatTime(entry.timestampMs, locale)}
