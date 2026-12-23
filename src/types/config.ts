@@ -308,12 +308,16 @@ export interface HfRepoFiles {
   repoKind: "basalt" | "gguf" | "checkpoint" | "mixed" | "unknown" | string;
   basaltFiles: HfBasaltFile[];
   convertibleFiles: HfBasaltFile[];
+  ggufArchitecture?: string | null;
+  baseModel?: string | null;
 }
 
 export interface ConvertToolInfo {
   available: boolean;
   scriptPath: string | null;
   pythonPath: string | null;
+  supportedGgufArches?: string[];
+  supportedCheckpointArches?: string[];
 }
 
 export interface ConvertRequest {
@@ -327,6 +331,7 @@ export interface ConvertRequest {
   sectionsFrom?: string;
   modelName?: string;
   noVision: boolean;
+  mlpNvfp4?: boolean;
   force: boolean;
   dryRun: boolean;
 }

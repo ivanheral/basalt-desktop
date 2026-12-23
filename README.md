@@ -351,7 +351,7 @@ npm run tauri build -- --bundles msi,nsis
 
 ## CI/CD & Releases
 
-- **`ci.yml`:** runs on every `push` to `main` and `pull_request` (Node 24 actions: `actions/checkout@v6`, `actions/setup-node@v6`) — frontend lint, typecheck, Vitest (`26` tests), Vite production build (code-split by tab and locale), plus `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (`49` tests) on `ubuntu-latest`, `windows-latest`, and `macos-latest`.
+- **`ci.yml`:** runs on every `push` to `main` and `pull_request` (Node 24 actions: `actions/checkout@v6`, `actions/setup-node@v6`) — frontend lint, typecheck, Vitest (`26` tests), Vite production build (code-split by tab and locale), plus `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (`51` tests) on `ubuntu-latest`, `windows-latest`, and `macos-latest`.
 - **`release.yml`:** on `v*.*.*` tags (or manual dispatch), creates a release, builds native installers via `tauri-apps/tauri-action@v0` across **Windows**, **Ubuntu 22.04**, and **macOS**, uploads **`SHA256SUMS.txt`**, and automatically publishes the release (`gh release edit "$TAG" --draft=false --latest`).
 
 ---

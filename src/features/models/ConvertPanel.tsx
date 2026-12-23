@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Hammer, Loader2, PackageCheck, Square, Terminal } from "lucide-react";
+import { AlertTriangle, Hammer, Loader2, PackageCheck, Square, Terminal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { PathField } from "@/components/ui/path-field";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { useI18n } from "@/i18n/useI18n";
 import { api, isTauriRuntime, listenConvertEvents, pickDirectory, pickFile } from "@/lib/tauri";
 import { formatBytes } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
@@ -16,20 +17,27 @@ import type { ConvertToolInfo, HfBasaltFile } from "@/types/config";
 interface ConvertPanelProps {
   repoId: string;
   repoKind: string;
+  ggufArchitecture?: string | null;
+  baseModel?: string | null;
   convertibleFiles: HfBasaltFile[];
   destDir: string;
   hfToken: string;
+  onInspectRepo?: (repoId: string) => void;
   onUseModel: (path: string) => void;
 }
 
 export function ConvertPanel({
   repoId,
   repoKind,
+  ggufArchitecture,
+  baseModel,
   convertibleFiles,
   destDir,
   hfToken,
+  onInspectRepo,
   onUseModel,
 }: ConvertPanelProps) {
+  const { t } = useI18n();
   const settings = useBasaltStore((s) => s.settings);
   const refreshModels = useBasaltStore((s) => s.refreshModels);
   const notify = useBasaltStore((s) => s.notify);
@@ -46,6 +54,7 @@ export function ConvertPanel({
   const [modelName, setModelName] = useState("");
   const [outputPath, setOutputPath] = useState("");
   const [noVision, setNoVision] = useState(true);
+  const [mlpNvfp4, setMlpNvfp4] = useState(false);
   const [force, setForce] = useState(false);
   const [converting, setConverting] = useState(false);
   const [downloadingSources, setDownloadingSources] = useState(false);
@@ -68,6 +77,17 @@ export function ConvertPanel({
     null;
   const mmprojFile =
     mmprojFiles.find((f) => f.path === selectedMmprojPath) ?? mmprojFiles[0] ?? null;
+
+  const supportedGgufArches = toolInfo?.supportedGgufArches ?? [];
+  const normalizedArch = (ggufArchitecture ?? "").trim().toLowerCase();
+  const isUnsupportedGgufArch =
+    mode === "gguf" &&
+    Boolean(normalizedArch) &&
+    supportedGgufArches.length > 0 &&
+    !supportedGgufArches.includes(normalizedArch);
+  const sawFusedExpertsError = logs.some((line) =>
+    line.includes("missing blk.0.ffn_gate_exps.weight"),
+  );
 
   useEffect(() => {
     setMode(repoKind === "checkpoint" ? "checkpoint" : "gguf");
@@ -131,7 +151,7 @@ export function ConvertPanel({
   const handleDownloadAndConvert = async () => {
     const baseDir = (destDir || settings.modelsDir).trim();
     if (!baseDir) {
-      notify("warn", "Selecciona primero la carpeta de destino.");
+      notify("warn", t.extra.convDestWarn);
       return;
     }
     if (!repoId || filesToFetch.length === 0) return;
@@ -141,7 +161,7 @@ export function ConvertPanel({
     const sourceRoot = `${baseDir.replace(/[\\/]+$/, "")}${sep}_sources${sep}${slug}`;
 
     setDownloadingSources(true);
-    setLogs([`Descargando ${filesToFetch.length} archivo(s) fuente en ${sourceRoot}...`]);
+    setLogs([`GET ${filesToFetch.length} ${t.extra.convFilesUnit} → ${sourceRoot}`]);
     setFinishedPath(null);
     try {
       for (const file of filesToFetch) {
@@ -156,7 +176,7 @@ export function ConvertPanel({
           expectedSha256: file.sha256 ?? undefined,
         });
         if (dlRes.status === "cancelled") {
-          setLogs((prev) => [...prev.slice(-199), "Descarga de fuentes cancelada."]);
+          setLogs((prev) => [...prev.slice(-199), t.extra.convCancelDownload]);
           return;
         }
       }
@@ -184,7 +204,7 @@ export function ConvertPanel({
     const src = (srcOverride ?? sourcePath).trim();
     const out = outputPath.trim();
     if (!src || !out) {
-      notify("warn", "Indica la ruta de origen y el archivo .basalt de salida.");
+      notify("warn", t.extra.convMissingPathsWarn);
       return;
     }
     setConverting(true);
@@ -200,12 +220,13 @@ export function ConvertPanel({
         drafterDir: drafterDir.trim() || undefined,
         modelName: modelName.trim() || undefined,
         noVision,
+        mlpNvfp4: mode === "checkpoint" && mlpNvfp4,
         force,
         dryRun: false,
       });
       setFinishedPath(produced);
       await refreshModels();
-      notify("success", `Convertido: ${produced}`);
+      notify("success", produced);
     } catch (err) {
       notify("error", String(err));
     } finally {
@@ -216,20 +237,17 @@ export function ConvertPanel({
   const handleBrowseSource = async () => {
     if (mode === "gguf") {
       const picked = await pickFile({
-        title: "Seleccionar archivo .gguf",
+        title: t.extra.convSourceGguf,
         filters: [{ name: "GGUF", extensions: ["gguf"] }],
       });
       if (picked) setSourcePath(picked);
     } else {
-      const picked = await pickDirectory("Carpeta checkpoint safetensors");
+      const picked = await pickDirectory(t.extra.convSourceCheckpoint);
       if (picked) setSourcePath(picked);
     }
   };
 
-  const totalFetchBytes = filesToFetch.reduce(
-    (sum, f) => sum + (f.sizeBytes ?? 0),
-    0,
-  );
+  const totalFetchBytes = filesToFetch.reduce((sum, f) => sum + (f.sizeBytes ?? 0), 0);
   const busy = downloadingSources || converting;
 
   return (
@@ -238,33 +256,62 @@ export function ConvertPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-xs">
             <Hammer className="h-3.5 w-3.5 text-brand" />
-            Convertir a .basalt (tools/convert/convert.py)
+            {t.extra.convTitle}
           </CardTitle>
           <Badge variant={toolInfo?.available ? "success" : "warning"}>
-            {toolInfo?.available ? "convert.py listo" : "convert.py no encontrado"}
+            {toolInfo?.available ? t.extra.convReady : t.extra.convMissing}
           </Badge>
         </div>
         <CardDescription className="font-mono text-[11px]">
-          {toolInfo?.scriptPath ?? "Requiere el código fuente/tools del repositorio de Basalt junto al binario."}
+          {toolInfo?.scriptPath ?? t.extra.convMissingDesc}
         </CardDescription>
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {isUnsupportedGgufArch && (
+          <div className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+              <div className="min-w-0 space-y-1">
+                <p className="font-medium text-foreground">
+                  {t.extra.convUnsupportedArchTitle}:{" "}
+                  <span className="font-mono text-warning">{normalizedArch}</span>
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {t.extra.convUnsupportedArchDesc}
+                </p>
+                <p className="font-mono text-[11px] text-muted-foreground">
+                  {t.extra.convSupportedGgufLabel}: {supportedGgufArches.join(", ")}
+                </p>
+              </div>
+            </div>
+            {baseModel && onInspectRepo && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => onInspectRepo(baseModel)}
+              >
+                {t.extra.convInspectBaseBtn}: <span className="font-mono">{baseModel}</span>
+              </Button>
+            )}
+          </div>
+        )}
+
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor="conv-mode">Formato de origen</Label>
+            <Label htmlFor="conv-mode">{t.extra.convFormatLabel}</Label>
             <Select
               id="conv-mode"
               value={mode}
               onChange={(e) => setMode(e.target.value as "gguf" | "checkpoint")}
               className="text-xs"
             >
-              <option value="gguf">GGUF (.gguf)</option>
-              <option value="checkpoint">Checkpoint (safetensors)</option>
+              <option value="gguf">{t.extra.convFormatGguf}</option>
+              <option value="checkpoint">{t.extra.convFormatCheckpoint}</option>
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="conv-name">Alias / nombre</Label>
+            <Label htmlFor="conv-name">{t.extra.convAliasLabel}</Label>
             <Input
               id="conv-name"
               className="font-mono text-xs"
@@ -276,7 +323,7 @@ export function ConvertPanel({
 
         {mode === "gguf" && ggufChoices.length > 1 && (
           <div className="space-y-1.5">
-            <Label htmlFor="conv-gguf-pick">Archivo .gguf (cuantización en HF)</Label>
+            <Label htmlFor="conv-gguf-pick">{t.extra.convGgufPickLabel}</Label>
             <Select
               id="conv-gguf-pick"
               value={primaryGguf?.path ?? ""}
@@ -295,7 +342,7 @@ export function ConvertPanel({
 
         {mode === "gguf" && !noVision && mmprojFiles.length > 1 && (
           <div className="space-y-1.5">
-            <Label htmlFor="conv-mmproj-pick">Proyector mmproj en HF</Label>
+            <Label htmlFor="conv-mmproj-pick">{t.extra.convMmprojPickLabel}</Label>
             <Select
               id="conv-mmproj-pick"
               value={mmprojFile?.path ?? ""}
@@ -314,14 +361,14 @@ export function ConvertPanel({
 
         <PathField
           id="conv-source"
-          label={mode === "gguf" ? "Archivo .gguf origen" : "Carpeta checkpoint origen"}
+          label={mode === "gguf" ? t.extra.convSourceGguf : t.extra.convSourceCheckpoint}
           value={sourcePath}
           placeholder={
             mode === "gguf"
               ? "C:\\...\\model-00001-of-0000N.gguf"
               : "C:\\...\\checkpoint-dir"
           }
-          browseTitle="Origen"
+          browseTitle={mode === "gguf" ? t.extra.convSourceGguf : t.extra.convSourceCheckpoint}
           onChange={setSourcePath}
           onBrowse={() => void handleBrowseSource()}
         />
@@ -329,9 +376,9 @@ export function ConvertPanel({
         {mode === "gguf" ? (
           <PathField
             id="conv-mmproj"
-            label="mmproj .gguf (opcional, visión)"
+            label={t.extra.convMmprojLabel}
             value={mmprojPath}
-            placeholder="Vacío = sin visión (--no-vision)"
+            placeholder={t.extra.convMmprojPh}
             browseTitle="mmproj.gguf"
             onChange={setMmprojPath}
             onBrowse={() =>
@@ -343,24 +390,26 @@ export function ConvertPanel({
         ) : (
           <PathField
             id="conv-drafter"
-            label="Carpeta drafter (opcional)"
+            label={t.extra.convDrafterLabel}
             value={drafterDir}
-            placeholder="Ej. DFlash 2 / assistant"
-            browseTitle="Drafter"
+            placeholder={t.extra.convDrafterPh}
+            browseTitle={t.extra.convDrafterLabel}
             onChange={setDrafterDir}
-            onBrowse={() => void pickDirectory("Drafter").then((p) => p && setDrafterDir(p))}
+            onBrowse={() =>
+              void pickDirectory(t.extra.convDrafterLabel).then((p) => p && setDrafterDir(p))
+            }
           />
         )}
 
         <PathField
           id="conv-out"
-          label="Archivo de salida .basalt"
+          label={t.extra.convOutLabel}
           value={outputPath}
-          placeholder="C:\\...\\models\\modelo.basalt"
-          browseTitle="Salida"
+          placeholder="C:\\...\\models\\model.basalt"
+          browseTitle={t.extra.convOutLabel}
           onChange={setOutputPath}
           onBrowse={() =>
-            void pickDirectory("Carpeta salida").then((dir) => {
+            void pickDirectory(t.extra.convOutLabel).then((dir) => {
               if (!dir) return;
               const sep = dir.includes("\\") ? "\\" : "/";
               const name = (modelName || "model").replace(/[^\w.-]+/g, "-");
@@ -370,10 +419,15 @@ export function ConvertPanel({
         />
 
         <div className="flex flex-wrap items-center gap-6 text-xs">
-          {mode === "gguf" && (
+          {mode === "gguf" ? (
             <label className="flex cursor-pointer items-center gap-2">
               <Switch checked={noVision} onCheckedChange={setNoVision} />
               <span>--no-vision</span>
+            </label>
+          ) : (
+            <label className="flex cursor-pointer items-center gap-2">
+              <Switch checked={mlpNvfp4} onCheckedChange={setMlpNvfp4} />
+              <span>--mlp-nvfp4</span>
             </label>
           )}
           <label className="flex cursor-pointer items-center gap-2">
@@ -386,6 +440,7 @@ export function ConvertPanel({
           {filesToFetch.length > 0 && (
             <Button
               size="sm"
+              variant={isUnsupportedGgufArch ? "secondary" : "default"}
               disabled={busy || !toolInfo?.available}
               onClick={() => void handleDownloadAndConvert()}
             >
@@ -394,7 +449,7 @@ export function ConvertPanel({
               ) : (
                 <Hammer className="h-3.5 w-3.5" />
               )}
-              Descargar y convertir ({filesToFetch.length} archivos
+              {t.extra.convDownloadAndConvert} ({filesToFetch.length} {t.extra.convFilesUnit}
               {totalFetchBytes > 0 ? ` · ${formatBytes(totalFetchBytes)}` : ""})
             </Button>
           )}
@@ -409,7 +464,7 @@ export function ConvertPanel({
             ) : (
               <Hammer className="h-3.5 w-3.5" />
             )}
-            Convertir origen local
+            {t.extra.convConvertLocal}
           </Button>
           {downloadingSources && activeDlIds.length > 0 && (
             <Button
@@ -422,7 +477,7 @@ export function ConvertPanel({
               }}
             >
               <Square className="h-3 w-3 fill-current" />
-              Cancelar descarga
+              {t.extra.convCancelDownload}
             </Button>
           )}
           {converting && (
@@ -432,22 +487,29 @@ export function ConvertPanel({
               onClick={() => void api.cancelConversion()}
             >
               <Square className="h-3 w-3 fill-current" />
-              Cancelar
+              {t.extra.convCancel}
             </Button>
           )}
           {finishedPath && (
             <Button size="sm" onClick={() => onUseModel(finishedPath)}>
               <PackageCheck className="h-3.5 w-3.5" />
-              Usar en Configurador
+              {t.extra.convUseModel}
             </Button>
           )}
         </div>
+
+        {sawFusedExpertsError && (
+          <div className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-2.5 text-[11px] text-foreground">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+            <span>{t.extra.convFusedExpertsHint}</span>
+          </div>
+        )}
 
         {logs.length > 0 && (
           <div className="space-y-1.5">
             <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <Terminal className="h-3 w-3" />
-              Salida de convert.py
+              {t.extra.convOutputLabel}
             </p>
             <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-[#08090c] p-3 font-mono text-[11px] text-zinc-200">
               {logs.join("\n")}

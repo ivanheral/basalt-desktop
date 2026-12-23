@@ -20,6 +20,10 @@ pub struct ConvertToolInfo {
     pub available: bool,
     pub script_path: Option<String>,
     pub python_path: Option<String>,
+    #[serde(default)]
+    pub supported_gguf_arches: Vec<String>,
+    #[serde(default)]
+    pub supported_checkpoint_arches: Vec<String>,
 }
 
 /// Petición para convertir un modelo GGUF o checkpoint safetensors a `.basalt`.
@@ -44,6 +48,8 @@ pub struct ConvertRequest {
     pub model_name: Option<String>,
     #[serde(default)]
     pub no_vision: bool,
+    #[serde(default)]
+    pub mlp_nvfp4: bool,
     #[serde(default)]
     pub force: bool,
     #[serde(default)]
@@ -90,14 +96,68 @@ pub fn find_convert_script(basalt_executable: &str) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+fn list_supported_arches(script_path: &Path) -> (Vec<String>, Vec<String>) {
+    let Some(dir) = script_path.parent() else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut gguf_arches = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir.join("arch")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("py") {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    if stem != "__init__" && !stem.starts_with('_') {
+                        gguf_arches.push(stem.to_string());
+                    }
+                }
+            }
+        }
+    }
+    gguf_arches.sort();
+
+    let helper_modules = [
+        "checkpoint_draft",
+        "checkpoint_experts",
+        "checkpoint_file",
+        "checkpoint_tensors",
+        "checkpoint_gemma4_config",
+        "checkpoint_museglimmer_drafter",
+        "checkpoint_museglimmer_vision",
+    ];
+    let mut ckpt_arches = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("py") {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    if let Some(rest) = stem.strip_prefix("checkpoint_") {
+                        if !helper_modules.contains(&stem) && !rest.is_empty() {
+                            ckpt_arches.push(rest.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ckpt_arches.sort();
+
+    (gguf_arches, ckpt_arches)
+}
+
 pub fn inspect_convert_tool(basalt_executable: &str, python_path: Option<&str>) -> ConvertToolInfo {
     let script = find_convert_script(basalt_executable);
     let resolved_py =
         resolve_python_for_executable(Path::new(basalt_executable.trim()), python_path);
+    let (supported_gguf_arches, supported_checkpoint_arches) = script
+        .as_deref()
+        .map(list_supported_arches)
+        .unwrap_or_default();
     ConvertToolInfo {
         available: script.is_some(),
         script_path: script.map(|p| p.to_string_lossy().into_owned()),
         python_path: resolved_py,
+        supported_gguf_arches,
+        supported_checkpoint_arches,
     }
 }
 
@@ -146,6 +206,9 @@ pub fn build_convert_args(script_path: &Path, req: &ConvertRequest) -> Result<Ve
             {
                 args.push("--drafter".into());
                 args.push(drafter.into());
+            }
+            if req.mlp_nvfp4 {
+                args.push("--mlp-nvfp4".into());
             }
         }
         other => {
@@ -353,6 +416,7 @@ mod tests {
                 sections_from: None,
                 model_name: Some("my-model".into()),
                 no_vision: true,
+                mlp_nvfp4: false,
                 force: true,
                 dry_run: false,
             },
@@ -376,6 +440,7 @@ mod tests {
                 sections_from: None,
                 model_name: None,
                 no_vision: false,
+                mlp_nvfp4: true,
                 force: false,
                 dry_run: false,
             },
@@ -383,6 +448,25 @@ mod tests {
         .expect("ckpt args");
         assert!(ckpt_args.contains(&"--checkpoint".to_string()));
         assert!(ckpt_args.contains(&"--drafter".to_string()));
+        assert!(ckpt_args.contains(&"--mlp-nvfp4".to_string()));
+    }
+
+    #[test]
+    fn list_supported_arches_reads_arch_and_checkpoint_modules() {
+        let dir = std::env::temp_dir().join(format!("basalt-conv-test-{}", uuid::Uuid::new_v4()));
+        let arch_dir = dir.join("arch");
+        std::fs::create_dir_all(&arch_dir).unwrap();
+        std::fs::write(arch_dir.join("__init__.py"), "").unwrap();
+        std::fs::write(arch_dir.join("qwen4exp.py"), "").unwrap();
+        std::fs::write(arch_dir.join("deepseek41.py"), "").unwrap();
+        std::fs::write(dir.join("checkpoint_gemma4.py"), "").unwrap();
+        std::fs::write(dir.join("checkpoint_gemma4_config.py"), "").unwrap();
+        std::fs::write(dir.join("checkpoint_file.py"), "").unwrap();
+
+        let (gguf, ckpt) = list_supported_arches(&dir.join("convert.py"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(gguf, vec!["deepseek41", "qwen4exp"]);
+        assert_eq!(ckpt, vec!["gemma4"]);
     }
 
     #[test]
@@ -401,6 +485,7 @@ mod tests {
                 sections_from: None,
                 model_name: None,
                 no_vision: true,
+                mlp_nvfp4: false,
                 force: false,
                 dry_run: false,
             },

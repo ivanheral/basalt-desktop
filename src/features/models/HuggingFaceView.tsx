@@ -57,6 +57,8 @@ export function HuggingFaceView() {
 
   const [selectedRepo, setSelectedRepo] = useState("");
   const [repoKind, setRepoKind] = useState<string>("unknown");
+  const [ggufArch, setGgufArch] = useState<string | null>(null);
+  const [baseModel, setBaseModel] = useState<string | null>(null);
   const [hfToken, setHfToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [destDir, setDestDir] = useState(settings.modelsDir);
@@ -89,6 +91,8 @@ export function HuggingFaceView() {
       setFiles(info.basaltFiles);
       setConvertibleFiles(info.convertibleFiles);
       setRepoKind(info.repoKind);
+      setGgufArch(info.ggufArchitecture ?? null);
+      setBaseModel(info.baseModel ?? null);
       if (info.basaltFiles.length === 0 && info.convertibleFiles.length === 0) {
         notify("warn", `No .basalt / .gguf / .safetensors files in '${target}'.`);
       }
@@ -96,6 +100,8 @@ export function HuggingFaceView() {
       setFiles([]);
       setConvertibleFiles([]);
       setRepoKind("unknown");
+      setGgufArch(null);
+      setBaseModel(null);
       notify("error", String(err));
     } finally {
       setLoadingFiles(false);
@@ -490,9 +496,15 @@ export function HuggingFaceView() {
       <ConvertPanel
         repoId={selectedRepo}
         repoKind={repoKind}
+        ggufArchitecture={ggufArch}
+        baseModel={baseModel}
         convertibleFiles={convertibleFiles}
         destDir={destDir}
         hfToken={hfToken}
+        onInspectRepo={(nextRepo) => {
+          setQuery(nextRepo);
+          void handleInspectRepo(nextRepo);
+        }}
         onUseModel={handleUseModel}
       />
     </div>

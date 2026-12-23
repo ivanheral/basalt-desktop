@@ -411,6 +411,37 @@ export interface TranslationDict {
     themeLight: string;
     densityNormal: string;
     densityCompact: string;
+    convTitle: string;
+    convReady: string;
+    convMissing: string;
+    convMissingDesc: string;
+    convFormatLabel: string;
+    convFormatGguf: string;
+    convFormatCheckpoint: string;
+    convAliasLabel: string;
+    convGgufPickLabel: string;
+    convMmprojPickLabel: string;
+    convSourceGguf: string;
+    convSourceCheckpoint: string;
+    convMmprojLabel: string;
+    convMmprojPh: string;
+    convDrafterLabel: string;
+    convDrafterPh: string;
+    convOutLabel: string;
+    convDownloadAndConvert: string;
+    convFilesUnit: string;
+    convConvertLocal: string;
+    convCancelDownload: string;
+    convCancel: string;
+    convUseModel: string;
+    convOutputLabel: string;
+    convDestWarn: string;
+    convMissingPathsWarn: string;
+    convUnsupportedArchTitle: string;
+    convUnsupportedArchDesc: string;
+    convSupportedGgufLabel: string;
+    convInspectBaseBtn: string;
+    convFusedExpertsHint: string;
   };
 }
 
@@ -813,6 +844,37 @@ const es: TranslationDict = {
     themeLight: "Claro",
     densityNormal: "Normal",
     densityCompact: "Compacta",
+    convTitle: "Convertir a .basalt (tools/convert/convert.py)",
+    convReady: "convert.py listo",
+    convMissing: "convert.py no encontrado",
+    convMissingDesc: "Requiere tools/convert/convert.py del repositorio de Basalt junto al binario.",
+    convFormatLabel: "Formato de origen",
+    convFormatGguf: "GGUF (.gguf)",
+    convFormatCheckpoint: "Checkpoint (safetensors)",
+    convAliasLabel: "Alias / nombre",
+    convGgufPickLabel: "Archivo .gguf (cuantización en HF)",
+    convMmprojPickLabel: "Proyector mmproj en HF",
+    convSourceGguf: "Archivo .gguf origen",
+    convSourceCheckpoint: "Carpeta checkpoint origen",
+    convMmprojLabel: "mmproj .gguf (opcional, visión)",
+    convMmprojPh: "Vacío = sin visión (--no-vision)",
+    convDrafterLabel: "Carpeta drafter (opcional)",
+    convDrafterPh: "Ej. DFlash 2 / assistant",
+    convOutLabel: "Archivo de salida .basalt",
+    convDownloadAndConvert: "Descargar y convertir",
+    convFilesUnit: "archivos",
+    convConvertLocal: "Convertir origen local",
+    convCancelDownload: "Cancelar descarga",
+    convCancel: "Cancelar",
+    convUseModel: "Usar en Configurador",
+    convOutputLabel: "Salida de convert.py",
+    convDestWarn: "Selecciona primero la carpeta de destino.",
+    convMissingPathsWarn: "Indica la ruta de origen y el archivo .basalt de salida.",
+    convUnsupportedArchTitle: "Arquitectura GGUF no soportada por convert.py",
+    convUnsupportedArchDesc: "Esta arquitectura no tiene regla en tools/convert/arch/ y fallaría al leer pesos fusionados. Usa el checkpoint oficial safetensors (--checkpoint).",
+    convSupportedGgufLabel: "GGUF soportados",
+    convInspectBaseBtn: "Inspeccionar checkpoint oficial",
+    convFusedExpertsHint: "Este GGUF parece almacenar gate/up fusionados (ffn_gate_up_exps) o usar una arquitectura sin regla --gguf. Prueba con su checkpoint oficial safetensors.",
   },
 };
 

@@ -27,6 +27,19 @@ fn validate_repo_file_path_blocks_traversal() {
 }
 
 #[test]
+fn extract_base_model_from_tags_skips_prefixed_variants() {
+    let tags = vec![
+        "gguf".to_string(),
+        "base_model:quantized:google/gemma-4-26B-A4B-it".to_string(),
+        "base_model:google/gemma-4-26B-A4B-it".to_string(),
+    ];
+    assert_eq!(
+        extract_base_model_from_tags(&tags).as_deref(),
+        Some("google/gemma-4-26B-A4B-it")
+    );
+}
+
+#[test]
 fn build_hf_download_url_encodes_spaces_and_keeps_slashes() {
     let url = build_hf_download_url("jesdga/Test-Basalt", "sub dir/My Model.basalt");
     assert_eq!(

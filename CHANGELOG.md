@@ -4,6 +4,15 @@ Todos los cambios notables de **Basalt Desktop** se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.5.1] - 2026-12-23
+
+### Añadido
+
+- **Detección dinámica de arquitecturas de `convert.py`:** `inspect_convert_tool` lee `tools/convert/arch/*.py` y `tools/convert/checkpoint_*.py` del binario instalado para mostrar qué formatos soporta realmente.
+- **Aviso previo para GGUF no soportados (ej. `gemma4`):** `list_hf_repo_files` obtiene `gguf.architecture` y el repo base (`base_model:<owner>/<repo>`) desde la API de Hugging Face, advirtiendo antes de descargar y ofreciendo un botón de 1 clic para inspeccionar el checkpoint oficial `safetensors`.
+- **Flag `--mlp-nvfp4` en modo `checkpoint`** y sugerencia reactiva ante errores `missing blk.0.ffn_gate_exps.weight` en los logs de `convert.py`.
+- **`ConvertPanel` traducido a los 7 idiomas** (`es`, `en`, `fr`, `de`, `pt`, `ja`, `zh`) y capturas actualizadas.
+
 ## [0.5.0] - 2026-12-23
 
 ### Añadido

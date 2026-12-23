@@ -242,6 +242,10 @@ pub struct HfRepoFiles {
     pub repo_kind: String, // "basalt" | "gguf" | "checkpoint" | "mixed" | "unknown"
     pub basalt_files: Vec<HfBasaltFile>,
     pub convertible_files: Vec<HfBasaltFile>,
+    #[serde(default)]
+    pub gguf_architecture: Option<String>,
+    #[serde(default)]
+    pub base_model: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -530,6 +534,32 @@ pub async fn search_repos(
 }
 
 #[derive(Debug, Deserialize)]
+struct RawHfGgufMeta {
+    architecture: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawHfModelInfo {
+    #[serde(default)]
+    gguf: Option<RawHfGgufMeta>,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+fn extract_base_model_from_tags(tags: &[String]) -> Option<String> {
+    for tag in tags {
+        if let Some(rest) = tag.strip_prefix("base_model:") {
+            if !rest.contains(':') {
+                if let Ok(norm) = normalize_repo_id(rest) {
+                    return Some(norm);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[derive(Debug, Deserialize)]
 struct RawHfTreeEntry {
     #[serde(rename = "type")]
     entry_type: String,
@@ -661,11 +691,37 @@ pub async fn list_repo_files(
         convertible_files.clear();
     }
 
+    let (gguf_architecture, base_model) = if has_gguf {
+        let info_url = format!("https://huggingface.co/api/models/{repo_id}");
+        match hf_get_json::<RawHfModelInfo>(
+            client,
+            &info_url,
+            None,
+            token,
+            &format!("leer metadatos de '{repo_id}'"),
+        )
+        .await
+        {
+            Ok(info) => (
+                info.gguf
+                    .and_then(|g| g.architecture)
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty()),
+                extract_base_model_from_tags(&info.tags),
+            ),
+            Err(_) => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+
     Ok(HfRepoFiles {
         repo_id,
         repo_kind,
         basalt_files,
         convertible_files,
+        gguf_architecture,
+        base_model,
     })
 }
 
