@@ -99,6 +99,41 @@ fn parse_xdg_user_dir(content: &str, key: &str, home: &Path) -> Option<PathBuf> 
     None
 }
 
+fn resolve_user_dir(
+    home: &Path,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] xdg_content: Option<&str>,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] xdg_key: &str,
+    es_name: &str,
+    en_name: &str,
+) -> Option<String> {
+    #[cfg(any(windows, target_os = "linux"))]
+    let mut candidates = vec![home.join(es_name), home.join(en_name)];
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let candidates = vec![home.join(es_name), home.join(en_name)];
+    #[cfg(windows)]
+    {
+        let mut win_dirs = Vec::new();
+        if let Some(onedrive) = std::env::var_os("OneDrive") {
+            let od = PathBuf::from(onedrive);
+            win_dirs.push(od.join(es_name));
+            win_dirs.push(od.join(en_name));
+        }
+        win_dirs.push(home.join("OneDrive").join(es_name));
+        win_dirs.push(home.join("OneDrive").join(en_name));
+        candidates.splice(0..0, win_dirs);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(content) = xdg_content {
+        if let Some(p) = parse_xdg_user_dir(content, xdg_key, home) {
+            candidates.insert(0, p);
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_dir())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
 /// Resuelve las carpetas reales del usuario (OneDrive en Windows 11, XDG en Linux y defaults macOS).
 pub fn get_agent_environment() -> AgentEnvironmentInfo {
     let home = home_dir();
@@ -109,55 +144,26 @@ pub fn get_agent_environment() -> AgentEnvironmentInfo {
             .unwrap_or_else(|| h.join(".config"));
         fs::read_to_string(cfg_home.join("user-dirs.dirs")).ok()
     });
+    #[cfg(not(target_os = "linux"))]
+    let xdg_dirs_content: Option<String> = None;
+
     let desktop_dir = home.as_deref().and_then(|h| {
-        let mut candidates = vec![h.join("Escritorio"), h.join("Desktop")];
-        #[cfg(windows)]
-        {
-            let mut win_dirs = Vec::new();
-            if let Some(onedrive) = std::env::var_os("OneDrive") {
-                let od = PathBuf::from(onedrive);
-                win_dirs.push(od.join("Escritorio"));
-                win_dirs.push(od.join("Desktop"));
-            }
-            win_dirs.push(h.join("OneDrive").join("Escritorio"));
-            win_dirs.push(h.join("OneDrive").join("Desktop"));
-            candidates.splice(0..0, win_dirs);
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(ref content) = xdg_dirs_content {
-            if let Some(p) = parse_xdg_user_dir(content, "XDG_DESKTOP_DIR", h) {
-                candidates.insert(0, p);
-            }
-        }
-        candidates
-            .into_iter()
-            .find(|p| p.is_dir())
-            .map(|p| p.to_string_lossy().into_owned())
+        resolve_user_dir(
+            h,
+            xdg_dirs_content.as_deref(),
+            "XDG_DESKTOP_DIR",
+            "Escritorio",
+            "Desktop",
+        )
     });
     let documents_dir = home.as_deref().and_then(|h| {
-        let mut candidates = vec![h.join("Documentos"), h.join("Documents")];
-        #[cfg(windows)]
-        {
-            let mut win_dirs = Vec::new();
-            if let Some(onedrive) = std::env::var_os("OneDrive") {
-                let od = PathBuf::from(onedrive);
-                win_dirs.push(od.join("Documentos"));
-                win_dirs.push(od.join("Documents"));
-            }
-            win_dirs.push(h.join("OneDrive").join("Documentos"));
-            win_dirs.push(h.join("OneDrive").join("Documents"));
-            candidates.splice(0..0, win_dirs);
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(ref content) = xdg_dirs_content {
-            if let Some(p) = parse_xdg_user_dir(content, "XDG_DOCUMENTS_DIR", h) {
-                candidates.insert(0, p);
-            }
-        }
-        candidates
-            .into_iter()
-            .find(|p| p.is_dir())
-            .map(|p| p.to_string_lossy().into_owned())
+        resolve_user_dir(
+            h,
+            xdg_dirs_content.as_deref(),
+            "XDG_DOCUMENTS_DIR",
+            "Documentos",
+            "Documents",
+        )
     });
     AgentEnvironmentInfo {
         os: std::env::consts::OS.to_string(),
