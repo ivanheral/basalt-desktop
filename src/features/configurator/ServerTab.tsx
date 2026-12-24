@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { useI18n } from "@/i18n/useI18n";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import {
   NumberField,
@@ -7,9 +9,13 @@ import {
   TextField,
 } from "./FormHelpers";
 
-function toStringArray(value: unknown): string[] | undefined {
-  if (!value) return undefined;
-  const parts = String(value)
+function formatListValue(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  return Array.isArray(value) ? value.join(", ") : String(value);
+}
+
+function toStringArray(value: string): string[] | undefined {
+  const parts = value
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
@@ -17,23 +23,42 @@ function toStringArray(value: unknown): string[] | undefined {
 }
 
 export function ServerTab() {
+  const { t } = useI18n();
+  const c = t.configTabs;
   const server = useBasaltStore((s) => s.config.server ?? {});
   const engine = useBasaltStore((s) => s.config.engine ?? {});
   const setServerField = useBasaltStore((s) => s.setServerField);
   const setEngineField = useBasaltStore((s) => s.setEngineField);
+  const [corsRaw, setCorsRaw] = useState(() => formatListValue(server["cors-origin"]));
+  const [allowedHostRaw, setAllowedHostRaw] = useState(() =>
+    formatListValue(server["allowed-host"]),
+  );
+
+  const corsJoined = formatListValue(server["cors-origin"]);
+  const allowedHostJoined = formatListValue(server["allowed-host"]);
+  useEffect(() => {
+    setCorsRaw((prev) =>
+      (toStringArray(prev)?.join(", ") ?? "") === corsJoined ? prev : corsJoined,
+    );
+  }, [corsJoined]);
+  useEffect(() => {
+    setAllowedHostRaw((prev) =>
+      (toStringArray(prev)?.join(", ") ?? "") === allowedHostJoined ? prev : allowedHostJoined,
+    );
+  }, [allowedHostJoined]);
 
   return (
     <div className="space-y-6">
       <div className="space-y-4">
         <SectionTitle
-          title="Red y listener"
-          description="No expongas 0.0.0.0 sin pasar --api-key en argumentos CLI adicionales."
+          title={c.srvNetTitle}
+          description={c.srvNetDesc}
         />
 
         <div className="grid gap-x-5 gap-y-4 md:grid-cols-4">
           <TextField
             id="srv-host"
-            label="Host"
+            label={c.srvHost}
             keyName="host"
             value={server.host}
             placeholder="127.0.0.1"
@@ -42,7 +67,7 @@ export function ServerTab() {
           />
           <NumberField
             id="srv-port"
-            label="Puerto"
+            label={c.srvPort}
             keyName="port"
             value={server.port}
             min={1}
@@ -52,9 +77,9 @@ export function ServerTab() {
           />
           <TextField
             id="srv-web-host"
-            label="Web host"
+            label={c.srvWebHost}
             keyName="web-host"
-            hint="Requiere web-port."
+            hint={c.srvWebHostHint}
             value={server["web-host"]}
             placeholder="127.0.0.1"
             mono
@@ -62,9 +87,9 @@ export function ServerTab() {
           />
           <NumberField
             id="srv-web-port"
-            label="Web port"
+            label={c.srvWebPort}
             keyName="web-port"
-            hint="Separa la UI de la API."
+            hint={c.srvWebPortHint}
             value={server["web-port"]}
             min={1}
             max={65535}
@@ -76,19 +101,19 @@ export function ServerTab() {
         <div className="grid gap-x-5 gap-y-4 md:grid-cols-3">
           <SelectField
             id="srv-health-loading"
-            label="HTTP /health al cargar"
+            label={c.srvHealth}
             keyName="health-loading"
-            hint="503 es útil para proxies inversos."
+            hint={c.srvHealthHint}
             value={server["health-loading"]}
             options={[
-              { value: "200", label: "200 (con loaded: false)" },
+              { value: "200", label: "200 (loaded: false)" },
               { value: "503", label: "503 (Service Unavailable)" },
             ]}
             onChange={(v) => setServerField("health-loading", v)}
           />
           <NumberField
             id="srv-max-loaded"
-            label="Modelos simultáneos"
+            label={c.srvMaxLoaded}
             keyName="max-loaded-models"
             value={server["max-loaded-models"]}
             min={1}
@@ -97,7 +122,7 @@ export function ServerTab() {
           />
           <NumberField
             id="srv-max-payload"
-            label="Payload máx. (MiB)"
+            label={c.srvMaxPayload}
             keyName="max-payload-mib"
             value={server["max-payload-mib"]}
             min={1}
@@ -106,9 +131,9 @@ export function ServerTab() {
           />
           <NumberField
             id="srv-max-queue"
-            label="Cola máxima"
+            label={c.srvMaxQueue}
             keyName="max-queue"
-            hint="Espera antes de devolver 429."
+            hint={c.srvMaxQueueHint}
             value={server["max-queue"]}
             min={0}
             placeholder="off"
@@ -116,9 +141,9 @@ export function ServerTab() {
           />
           <NumberField
             id="srv-queue-timeout"
-            label="Timeout cola (s)"
+            label={c.srvQueueTimeout}
             keyName="queue-timeout"
-            hint="Segundos antes de 503."
+            hint={c.srvQueueTimeoutHint}
             value={server["queue-timeout"]}
             min={0}
             integer={false}
@@ -127,9 +152,9 @@ export function ServerTab() {
           />
           <NumberField
             id="eng-stall-seconds"
-            label="Timeout stall (s)"
+            label={c.srvStall}
             keyName="stall-seconds"
-            hint="Súbelo si lee expertos desde SSD (0 = nunca)."
+            hint={c.srvStallHint}
             value={engine["stall-seconds"]}
             min={0}
             placeholder="60"
@@ -140,36 +165,44 @@ export function ServerTab() {
 
       <div className="space-y-4">
         <SectionTitle
-          title="API y CORS"
-          description="Separa múltiples valores con comas."
+          title={c.srvApiTitle}
+          description={c.srvApiDesc}
         />
 
         <div className="grid gap-x-5 gap-y-4 md:grid-cols-2">
           <TextField
             id="srv-cors"
-            label="CORS origins"
+            label={c.srvCors}
             keyName="cors-origin"
-            hint="Ej. http://localhost:3000, *"
-            value={server["cors-origin"]}
-            placeholder="ninguno"
+            hint="http://localhost:3000, *"
+            value={corsRaw}
+            placeholder="none"
             mono
-            onChange={(v) => setServerField("cors-origin", toStringArray(v))}
+            onChange={(v) => {
+              const raw = v ?? "";
+              setCorsRaw(raw);
+              setServerField("cors-origin", toStringArray(raw));
+            }}
           />
           <TextField
             id="srv-allowed-host"
-            label="Allowed hosts"
+            label={c.srvAllowedHost}
             keyName="allowed-host"
-            hint='Ej. basalt.local o "*"'
-            value={server["allowed-host"]}
-            placeholder="solo localhost"
+            hint='basalt.local, "*"'
+            value={allowedHostRaw}
+            placeholder="localhost"
             mono
-            onChange={(v) => setServerField("allowed-host", toStringArray(v))}
+            onChange={(v) => {
+              const raw = v ?? "";
+              setAllowedHostRaw(raw);
+              setServerField("allowed-host", toStringArray(raw));
+            }}
           />
           <TextField
             id="srv-session-headers"
-            label="Cabeceras de sesión"
+            label={c.srvSessionHeaders}
             keyName="session-headers"
-            hint="Prioridad sobre x-opencode-session-id."
+            hint="x-opencode-session-id"
             value={server["session-headers"]}
             placeholder="x-my-session-id"
             mono
@@ -177,9 +210,9 @@ export function ServerTab() {
           />
           <TextField
             id="srv-totals-file"
-            label="Archivo de totales"
+            label={c.srvTotalsFile}
             keyName="totals-file"
-            hint='Ruta JSON o "none" / "off".'
+            hint='JSON / "none" / "off"'
             value={server["totals-file"]}
             placeholder="<config>.totals.json"
             mono
@@ -187,7 +220,7 @@ export function ServerTab() {
           />
           <SelectField
             id="srv-more-samplers"
-            label="Samplers extendidos"
+            label={c.srvMoreSamplers}
             keyName="more-samplers"
             value={server["more-samplers"]}
             options={[
@@ -198,7 +231,7 @@ export function ServerTab() {
           />
           <SelectField
             id="srv-gbnf"
-            label="Gramáticas GBNF"
+            label={c.srvGbnf}
             keyName="gbnf-grammar"
             value={server["gbnf-grammar"]}
             options={[
@@ -212,33 +245,33 @@ export function ServerTab() {
         <div className="grid gap-x-4 gap-y-0.5 border-t border-border/50 pt-2 md:grid-cols-2">
           <SwitchField
             id="srv-open"
-            label="Abrir navegador"
+            label={c.srvOpen}
             keyName="open"
-            hint="Abre la web integrada al estar listo."
+            hint={c.srvOpenHint}
             checked={server.open === true}
             onChange={(v) => setServerField("open", v)}
           />
           <SwitchField
             id="srv-lazy"
-            label="Carga diferida"
+            label={c.srvLazy}
             keyName="lazy"
-            hint="Carga pesos en la primera petición."
+            hint={c.srvLazyHint}
             checked={server.lazy === true}
             onChange={(v) => setServerField("lazy", v)}
           />
           <SwitchField
             id="srv-debug"
-            label="Modo debug"
+            label={c.srvDebug}
             keyName="debug"
-            hint="Logs por petición y texto raw."
+            hint={c.srvDebugHint}
             checked={server.debug === true}
             onChange={(v) => setServerField("debug", v)}
           />
           <SwitchField
             id="srv-request-lines"
-            label="Resumen por petición"
+            label={c.srvReqLines}
             keyName="request-lines"
-            hint="Echo en stdout por cada turno."
+            hint={c.srvReqLinesHint}
             checked={server["request-lines"] === true}
             onChange={(v) => setServerField("request-lines", v)}
           />

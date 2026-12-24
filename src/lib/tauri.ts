@@ -22,6 +22,8 @@ import type {
   HfBasaltFile,
   HfDownloadProgress,
   HfRepoSummary,
+  InstallPrereqResult,
+  InstallProgressEvent,
   LaunchAgentRequest,
   LaunchAgentResult,
   LoadedModelsSnapshot,
@@ -77,11 +79,17 @@ export const api = {
   startServer: (options: StartServerOptions) =>
     call<ServerSnapshot>("start_server", { options }),
   stopServer: () => call<ServerSnapshot>("stop_server"),
-  listLoadedModels: (host: string, port: number, apiKey?: string) =>
+  listLoadedModels: (
+    host: string,
+    port: number,
+    apiKey?: string,
+    includeProcesses = true,
+  ) =>
     call<LoadedModelsSnapshot>("list_loaded_models", {
       host,
       port,
       apiKey: apiKey || null,
+      includeProcesses,
     }),
   unloadModel: (host: string, port: number, modelId: string, apiKey?: string) =>
     call<string>("unload_model", {
@@ -183,6 +191,11 @@ export const api = {
     }),
   prepareInstallWorkspace: (installRoot: string) =>
     call<WorkspaceInitResult>("prepare_install_workspace", { installRoot }),
+  installPrerequisite: (id: string, pythonPath?: string) =>
+    call<InstallPrereqResult>("install_prerequisite", {
+      id,
+      pythonPath: pythonPath || null,
+    }),
   chatStream: (request: ChatStreamRequest) =>
     call<ChatMetrics>("chat_stream", { request }),
   cancelChatStream: (requestId: string) =>
@@ -205,6 +218,15 @@ export async function listenUpdateProgressEvents(
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<BasaltUpdateProgress>("basalt://update-progress", (event) =>
+    handler(event.payload),
+  );
+}
+
+export async function listenInstallProgressEvents(
+  handler: (progress: InstallProgressEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<InstallProgressEvent>("basalt://install-progress", (event) =>
     handler(event.payload),
   );
 }

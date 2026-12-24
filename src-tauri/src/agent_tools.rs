@@ -13,9 +13,11 @@ use crate::platform::apply_no_window;
 use crate::system_inspector;
 
 const MAX_READ_BYTES: u64 = 128 * 1024;
+const MAX_WRITE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_OUTPUT_CHARS: usize = 32_000;
 const MAX_LIST_ENTRIES: usize = 200;
 const MAX_SEARCH_HITS: usize = 80;
+const MAX_SEARCH_FILES: usize = 2_000;
 const CMD_TIMEOUT_SECS: u64 = 30;
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -157,12 +159,19 @@ pub fn get_agent_environment() -> AgentEnvironmentInfo {
 
 /// Ejecuta una herramienta del modo agéntico respetando el workspace seleccionado (o `home_dir()` por defecto).
 pub async fn execute_chat_tool(req: ExecuteChatToolRequest) -> ExecuteChatToolResult {
-    let args: Value = serde_json::from_str(if req.arguments_json.trim().is_empty() {
-        "{}"
+    let args: Value = if req.arguments_json.trim().is_empty() {
+        Value::Object(serde_json::Map::new())
     } else {
-        &req.arguments_json
-    })
-    .unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
+        match serde_json::from_str(&req.arguments_json) {
+            Ok(v) => v,
+            Err(err) => {
+                return ExecuteChatToolResult {
+                    ok: false,
+                    output: format!("Error: argumentos JSON inválidos: {err}"),
+                };
+            }
+        }
+    };
 
     let res = match req.tool_name.as_str() {
         "get_system_status" => {
@@ -173,10 +182,22 @@ pub async fn execute_chat_tool(req: ExecuteChatToolRequest) -> ExecuteChatToolRe
             )
             .await
         }
-        "list_files" => with_workspace(&req.workspace_dir, |ws| tool_list_files(ws, &args)),
-        "read_file" => with_workspace(&req.workspace_dir, |ws| tool_read_file(ws, &args)),
-        "search_text" => with_workspace(&req.workspace_dir, |ws| tool_search_text(ws, &args)),
-        "write_file" => with_workspace(&req.workspace_dir, |ws| tool_write_file(ws, &args)),
+        "list_files" | "read_file" | "search_text" | "write_file" => {
+            let tool = req.tool_name.clone();
+            let ws_opt = req.workspace_dir.clone();
+            let args_clone = args.clone();
+            tokio::task::spawn_blocking(move || {
+                with_workspace(&ws_opt, |ws| match tool.as_str() {
+                    "list_files" => tool_list_files(ws, &args_clone),
+                    "read_file" => tool_read_file(ws, &args_clone),
+                    "search_text" => tool_search_text(ws, &args_clone),
+                    "write_file" => tool_write_file(ws, &args_clone),
+                    _ => unreachable!(),
+                })
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("error interno ejecutando herramienta: {e}")))
+        }
         "run_command" => {
             let ws_path = req
                 .workspace_dir
@@ -260,13 +281,18 @@ pub fn resolve_workspace_path(
         return Ok(canon);
     }
     let mut check = joined.clone();
+    let mut tail_parts: Vec<std::ffi::OsString> = Vec::new();
     while !check.exists() {
+        let Some(name) = check.file_name() else {
+            break;
+        };
         let Some(parent) = check.parent() else {
             break;
         };
         if parent == check {
             break;
         }
+        tail_parts.push(name.to_os_string());
         check = parent.to_path_buf();
     }
     if check.exists() {
@@ -275,10 +301,13 @@ pub fn resolve_workspace_path(
         if !canon_ancestor.starts_with(root) {
             return Err("el destino apunta fuera de la carpeta de trabajo".to_string());
         }
-    } else {
-        return Err("el destino apunta fuera de la carpeta de trabajo".to_string());
+        let mut resolved = canon_ancestor;
+        for part in tail_parts.into_iter().rev() {
+            resolved.push(part);
+        }
+        return Ok(resolved);
     }
-    Ok(joined)
+    Err("el destino apunta fuera de la carpeta de trabajo".to_string())
 }
 
 fn tool_list_files(root: &Path, args: &Value) -> Result<String, String> {
@@ -309,6 +338,9 @@ fn walk_list(root: &Path, dir: &Path, depth: usize, max_depth: usize, out: &mut 
     if out.len() >= MAX_LIST_ENTRIES {
         return;
     }
+    let Ok(canon_root) = fs::canonicalize(root) else {
+        return;
+    };
     let Ok(read) = fs::read_dir(dir) else {
         return;
     };
@@ -317,6 +349,12 @@ fn walk_list(root: &Path, dir: &Path, depth: usize, max_depth: usize, out: &mut 
     for entry in entries {
         if out.len() >= MAX_LIST_ENTRIES {
             break;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = entry.path();
@@ -328,8 +366,11 @@ fn walk_list(root: &Path, dir: &Path, depth: usize, max_depth: usize, out: &mut 
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
-        if meta.is_dir() {
+        if ft.is_dir() {
             if IGNORED_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            if !fs::canonicalize(&path).is_ok_and(|c| c.starts_with(&canon_root)) {
                 continue;
             }
             out.push(format!("{rel}/"));
@@ -402,7 +443,8 @@ fn tool_search_text(root: &Path, args: &Value) -> Result<String, String> {
     let target = resolve_workspace_path(root, sub, true)?;
     let needle = query.to_lowercase();
     let mut hits = Vec::new();
-    walk_search(root, &target, &needle, 0, 5, &mut hits);
+    let mut visited = 0usize;
+    walk_search(root, &target, &needle, 0, 5, &mut visited, &mut hits);
     if hits.is_empty() {
         return Ok(format!("Sin coincidencias para '{query}'."));
     }
@@ -421,29 +463,44 @@ fn walk_search(
     needle: &str,
     depth: usize,
     max_depth: usize,
+    visited: &mut usize,
     hits: &mut Vec<String>,
 ) {
-    if hits.len() >= MAX_SEARCH_HITS {
+    if hits.len() >= MAX_SEARCH_HITS || *visited >= MAX_SEARCH_FILES {
         return;
     }
+    let Ok(canon_root) = fs::canonicalize(root) else {
+        return;
+    };
     let Ok(read) = fs::read_dir(dir) else {
         return;
     };
     for entry in read.flatten() {
-        if hits.len() >= MAX_SEARCH_HITS {
+        if hits.len() >= MAX_SEARCH_HITS || *visited >= MAX_SEARCH_FILES {
             break;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = entry.path();
         let Ok(meta) = entry.metadata() else {
             continue;
         };
-        if meta.is_dir() {
-            if !IGNORED_DIRS.contains(&name.as_str()) && depth < max_depth {
-                walk_search(root, &path, needle, depth + 1, max_depth, hits);
+        if ft.is_dir() {
+            if !name.starts_with('.')
+                && !IGNORED_DIRS.contains(&name.as_str())
+                && depth < max_depth
+                && fs::canonicalize(&path).is_ok_and(|c| c.starts_with(&canon_root))
+            {
+                walk_search(root, &path, needle, depth + 1, max_depth, visited, hits);
             }
             continue;
         }
+        *visited = visited.saturating_add(1);
         if meta.len() > 256 * 1024 {
             continue;
         }
@@ -483,12 +540,13 @@ fn tool_write_file(root: &Path, args: &Value) -> Result<String, String> {
         .get("content")
         .and_then(Value::as_str)
         .ok_or_else(|| "falta el parámetro 'content'".to_string())?;
-    let target = resolve_workspace_path(root, rel, false)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("no se pudo crear directorio padre: {e}"))?;
+    if content.len() > MAX_WRITE_BYTES {
+        return Err(format!(
+            "el contenido supera el límite permitido ({MAX_WRITE_BYTES} bytes)"
+        ));
     }
-    fs::write(&target, content.as_bytes())
+    let target = resolve_workspace_path(root, rel, false)?;
+    crate::config_manager::write_atomic(&target, content.as_bytes())
         .map_err(|e| format!("no se pudo escribir '{rel}': {e}"))?;
     Ok(format!(
         "Archivo escrito correctamente: {rel} ({} bytes)",
@@ -496,7 +554,35 @@ fn tool_write_file(root: &Path, args: &Value) -> Result<String, String> {
     ))
 }
 
+async fn read_stream_capped<R>(mut stream: R, cap: usize) -> (Vec<u8>, bool)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+    let mut out = Vec::with_capacity(cap.min(64 * 1024));
+    let mut scratch = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        match stream.read(&mut scratch).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if out.len() < cap {
+                    let take = (cap - out.len()).min(n);
+                    out.extend_from_slice(&scratch[..take]);
+                    if take < n {
+                        truncated = true;
+                    }
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+    }
+    (out, truncated)
+}
+
 async fn tool_run_command(root: &Path, args: &Value) -> Result<String, String> {
+    const MAX_CMD_OUTPUT_BYTES: usize = 512 * 1024;
     let command_text = args
         .get("command")
         .and_then(Value::as_str)
@@ -516,29 +602,79 @@ async fn tool_run_command(root: &Path, args: &Value) -> Result<String, String> {
     } else {
         let mut c = Command::new("sh");
         c.args(["-c", command_text]);
+        #[cfg(unix)]
+        {
+            c.process_group(0);
+        }
         c
     };
     cmd.current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     apply_no_window(&mut cmd);
 
-    let output = tokio::time::timeout(Duration::from_secs(CMD_TIMEOUT_SECS), cmd.output())
-        .await
-        .map_err(|_| format!("tiempo de espera agotado ({CMD_TIMEOUT_SECS}s)"))?
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("no se pudo ejecutar el comando: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let code = output.status.code().unwrap_or(-1);
+    let pid = child.id();
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let wait_fut = async {
+        let out_task = tokio::spawn(async move {
+            match stdout_pipe {
+                Some(s) => read_stream_capped(s, MAX_CMD_OUTPUT_BYTES).await,
+                None => (Vec::new(), false),
+            }
+        });
+        let err_task = tokio::spawn(async move {
+            match stderr_pipe {
+                Some(s) => read_stream_capped(s, MAX_CMD_OUTPUT_BYTES).await,
+                None => (Vec::new(), false),
+            }
+        });
+        let status = child
+            .wait()
+            .await
+            .map_err(|e| format!("no se pudo ejecutar el comando: {e}"))?;
+        let (stdout_bytes, out_trunc) = out_task.await.unwrap_or_default();
+        let (stderr_bytes, err_trunc) = err_task.await.unwrap_or_default();
+        Ok::<_, String>((status, stdout_bytes, out_trunc, stderr_bytes, err_trunc))
+    };
+
+    let (status, stdout_bytes, out_trunc, stderr_bytes, err_trunc) =
+        match tokio::time::timeout(Duration::from_secs(CMD_TIMEOUT_SECS), wait_fut).await {
+            Ok(res) => res?,
+            Err(_) => {
+                if let Some(p) = pid {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::process_manager::kill_process_tree_by_pid_blocking(p);
+                    })
+                    .await;
+                }
+                return Err(format!("tiempo de espera agotado ({CMD_TIMEOUT_SECS}s)"));
+            }
+        };
+
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
+    let stderr = String::from_utf8_lossy(&stderr_bytes);
+    let code = status.code().unwrap_or(-1);
     let mut body = format!("Código de salida: {code}");
     if !stdout.trim().is_empty() {
         body.push_str("\n--- stdout ---\n");
         body.push_str(stdout.trim());
+        if out_trunc {
+            body.push_str("\n... (stdout truncado a 512 KiB)");
+        }
     }
     if !stderr.trim().is_empty() {
         body.push_str("\n--- stderr ---\n");
         body.push_str(stderr.trim());
+        if err_trunc {
+            body.push_str("\n... (stderr truncado a 512 KiB)");
+        }
     }
     Ok(body)
 }

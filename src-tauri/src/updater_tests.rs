@@ -103,3 +103,29 @@ fn resolve_install_root_handles_bin_and_flat_layouts() {
         PathBuf::from("/opt/basalt")
     );
 }
+
+#[test]
+fn cmdline_matches_install_root_respects_path_boundaries() {
+    assert!(cmdline_matches_install_root(
+        r#""C:\basalt\bin\basalt.exe" serve --config a.json"#,
+        r"c:\basalt"
+    ));
+    assert!(!cmdline_matches_install_root(
+        r#""C:\basalt-v2\bin\basalt.exe" serve --config a.json"#,
+        r"c:\basalt"
+    ));
+    assert!(cmdline_matches_install_root(
+        "/opt/basalt/bin/basalt serve",
+        "/opt/basalt".replace('/', "\\").as_str()
+    ));
+}
+
+#[test]
+fn semver_handles_prerelease_and_archive_listing_blocks_traversal() {
+    assert!(is_newer_version("0.11.0-rc1", "0.11.0"));
+    assert!(!is_newer_version("0.11.0", "0.11.0-rc1"));
+    assert!(validate_archive_listing("bin/basalt.exe\nREADME.md\n").is_ok());
+    assert!(validate_archive_listing("../evil.exe\n").is_err());
+    assert!(validate_archive_listing("/etc/passwd\n").is_err());
+    assert!(validate_archive_listing("C:\\Windows\\evil.dll\n").is_err());
+}

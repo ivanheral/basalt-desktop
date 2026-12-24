@@ -4,13 +4,21 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
-use crate::config_manager::{find_in_path, home_dir};
+use crate::config_manager::{
+    find_all_in_path, find_in_path, home_dir, is_windows_store_python_stub,
+};
 use crate::models::GpuTelemetry;
 use crate::platform::apply_no_window;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+pub const EVENT_INSTALL_PROGRESS: &str = "basalt://install-progress";
+static INSTALL_ACTIVE: AtomicBool = AtomicBool::new(false);
 const CMD_TIMEOUT: Duration = Duration::from_secs(5);
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// Información detectada de una GPU en el sistema del usuario.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -88,6 +96,31 @@ pub struct InstallSuggestion {
     pub summary: String,
     pub command: Option<String>,
     pub url: Option<String>,
+    #[serde(default)]
+    pub can_auto_install: bool,
+}
+
+/// Evento emitido durante la instalación bajo demanda de Python o CUDA/cuBLAS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallProgressEvent {
+    pub id: String,
+    /// `starting`, `output`, `completed` o `error`.
+    pub stage: String,
+    pub line: String,
+    pub ok: Option<bool>,
+    pub exit_code: Option<i32>,
+}
+
+/// Resultado final de instalar un prerrequisito permitido desde el asistente.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallPrereqResult {
+    pub id: String,
+    pub ok: bool,
+    pub exit_code: Option<i32>,
+    pub command_label: String,
+    pub output: String,
 }
 
 /// Resultado completo del análisis de hardware y requisitos previos.
@@ -577,8 +610,51 @@ async fn inspect_python(
         &["python3", "python"]
     };
     for bin in path_bins {
-        if let Some(found) = find_in_path(bin) {
-            candidates.push((found, false));
+        for found in find_all_in_path(bin) {
+            if !is_windows_store_python_stub(&found) {
+                candidates.push((found, false));
+            }
+        }
+    }
+
+    // Rutas estándar fuera del PATH actual (útil justo después de instalar Python con winget/brew).
+    #[cfg(windows)]
+    {
+        let mut py_roots = Vec::new();
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            py_roots.push(PathBuf::from(local).join("Programs").join("Python"));
+        }
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            py_roots.push(PathBuf::from(pf));
+        }
+        for root in py_roots {
+            if let Ok(entries) = fs::read_dir(root) {
+                let mut found_dirs: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.is_dir()
+                            && p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.to_ascii_lowercase().starts_with("python3"))
+                    })
+                    .collect();
+                found_dirs.sort_by(|a, b| b.cmp(a));
+                for dir in found_dirs {
+                    candidates.push((dir.join("python.exe"), false));
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for p in [
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/opt/homebrew/bin/python3.12",
+            "/usr/local/bin/python3.12",
+        ] {
+            candidates.push((PathBuf::from(p), false));
         }
     }
 
@@ -790,7 +866,11 @@ fn find_cublas_13(
 
     if let Some(py) = python_executable.map(str::trim).filter(|s| !s.is_empty()) {
         if let Some(scripts_dir) = Path::new(py).parent() {
+            let mut roots = vec![scripts_dir.to_path_buf()];
             if let Some(env_root) = scripts_dir.parent() {
+                roots.push(env_root.to_path_buf());
+            }
+            for env_root in roots {
                 if cfg!(windows) {
                     search_dirs.push(
                         env_root
@@ -800,18 +880,40 @@ fn find_cublas_13(
                             .join("cublas")
                             .join("bin"),
                     );
-                } else if let Ok(entries) = fs::read_dir(env_root.join("lib")) {
-                    for entry in entries.flatten() {
-                        let sub = entry
-                            .path()
-                            .join("site-packages")
-                            .join("nvidia")
-                            .join("cublas")
-                            .join("lib");
-                        if sub.is_dir() {
-                            search_dirs.push(sub);
+                } else {
+                    for lib_dir in ["lib", "lib64"] {
+                        if let Ok(entries) = fs::read_dir(env_root.join(lib_dir)) {
+                            for entry in entries.flatten() {
+                                for pkg_dir in ["site-packages", "dist-packages"] {
+                                    let sub = entry
+                                        .path()
+                                        .join(pkg_dir)
+                                        .join("nvidia")
+                                        .join("cublas")
+                                        .join("lib");
+                                    if sub.is_dir() {
+                                        search_dirs.push(sub);
+                                    }
+                                }
+                            }
                         }
                     }
+                }
+            }
+        }
+    }
+    #[cfg(unix)]
+    if let Some(home) = home_dir() {
+        if let Ok(entries) = fs::read_dir(home.join(".local").join("lib")) {
+            for entry in entries.flatten() {
+                let sub = entry
+                    .path()
+                    .join("site-packages")
+                    .join("nvidia")
+                    .join("cublas")
+                    .join("lib");
+                if sub.is_dir() {
+                    search_dirs.push(sub);
                 }
             }
         }
@@ -920,6 +1022,9 @@ fn build_install_suggestions(
     cuda: &CudaStatus,
 ) -> Vec<InstallSuggestion> {
     let mut items = Vec::new();
+    let has_winget = os == "windows" && find_winget_bin().is_some();
+    let has_brew = os == "macos" && find_brew_bin().is_some();
+    let has_linux_pip = os == "linux" && python.found && python.executable.is_some();
 
     if has_nvidia_gpu && has_blackwell_gpu {
         items.push(InstallSuggestion {
@@ -929,6 +1034,7 @@ fn build_install_suggestions(
             summary: "Arquitectura óptima detectada para Basalt.".into(),
             command: None,
             url: None,
+            can_auto_install: false,
         });
     } else if has_nvidia_gpu {
         items.push(InstallSuggestion {
@@ -938,6 +1044,7 @@ fn build_install_suggestions(
             summary: "GPU NVIDIA presente, pero no es Blackwell (sm_100/sm_120); comprueba soporte de tu build de Basalt.".into(),
             command: None,
             url: Some("https://github.com/jesdga95/basalt".into()),
+            can_auto_install: false,
         });
     } else {
         items.push(InstallSuggestion {
@@ -952,6 +1059,7 @@ fn build_install_suggestions(
             },
             command: None,
             url: Some("https://www.nvidia.com/drivers".into()),
+            can_auto_install: false,
         });
     }
 
@@ -975,22 +1083,42 @@ fn build_install_suggestions(
             summary,
             command: cmd,
             url: Some("https://www.nvidia.com/drivers".into()),
+            can_auto_install: false,
         });
     }
 
-    if has_nvidia_gpu && cuda.needs_cuda_13 {
-        let cmd = match os {
-            "windows" => Some("winget install Nvidia.CUDA".into()),
-            "linux" => Some("pip install nvidia-cublas-cu13".into()),
-            _ => None,
+    if cuda.needs_cuda_13 || (os == "windows" && !cuda.cublas_13_ready) {
+        let (cmd, can_auto, summary) = match os {
+            "windows" => (
+                Some("winget install --id Nvidia.CUDA -e --source winget".into()),
+                has_winget,
+                if !has_nvidia_gpu {
+                    "No se detectó GPU NVIDIA aún, pero puedes instalar CUDA Toolkit 13 con winget o desde la descarga oficial de NVIDIA.".into()
+                } else if has_winget {
+                    "No se localizó cublas64_13.dll. Puedes instalar CUDA Toolkit 13 con winget o desde la descarga oficial de NVIDIA.".into()
+                } else {
+                    "No se localizó cublas64_13.dll y winget no está disponible en el equipo. Instala CUDA Toolkit 13 desde la descarga oficial de NVIDIA.".into()
+                },
+            ),
+            "linux" => (
+                Some("python3 -m pip install nvidia-cublas-cu13".into()),
+                has_linux_pip,
+                "No se localizó libcublas.so.13. Instala CUDA Toolkit 13 o el paquete nvidia-cublas-cu13.".into(),
+            ),
+            _ => (
+                None,
+                false,
+                "No se localizó cuBLAS 13. Instala CUDA Toolkit 13 desde la web oficial de NVIDIA.".into(),
+            ),
         };
         items.push(InstallSuggestion {
             id: "cuda".into(),
             title: "CUDA 13 / cuBLAS 13".into(),
-            status: "missing".into(),
-            summary: "No se localizó cublas64_13.dll / libcublas.so.13. Instala CUDA Toolkit 13 o nvidia-cublas.".into(),
+            status: if has_nvidia_gpu { "missing" } else { "warn" }.into(),
+            summary,
             command: cmd,
             url: Some("https://developer.nvidia.com/cuda-downloads".into()),
+            can_auto_install: can_auto,
         });
     } else if has_nvidia_gpu {
         items.push(InstallSuggestion {
@@ -1000,18 +1128,35 @@ fn build_install_suggestions(
             summary: cuda.recommendation.clone(),
             command: None,
             url: None,
+            can_auto_install: false,
         });
     }
 
     if python.needs_install {
-        let cmd = match os {
-            "windows" => Some("winget install Python.Python.3.12".into()),
-            "macos" => Some("brew install python@3.12".into()),
-            _ => Some("sudo apt-get update && sudo apt-get install -y python3 python3-venv".into()),
+        let (cmd, can_auto) = match os {
+            "windows" => (
+                Some("winget install --id Python.Python.3.12 -e --source winget".into()),
+                has_winget,
+            ),
+            "macos" => (Some("brew install python@3.12".into()), has_brew),
+            _ => (
+                Some("sudo apt-get update && sudo apt-get install -y python3 python3-venv".into()),
+                false,
+            ),
         };
         let summary = if os == "linux" {
             format!(
                 "{} (En Fedora usa dnf install python3; en Arch usa pacman -S python.)",
+                python.recommendation
+            )
+        } else if os == "windows" && !has_winget {
+            format!(
+                "{} (winget no detectado; usa el instalador oficial de python.org.)",
+                python.recommendation
+            )
+        } else if os == "macos" && !has_brew {
+            format!(
+                "{} (Homebrew no detectado; usa el instalador oficial de python.org.)",
                 python.recommendation
             )
         } else {
@@ -1028,6 +1173,7 @@ fn build_install_suggestions(
             summary,
             command: cmd,
             url: Some("https://www.python.org/downloads/".into()),
+            can_auto_install: can_auto,
         });
     } else {
         items.push(InstallSuggestion {
@@ -1037,6 +1183,7 @@ fn build_install_suggestions(
             summary: python.recommendation.clone(),
             command: None,
             url: None,
+            can_auto_install: false,
         });
     }
 
@@ -1059,9 +1206,291 @@ fn build_install_suggestions(
         },
         command: None,
         url: Some("https://github.com/jesdga95/basalt".into()),
+        can_auto_install: false,
     });
 
     items
+}
+
+fn find_winget_bin() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    if let Some(p) = find_in_path("winget.exe").or_else(|| find_in_path("winget")) {
+        return Some(p);
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let candidate = PathBuf::from(local)
+            .join("Microsoft")
+            .join("WindowsApps")
+            .join("winget.exe");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn find_brew_bin() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    if let Some(p) = find_in_path("brew") {
+        return Some(p);
+    }
+    for candidate in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] {
+        let p = PathBuf::from(candidate);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn resolve_prereq_command(
+    id: &str,
+    python_path: Option<&str>,
+) -> Result<(PathBuf, Vec<String>, String), String> {
+    match (std::env::consts::OS, id) {
+        ("windows", "python") => {
+            let winget = find_winget_bin()
+                .ok_or_else(|| "winget no está disponible en este equipo".to_string())?;
+            let args = vec![
+                "install".into(),
+                "--id".into(),
+                "Python.Python.3.12".into(),
+                "-e".into(),
+                "--source".into(),
+                "winget".into(),
+                "--accept-package-agreements".into(),
+                "--accept-source-agreements".into(),
+            ];
+            Ok((
+                winget,
+                args,
+                "winget install --id Python.Python.3.12 -e --source winget".into(),
+            ))
+        }
+        ("windows", "cuda") => {
+            let winget = find_winget_bin()
+                .ok_or_else(|| "winget no está disponible en este equipo".to_string())?;
+            let args = vec![
+                "install".into(),
+                "--id".into(),
+                "Nvidia.CUDA".into(),
+                "-e".into(),
+                "--source".into(),
+                "winget".into(),
+                "--accept-package-agreements".into(),
+                "--accept-source-agreements".into(),
+            ];
+            Ok((
+                winget,
+                args,
+                "winget install --id Nvidia.CUDA -e --source winget".into(),
+            ))
+        }
+        ("macos", "python") => {
+            let brew = find_brew_bin()
+                .ok_or_else(|| "Homebrew no está disponible en este equipo".to_string())?;
+            Ok((
+                brew,
+                vec!["install".into(), "python@3.12".into()],
+                "brew install python@3.12".into(),
+            ))
+        }
+        ("linux", "cuda") => {
+            let py = python_path
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && Path::new(s).is_file())
+                .map(PathBuf::from)
+                .or_else(|| find_in_path("python3"))
+                .ok_or_else(|| "python3 no está instalado para ejecutar pip".to_string())?;
+            Ok((
+                py,
+                vec![
+                    "-m".into(),
+                    "pip".into(),
+                    "install".into(),
+                    "nvidia-cublas-cu13".into(),
+                ],
+                "python3 -m pip install nvidia-cublas-cu13".into(),
+            ))
+        }
+        _ => Err(format!(
+            "la instalación automática de '{id}' no está soportada en {}",
+            std::env::consts::OS
+        )),
+    }
+}
+
+fn is_benign_winget_code(code: Option<i32>) -> bool {
+    // 3010 = reboot required; -1978335189 (0x8A15002B) = already installed / no upgrade; -1978335135 (0x8A150061) = already installed.
+    matches!(
+        code,
+        Some(0) | Some(3010) | Some(-1978335189) | Some(-1978335135)
+    )
+}
+
+async fn read_install_lines<R>(reader: R, tx: tokio::sync::mpsc::UnboundedSender<String>)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut buf_reader = BufReader::new(reader);
+    let mut raw = Vec::with_capacity(256);
+    loop {
+        raw.clear();
+        match buf_reader.read_until(b'\n', &mut raw).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let decoded = String::from_utf8_lossy(&raw);
+                for part in decoded.split('\r') {
+                    let trimmed = part.trim();
+                    if !trimmed.is_empty() && tx.send(trimmed.to_string()).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Instala bajo demanda un prerrequisito permitido (`python` o `cuda`) sin shell y emitiendo progreso.
+pub async fn install_prerequisite(
+    app: &AppHandle,
+    id: &str,
+    python_path: Option<&str>,
+) -> Result<InstallPrereqResult, String> {
+    if INSTALL_ACTIVE
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("ya hay una instalación en curso; espera a que finalice".to_string());
+    }
+    struct ResetInstall;
+    impl Drop for ResetInstall {
+        fn drop(&mut self) {
+            INSTALL_ACTIVE.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = ResetInstall;
+
+    let trimmed_id = id.trim().to_ascii_lowercase();
+    let (program, args, command_label) = resolve_prereq_command(&trimmed_id, python_path)?;
+
+    let emit = |stage: &str, line: String, ok: Option<bool>, exit_code: Option<i32>| {
+        let _ = app.emit(
+            EVENT_INSTALL_PROGRESS,
+            InstallProgressEvent {
+                id: trimmed_id.clone(),
+                stage: stage.to_string(),
+                line,
+                ok,
+                exit_code,
+            },
+        );
+    };
+
+    emit("starting", command_label.clone(), None, None);
+
+    let mut cmd = Command::new(&program);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
+    apply_no_window(&mut cmd);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("no se pudo iniciar '{}': {e}", program.display()))?;
+    let pid = child.id();
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let mut lines_buf: Vec<String> = Vec::new();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+    if let Some(out) = stdout {
+        let tx_out = tx.clone();
+        tokio::spawn(read_install_lines(out, tx_out));
+    }
+    if let Some(err) = stderr {
+        let tx_err = tx.clone();
+        tokio::spawn(read_install_lines(err, tx_err));
+    }
+    drop(tx);
+
+    let wait_res = tokio::time::timeout(INSTALL_TIMEOUT, async {
+        while let Some(line) = rx.recv().await {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                if lines_buf.len() >= 120 {
+                    lines_buf.remove(0);
+                }
+                lines_buf.push(trimmed.to_string());
+                emit("output", trimmed.to_string(), None, None);
+            }
+        }
+        child.wait().await
+    })
+    .await;
+
+    let status = match wait_res {
+        Ok(Ok(st)) => st,
+        Ok(Err(e)) => {
+            let msg = format!("error esperando al instalador: {e}");
+            emit("error", msg.clone(), Some(false), None);
+            return Err(msg);
+        }
+        Err(_) => {
+            if let Some(p) = pid {
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::process_manager::kill_process_tree_by_pid_blocking(p);
+                })
+                .await;
+            }
+            let _ = child.kill().await;
+            let msg = "la instalación superó el tiempo máximo (15 min)".to_string();
+            emit("error", msg.clone(), Some(false), None);
+            return Err(msg);
+        }
+    };
+
+    let exit_code = status.code();
+    let ok = status.success() || (cfg!(windows) && is_benign_winget_code(exit_code));
+    let output = lines_buf.join("\n");
+    emit(
+        if ok { "completed" } else { "error" },
+        if ok {
+            if exit_code == Some(3010) {
+                format!("Instalación de '{trimmed_id}' completada (se recomienda reiniciar el sistema).")
+            } else {
+                format!("Instalación de '{trimmed_id}' completada.")
+            }
+        } else {
+            format!(
+                "El instalador terminó con código {}.",
+                exit_code
+                    .map(|c| c.to_string())
+                    .unwrap_or_else(|| "desconocido".into())
+            )
+        },
+        Some(ok),
+        exit_code,
+    );
+
+    Ok(InstallPrereqResult {
+        id: trimmed_id,
+        ok,
+        exit_code,
+        command_label,
+        output,
+    })
 }
 
 fn nearest_existing_ancestor(path: &Path) -> PathBuf {

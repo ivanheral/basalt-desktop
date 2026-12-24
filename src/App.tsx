@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { SettingsModal } from "@/components/layout/SettingsModal";
@@ -85,29 +85,46 @@ export default function App() {
       appendLogs(batch);
     };
 
-    void listenLogEvents((entry) => {
-      if (!active) return;
-      pendingLogs.push(entry);
-      if (flushTimer === null) {
-        flushTimer = window.setTimeout(flushLogs, 150);
-      }
-    }).then((fn) => unlisteners.push(fn));
+    const register = (promise: Promise<() => void>) => {
+      void promise.then((fn) => {
+        if (!active) fn();
+        else unlisteners.push(fn);
+      });
+    };
 
-    void listenStatusEvents((snap) => {
-      if (active) setServerSnapshot(snap);
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listenLogEvents((entry) => {
+        if (!active) return;
+        pendingLogs.push(entry);
+        if (flushTimer === null) {
+          flushTimer = window.setTimeout(flushLogs, 150);
+        }
+      }),
+    );
 
-    void listenHfProgressEvents((progress) => {
-      if (active) upsertHfDownload(progress);
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listenStatusEvents((snap) => {
+        if (active) setServerSnapshot(snap);
+      }),
+    );
 
-    void listenChatEvents((event) => {
-      if (active) applyChatEvent(event);
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listenHfProgressEvents((progress) => {
+        if (active) upsertHfDownload(progress);
+      }),
+    );
 
-    void listenUpdateProgressEvents((progress) => {
-      if (active) setUpdateProgress(progress);
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listenChatEvents((event) => {
+        if (active) applyChatEvent(event);
+      }),
+    );
+
+    register(
+      listenUpdateProgressEvents((progress) => {
+        if (active) setUpdateProgress(progress);
+      }),
+    );
 
     return () => {
       active = false;
@@ -135,6 +152,7 @@ export default function App() {
   // Atajos globales: Ctrl+K (paleta), Ctrl+1..5 (vistas), Ctrl+, (Ajustes), Ctrl+S (guardar perfil), Esc.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (wizardOpen) return;
       if (e.key === "Escape") {
         if (commandPaletteOpen) setCommandPaletteOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
@@ -165,6 +183,7 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    wizardOpen,
     commandPaletteOpen,
     setCommandPaletteOpen,
     settingsOpen,
@@ -204,17 +223,33 @@ export default function App() {
     };
   }, [serverPid, healthReachable, activeSection, pollHealth, refreshLoadedModels]);
 
-  // Los avisos informativos se cierran solos; los errores permanecen hasta leerlos o copiarlos.
+  // Los avisos informativos se cierran solos sin reiniciar timers existentes al añadir nuevos toasts.
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
   useEffect(() => {
-    const autoClose = toasts.filter((item) => item.kind !== "error");
-    if (autoClose.length === 0) return;
-    const timers = autoClose.map((item) =>
-      window.setTimeout(() => dismissToast(item.id), 4000),
-    );
-    return () => {
-      for (const id of timers) window.clearTimeout(id);
-    };
+    const timers = toastTimersRef.current;
+    const liveIds = new Set(toasts.map((item) => item.id));
+    for (const [id, timer] of timers.entries()) {
+      if (!liveIds.has(id)) {
+        window.clearTimeout(timer);
+        timers.delete(id);
+      }
+    }
+    for (const item of toasts) {
+      if (item.kind === "error" || timers.has(item.id)) continue;
+      const timer = window.setTimeout(() => {
+        timers.delete(item.id);
+        dismissToast(item.id);
+      }, 4000);
+      timers.set(item.id, timer);
+    }
   }, [toasts, dismissToast]);
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   return (
     <AppShell>

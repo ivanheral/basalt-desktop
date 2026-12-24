@@ -1,4 +1,4 @@
-import { splitCliArgs } from "@/schemas/basaltConfig";
+import { quoteCliArg, splitCliArgs } from "@/schemas/basaltConfig";
 import type { BasaltConfigV2, LogEntry, ProfileRecord } from "@/types/config";
 
 /** Claves gestionadas por el servidor HTTP Python (no aparecen en `basalt --list-flags`). */
@@ -136,6 +136,17 @@ export function getUnsupportedConfigFlags(
 }
 
 function getLatestLaunchLogs(logs: LogEntry[]): LogEntry[] {
+  let latestLaunchId: number | null = null;
+  for (let i = logs.length - 1; i >= 0; i--) {
+    if (typeof logs[i].launchId === "number") {
+      latestLaunchId = logs[i].launchId ?? null;
+      break;
+    }
+  }
+  if (latestLaunchId !== null) {
+    return logs.filter((entry) => entry.launchId === latestLaunchId);
+  }
+  // Fallback para entradas antiguas o tests sin launchId estructurado.
   let startIdx = 0;
   for (let i = logs.length - 1; i >= 0; i--) {
     if (logs[i].stream === "system" && logs[i].message.includes("Lanzando (PID")) {
@@ -219,7 +230,7 @@ export function removeFlagFromCliArgs(extraArgsRaw: string, rawFlag: string): st
     if (cur.toLowerCase().startsWith(`${target}=`)) continue;
     out.push(cur);
   }
-  return out.map((a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(" ");
+  return out.map(quoteCliArg).join(" ");
 }
 
 /** Busca si existe un perfil guardado cuyo modelo coincida con la ruta `.basalt` elegida. */

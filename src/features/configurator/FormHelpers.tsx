@@ -1,20 +1,22 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Info } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { useI18n } from "@/i18n/useI18n";
 import { PARAM_TOOLTIPS } from "./paramTooltips";
 
 /** Icono informativo con tooltip ligero al pasar el ratón o enfocar con teclado. */
 export function InfoTooltip({ text, label }: { text?: string; label: string }) {
+  const { t } = useI18n();
   if (!text) return null;
   return (
     <span className="group/tip relative inline-flex shrink-0 items-center align-middle">
       <button
         type="button"
         tabIndex={0}
-        aria-label={`Ayuda: ${label}`}
+        aria-label={`${t.extra.helpAriaPrefix}: ${label}`}
         className="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full text-muted-foreground/75 transition-colors hover:text-brand-light focus-visible:text-brand-light focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         <Info className="h-3 w-3" />
@@ -135,7 +137,14 @@ export function NumberField({
   integer?: boolean;
   onChange: (val: number | undefined) => void;
 }) {
-  const str = value === undefined || value === null ? "" : String(value);
+  const externalStr = value === undefined || value === null ? "" : String(value);
+  const [draft, setDraft] = useState(externalStr);
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setDraft(externalStr);
+  }, [externalStr, focused]);
+
   return (
     <FieldWrapper id={id} label={label} keyName={keyName} hint={hint} tooltip={tooltip}>
       <Input
@@ -144,14 +153,26 @@ export function NumberField({
         min={min}
         max={max}
         step={step ?? (integer ? 1 : "any")}
-        value={str}
+        value={focused ? draft : externalStr}
         placeholder={placeholder}
         className="font-mono text-xs tabular-nums"
+        onFocus={() => {
+          setDraft(externalStr);
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          setDraft(externalStr);
+        }}
         onChange={(e) => {
-          const raw = e.target.value.trim();
-          if (raw === "") return onChange(undefined);
-          const parsed = integer ? parseInt(raw, 10) : parseFloat(raw);
-          if (Number.isFinite(parsed)) onChange(parsed);
+          const raw = e.target.value;
+          setDraft(raw);
+          const trimmed = raw.trim();
+          if (trimmed === "") return onChange(undefined);
+          const parsed = Number(trimmed);
+          if (!Number.isFinite(parsed)) return;
+          if (integer && !Number.isInteger(parsed)) return;
+          onChange(parsed);
         }}
       />
     </FieldWrapper>
@@ -166,7 +187,7 @@ export function SelectField({
   tooltip,
   value,
   options,
-  placeholder = "Por defecto",
+  placeholder,
   onChange,
 }: {
   id: string;
@@ -179,6 +200,7 @@ export function SelectField({
   placeholder?: string;
   onChange: (val: string | undefined) => void;
 }) {
+  const { t } = useI18n();
   const str = value === undefined || value === null ? "" : String(value);
   return (
     <FieldWrapper id={id} label={label} keyName={keyName} hint={hint} tooltip={tooltip}>
@@ -188,7 +210,7 @@ export function SelectField({
         className="text-xs"
         onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
       >
-        <option value="">{placeholder}</option>
+        <option value="">{placeholder ?? t.extra.selectDefault}</option>
         {options.map((opt) => (
           <option key={opt.value} value={opt.value}>
             {opt.label}

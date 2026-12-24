@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { DiagnosticsView } from "@/features/diagnostics/DiagnosticsView";
 import { useI18n } from "@/i18n/useI18n";
 import {
@@ -96,7 +96,11 @@ export function MonitorView() {
   const startupDiag = useMemo(() => extractStartupDiagnostics(logs), [logs]);
   const oomError = useMemo(() => extractVramOomContextError(logs), [logs]);
   const nextContextStep = oomError ? stepDownContext(oomError.context) : null;
-  const hasVisionEnabled = Boolean(config.models[0]?.vision);
+  const rawVision = config.models[0]?.vision;
+  const hasVisionEnabled =
+    rawVision !== undefined &&
+    rawVision !== null &&
+    !["", "off", "0", "false", "none"].includes(String(rawVision).trim().toLowerCase());
   const hasSpecEnabled = useMemo(
     () => hasActiveDrafterSpec(config, extraArgsRaw, logs),
     [config, extraArgsRaw, logs],
@@ -128,24 +132,29 @@ export function MonitorView() {
   };
 
   return (
-    <div className="space-y-5">
-      <div className="grid gap-5 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="pb-4">
+    <div className="space-y-4">
+      <div className="grid gap-3 lg:grid-cols-12">
+        <Card className="lg:col-span-7">
+          <CardContent className="space-y-2 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle>{t.monitor.statusTitle}</CardTitle>
-                <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="shrink-0 text-xs font-medium text-foreground">
+                  {t.monitor.statusTitle}
+                </h2>
+                <span
+                  className="hidden truncate font-mono text-[10px] text-muted-foreground sm:inline"
+                  title={snapshot.commandLine ?? `http://${endpoint.host}:${endpoint.port}/health`}
+                >
                   {snapshot.commandLine ?? `http://${endpoint.host}:${endpoint.port}/health`}
-                </p>
+                </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5">
                 {snapshot.pid === null && health?.reachable && (
-                  <Badge variant="success">
+                  <Badge variant="success" className="text-[10px]">
                     {t.extra.externalBadge} · {t.status[health.status]}
                   </Badge>
                 )}
-                <Badge variant={meta.variant}>
+                <Badge variant={meta.variant} className="text-[10px]">
                   {t.status[snapshot.status]}
                   {snapshot.loadPercent !== null && snapshot.status === "loading"
                     ? ` · ${snapshot.loadPercent.toFixed(0)}%`
@@ -153,43 +162,39 @@ export function MonitorView() {
                 </Badge>
               </div>
             </div>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid grid-cols-2 divide-y divide-border/50 border-t border-border/50 pt-4 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-              <div className="pb-3 sm:pr-4 sm:pb-0">
-                <p className="text-[11px] text-muted-foreground">PID</p>
-                <p className="mt-1 font-mono text-sm font-medium tabular-nums">
-                  {snapshot.pid ?? "—"}
-                </p>
-              </div>
-              <div className="pb-3 sm:px-4 sm:pb-0">
-                <p className="text-[11px] text-muted-foreground">{t.extra.monitorModel}</p>
-                <p
-                  className="mt-1 truncate font-mono text-sm font-medium"
-                  title={snapshot.model ?? health?.model ?? ""}
-                >
-                  {snapshot.model ?? health?.model ?? "—"}
-                </p>
-              </div>
-              <div className="pt-3 sm:px-4 sm:pt-0">
-                <p className="text-[11px] text-muted-foreground">{t.extra.monitorContext}</p>
-                <p className="mt-1 font-mono text-sm font-medium tabular-nums">
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-border/50 pt-2 font-mono text-[11px] tabular-nums">
+              <span className="text-muted-foreground">
+                <span className="font-sans">PID </span>
+                <span className="text-foreground">{snapshot.pid ?? "—"}</span>
+              </span>
+              <span
+                className="min-w-0 max-w-[16rem] truncate text-muted-foreground"
+                title={snapshot.model ?? health?.model ?? ""}
+              >
+                <span className="font-sans">{t.extra.monitorModel} </span>
+                <span className="text-foreground">{snapshot.model ?? health?.model ?? "—"}</span>
+              </span>
+              <span className="text-muted-foreground">
+                <span className="font-sans">{t.extra.monitorContext} </span>
+                <span className="text-foreground">
                   {(snapshot.maxContext ?? health?.maxContext)?.toLocaleString(locale) ?? "—"}
-                </p>
-              </div>
-              <div className="pt-3 sm:pl-4 sm:pt-0">
-                <p className="text-[11px] text-muted-foreground">/health</p>
-                <p className="mt-1 font-mono text-sm font-medium tabular-nums">
+                </span>
+              </span>
+              <span className="text-muted-foreground">
+                <span className="font-sans">/health </span>
+                <span className="text-foreground">
                   {health?.reachable ? `HTTP ${health.httpStatus}` : t.extra.monitorNoResponse}
-                </p>
-              </div>
+                </span>
+              </span>
             </div>
 
             {(snapshot.lastError || snapshot.message) && (
               <p
-                className={`border-t border-border/50 pt-3 font-mono text-xs ${
+                className={`truncate border-t border-border/50 pt-1.5 font-mono text-[11px] ${
                   snapshot.lastError ? "text-destructive" : "text-muted-foreground"
                 }`}
+                title={snapshot.lastError ?? snapshot.message ?? undefined}
               >
                 {snapshot.lastError ?? snapshot.message}
               </p>
@@ -197,51 +202,52 @@ export function MonitorView() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle>{t.monitor.quickActions}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-1">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-full justify-between"
-              onClick={() => setActiveSection("agents")}
-            >
-              {t.monitor.launchAgent}
-              <Bot className="h-3.5 w-3.5 text-muted-foreground" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full justify-between text-foreground/90"
-              onClick={() => void openExternalUrl(endpoint.dashboardUrl)}
-            >
-              {t.monitor.openDashboard}
-              <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full justify-between text-foreground/90"
-              onClick={() => void openExternalUrl(endpoint.docsUrl)}
-            >
-              {t.monitor.openDocs}
-              <BookOpen className="h-3.5 w-3.5 text-muted-foreground" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full justify-between font-mono text-[11px] text-muted-foreground"
-              onClick={() => void handleCopyApiUrl()}
-            >
-              <span className="truncate">{endpoint.apiBaseUrl}</span>
-              {copiedUrl ? (
-                <Check className="h-3.5 w-3.5 text-success" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-            </Button>
+        <Card className="lg:col-span-5">
+          <CardContent className="space-y-2 p-3.5">
+            <h2 className="text-xs font-medium text-foreground">{t.monitor.quickActions}</h2>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-7 gap-1.5 px-2.5 text-[11px]"
+                onClick={() => setActiveSection("agents")}
+              >
+                <Bot className="h-3 w-3 text-muted-foreground" />
+                {t.monitor.launchAgent}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1.5 px-2.5 text-[11px] text-foreground/90"
+                onClick={() => void openExternalUrl(endpoint.dashboardUrl)}
+              >
+                <ExternalLink className="h-3 w-3 text-muted-foreground" />
+                {t.monitor.openDashboard}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1.5 px-2.5 text-[11px] text-foreground/90"
+                onClick={() => void openExternalUrl(endpoint.docsUrl)}
+              >
+                <BookOpen className="h-3 w-3 text-muted-foreground" />
+                {t.monitor.openDocs}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 max-w-full gap-1.5 px-2.5 font-mono text-[10px] text-muted-foreground"
+                title={endpoint.apiBaseUrl}
+                onClick={() => void handleCopyApiUrl()}
+              >
+                <span className="truncate">{endpoint.apiBaseUrl}</span>
+                {copiedUrl ? (
+                  <Check className="h-3 w-3 shrink-0 text-success" />
+                ) : (
+                  <Copy className="h-3 w-3 shrink-0" />
+                )}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -451,7 +457,11 @@ export function MonitorView() {
               size="sm"
               variant="secondary"
               disabled={busyAction !== null}
-              onClick={() => void stopAllModels().then(() => startServer())}
+              onClick={() =>
+                void stopAllModels().then((ok) => {
+                  if (ok) void startServer();
+                })
+              }
             >
               {t.extra.errPortBusyFix}
             </Button>
@@ -487,7 +497,7 @@ export function MonitorView() {
             value: tel.cpuPct != null ? `${tel.cpuPct.toFixed(1)}%` : "—",
           },
           ...(tel.diskReadMb != null
-            ? [{ label: "Disco", value: `${tel.diskReadMb.toFixed(1)} MB/s` }]
+            ? [{ label: t.extra.telemetryDisk, value: `${tel.diskReadMb.toFixed(1)} MB/s` }]
             : []),
           {
             label: t.extra.telemetrySlots,

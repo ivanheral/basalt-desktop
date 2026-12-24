@@ -17,8 +17,8 @@ export function ConfiguratorView() {
   const activeProfileId = useBasaltStore((s) => s.settings.activeProfileId);
   const profiles = useBasaltStore((s) => s.profiles);
   const configDirty = useBasaltStore((s) => s.configDirty);
-  const jsonError = useBasaltStore((s) => s.jsonError);
   const validationIssues = useBasaltStore((s) => s.validationIssues);
+  const extraArgsError = useBasaltStore((s) => s.extraArgsError);
   const saveCurrentToActiveProfile = useBasaltStore((s) => s.saveCurrentToActiveProfile);
   const createProfile = useBasaltStore((s) => s.createProfile);
 
@@ -29,17 +29,20 @@ export function ConfiguratorView() {
   const [savingProfile, setSavingProfile] = useState(false);
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
-  const errorCount = jsonError ? 1 : validationIssues.length;
+  const errorCount = validationIssues.length;
+  const saveDisabled = errorCount > 0 || Boolean(extraArgsError);
 
   const handleSaveAsSubmit = async () => {
     const trimmedName = newProfileName.trim();
-    if (!trimmedName || errorCount > 0 || savingProfile) return;
+    if (!trimmedName || saveDisabled || savingProfile) return;
     setSavingProfile(true);
     try {
-      await createProfile(trimmedName, newProfileDesc.trim(), false);
-      setNewProfileName("");
-      setNewProfileDesc("");
-      setShowSaveAs(false);
+      const ok = await createProfile(trimmedName, newProfileDesc.trim(), false);
+      if (ok) {
+        setNewProfileName("");
+        setNewProfileDesc("");
+        setShowSaveAs(false);
+      }
     } finally {
       setSavingProfile(false);
     }
@@ -62,7 +65,7 @@ export function ConfiguratorView() {
             <Button
               size="sm"
               variant={configDirty ? "secondary" : "ghost"}
-              disabled={errorCount > 0}
+              disabled={saveDisabled}
               className={
                 configDirty
                   ? "border border-warning/35 text-warning hover:bg-warning/10"
@@ -80,11 +83,11 @@ export function ConfiguratorView() {
             size="sm"
             variant={showSaveAs ? "secondary" : "ghost"}
             aria-pressed={showSaveAs}
-            disabled={errorCount > 0}
+            disabled={saveDisabled}
             onClick={() => {
               setShowSaveAs((v) => !v);
               if (!showSaveAs && activeProfile && !newProfileName) {
-                setNewProfileName(`${activeProfile.name} (copia)`);
+                setNewProfileName(`${activeProfile.name} (${t.extra.copySuffix})`);
               }
             }}
           >

@@ -1,5 +1,7 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
+use reqwest::Client;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -12,6 +14,11 @@ use crate::platform::{build_http_client, format_host_port, normalize_connect_hos
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(1500);
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+
+fn shared_http_client() -> &'static Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT.get_or_init(|| build_http_client(None))
+}
 
 /// Consulta `GET /health` del servidor Basalt sin depender de OpenSSL/TLS externo.
 pub async fn check_health(host: &str, port: u16, timeout: Option<Duration>) -> HealthStatus {
@@ -55,6 +62,9 @@ async fn fetch_health_http(addr: &str, host_header: &str) -> Result<(u16, String
             return Err("respuesta /health demasiado grande".to_string());
         }
         buf.extend_from_slice(&chunk[..read]);
+        if http_response_complete(&buf) {
+            break;
+        }
     }
 
     split_http_response_bytes(&buf)
@@ -96,7 +106,7 @@ fn split_http_response_bytes(raw: &[u8]) -> Result<(u16, String), String> {
     });
 
     let body = if is_chunked {
-        String::from_utf8_lossy(&decode_chunked_body_bytes(body_raw)).into_owned()
+        String::from_utf8_lossy(&decode_chunked_body_bytes(body_raw)?).into_owned()
     } else {
         String::from_utf8_lossy(body_raw).into_owned()
     };
@@ -104,29 +114,56 @@ fn split_http_response_bytes(raw: &[u8]) -> Result<(u16, String), String> {
     Ok((http_status, body))
 }
 
-fn decode_chunked_body_bytes(input: &[u8]) -> Vec<u8> {
+fn decode_chunked_body_bytes(input: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(input.len());
     let mut rest = input;
     while let Some(crlf_pos) = rest.windows(2).position(|w| w == b"\r\n") {
         let size_line = String::from_utf8_lossy(&rest[..crlf_pos]);
         let hex_size = size_line.split(';').next().unwrap_or("").trim();
-        let Ok(size) = usize::from_str_radix(hex_size, 16) else {
-            break;
-        };
+        let size = usize::from_str_radix(hex_size, 16)
+            .map_err(|_| format!("tamaño de chunk HTTP inválido: '{hex_size}'"))?;
         if size == 0 {
-            break;
+            return Ok(out);
         }
         let after_size = &rest[crlf_pos + 2..];
         if after_size.len() < size {
-            out.extend_from_slice(after_size);
-            break;
+            return Err("respuesta HTTP chunked truncada".to_string());
         }
         out.extend_from_slice(&after_size[..size]);
         rest = after_size[size..]
             .strip_prefix(b"\r\n")
-            .unwrap_or(&after_size[size..]);
+            .ok_or_else(|| "chunk HTTP sin terminador CRLF".to_string())?;
     }
-    out
+    Err("respuesta HTTP chunked incompleta".to_string())
+}
+
+fn find_content_length(head: &str) -> Option<usize> {
+    head.lines().find_map(|line| {
+        let (k, v) = line.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("content-length")
+            .then(|| v.trim().parse::<usize>().ok())
+            .flatten()
+    })
+}
+
+fn http_response_complete(buf: &[u8]) -> bool {
+    let Some((_, body_start)) = find_header_end(buf) else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&buf[..body_start]);
+    let body = &buf[body_start..];
+    if let Some(cl) = find_content_length(&head) {
+        return body.len() >= cl;
+    }
+    let is_chunked = head.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.starts_with("transfer-encoding:") && lower.contains("chunked")
+    });
+    if is_chunked {
+        return body.windows(5).any(|w| w == b"0\r\n\r\n") || body.starts_with(b"0\r\n\r\n");
+    }
+    false
 }
 
 /// Convierte una respuesta HTTP de `/health` de Basalt en `HealthStatus`.
@@ -134,9 +171,7 @@ pub fn parse_health_response(http_status: u16, body: &str) -> HealthStatus {
     let json: Option<Value> = serde_json::from_str(body.trim()).ok();
 
     let Some(val) = json else {
-        let mapped = if http_status == 200 {
-            ServerStatus::Ready
-        } else if http_status == 503 {
+        let mapped = if http_status == 503 {
             ServerStatus::Loading
         } else {
             ServerStatus::Error
@@ -150,7 +185,11 @@ pub fn parse_health_response(http_status: u16, body: &str) -> HealthStatus {
             loading: None,
             percent: None,
             progress: None,
-            message: Some(format!("HTTP {http_status}")),
+            message: Some(if http_status == 200 {
+                "HTTP 200 (respuesta no-JSON)".to_string()
+            } else {
+                format!("HTTP {http_status}")
+            }),
             model: None,
             max_context: None,
             images: None,
@@ -231,8 +270,8 @@ pub async fn fetch_v1_status(
 ) -> Result<(Vec<LoadedModelInfo>, Option<ServerTelemetry>), String> {
     let connect_host = normalize_connect_host(host);
     let url = format!("http://{}/v1/status", format_host_port(&connect_host, port));
-    let client = build_http_client(Some(timeout.unwrap_or(Duration::from_millis(1200))));
-    let mut req = client.get(&url);
+    let req_timeout = timeout.unwrap_or(Duration::from_millis(1200));
+    let mut req = shared_http_client().get(&url).timeout(req_timeout);
     if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
         req = req.bearer_auth(key);
     }
@@ -260,8 +299,8 @@ pub async fn fetch_metrics_telemetry(
 ) -> Result<Option<ServerTelemetry>, String> {
     let connect_host = normalize_connect_host(host);
     let url = format!("http://{}/metrics", format_host_port(&connect_host, port));
-    let client = build_http_client(Some(timeout.unwrap_or(Duration::from_millis(1200))));
-    let mut req = client.get(&url);
+    let req_timeout = timeout.unwrap_or(Duration::from_millis(1200));
+    let mut req = shared_http_client().get(&url).timeout(req_timeout);
     if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
         req = req.bearer_auth(key);
     }
@@ -635,14 +674,17 @@ pub async fn unload_model(
 ) -> Result<String, String> {
     let connect_host = normalize_connect_host(host);
     let url = format!("http://{}/v1/unload", format_host_port(&connect_host, port));
-    let client = build_http_client(Some(timeout.unwrap_or(Duration::from_secs(15))));
+    let client = shared_http_client();
     let trimmed = model_id.trim();
     let payload = if trimmed.is_empty() {
         serde_json::json!({})
     } else {
         serde_json::json!({ "model": trimmed })
     };
-    let mut req = client.post(&url).json(&payload);
+    let mut req = client
+        .post(&url)
+        .timeout(timeout.unwrap_or(Duration::from_secs(15)))
+        .json(&payload);
     if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
         req = req.bearer_auth(key);
     }

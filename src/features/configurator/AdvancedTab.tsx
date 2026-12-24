@@ -5,6 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/i18n/useI18n";
+import { splitCliArgs } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import { InfoTooltip, SectionTitle } from "./FormHelpers";
 import { PARAM_TOOLTIPS } from "./paramTooltips";
@@ -22,27 +24,33 @@ const QUICK_CLI_FLAGS = [
   "--trace-ring",
 ];
 
-function parseTypedValue(raw: string, type: ValueType): { ok: true; value: unknown } | { ok: false; error: string } {
+function parseTypedValue(
+  raw: string,
+  type: ValueType,
+  errors: { num: string; bool: string; json: string },
+): { ok: true; value: unknown } | { ok: false; error: string } {
   if (type === "string") return { ok: true, value: raw };
   if (type === "number") {
     const num = Number(raw);
-    if (!Number.isFinite(num)) return { ok: false, error: "Número inválido." };
+    if (!Number.isFinite(num)) return { ok: false, error: errors.num };
     return { ok: true, value: num };
   }
   if (type === "boolean") {
     const lower = raw.trim().toLowerCase();
     if (lower === "true" || lower === "1") return { ok: true, value: true };
     if (lower === "false" || lower === "0") return { ok: true, value: false };
-    return { ok: false, error: 'Usa "true" o "false".' };
+    return { ok: false, error: errors.bool };
   }
   try {
     return { ok: true, value: JSON.parse(raw) };
   } catch {
-    return { ok: false, error: "Valor JSON inválido." };
+    return { ok: false, error: errors.json };
   }
 }
 
 export function AdvancedTab() {
+  const { t } = useI18n();
+  const c = t.configTabs;
   const config = useBasaltStore((s) => s.config);
   const selectedModelIndex = useBasaltStore((s) => s.selectedModelIndex);
   const setCustomField = useBasaltStore((s) => s.setCustomField);
@@ -79,22 +87,42 @@ export function AdvancedTab() {
     e.preventDefault();
     const key = newKey.trim();
     if (!key) {
-      notify("warn", "Introduce un nombre de clave JSON.");
+      notify("warn", c.advKeyRequired);
       return;
     }
-    const parsed = parseTypedValue(newValue, newType);
+    if (
+      scope === "root" &&
+      (key === "version" || key === "models" || key === "engine" || key === "server")
+    ) {
+      notify("error", `Reserved key: ${key}`);
+      return;
+    }
+    const parsed = parseTypedValue(newValue, newType, {
+      num: c.advInvalidNum,
+      bool: c.advInvalidBool,
+      json: c.advInvalidJson,
+    });
     if (!parsed.ok) {
       notify("error", parsed.error);
+      return;
+    }
+    if (scope === "model" && key === "model" && typeof parsed.value !== "string") {
+      notify("error", c.advInvalidJson);
       return;
     }
     setCustomField(scope, key, parsed.value, safeIdx);
     setNewKey("");
     setNewValue("");
-    notify("success", `Añadido '${key}' en ${scope === "model" ? `models[${safeIdx}]` : scope}.`);
+    notify("success", `${c.advAddedPrefix} '${key}' → ${scope === "model" ? `models[${safeIdx}]` : scope}`);
   };
 
   const appendCliFlag = (flag: string) => {
     const base = extraArgsRaw.trim();
+    const head = flag.split(/\s+/)[0];
+    const existing = splitCliArgs(base).args;
+    if (existing.some((tok) => tok === head || tok.startsWith(`${head}=`))) {
+      return;
+    }
     setExtraArgsRaw(base ? `${base} ${flag}` : flag);
   };
 
@@ -102,18 +130,18 @@ export function AdvancedTab() {
     <div className="space-y-6">
       <div className="space-y-3">
         <SectionTitle
-          title="Argumentos CLI adicionales"
-          description="Cualquier flag nuevo de basalt serve o exclusivos de CLI como --api-key."
+          title={c.advCliTitle}
+          description={c.advCliDesc}
         />
 
         <div className="space-y-2">
           <div className="flex items-center gap-1">
-            <Label htmlFor="extra-cli-args">Flags extra</Label>
-            <InfoTooltip text={PARAM_TOOLTIPS["extra-cli-args"]} label="Flags extra" />
+            <Label htmlFor="extra-cli-args">{c.advExtraFlags}</Label>
+            <InfoTooltip text={PARAM_TOOLTIPS["extra-cli-args"]} label={c.advExtraFlags} />
           </div>
           <Textarea
             id="extra-cli-args"
-            aria-label="Flags extra"
+            aria-label={c.advExtraFlags}
             rows={3}
             className="font-mono text-xs"
             placeholder='--api-key "mi-clave" --nuevo-flag valor --debug'
@@ -140,15 +168,15 @@ export function AdvancedTab() {
 
       <div className="space-y-4">
         <SectionTitle
-          title="Campos JSON arbitrarios"
-          description="Añade o elimina claves en engine, server, el modelo activo o la raíz."
+          title={c.advCustomTitle}
+          description={c.advCustomDesc}
         />
 
         <form onSubmit={handleAddField} className="grid gap-3 md:grid-cols-12">
           <div className="space-y-1.5 md:col-span-2">
             <div className="flex items-center gap-1">
-              <Label htmlFor="custom-scope">Sección</Label>
-              <InfoTooltip text={PARAM_TOOLTIPS["custom-scope"]} label="Sección" />
+              <Label htmlFor="custom-scope">{c.advScope}</Label>
+              <InfoTooltip text={PARAM_TOOLTIPS["custom-scope"]} label={c.advScope} />
             </div>
             <Select
               id="custom-scope"
@@ -159,19 +187,19 @@ export function AdvancedTab() {
               <option value="engine">engine</option>
               <option value="server">server</option>
               <option value="model">models[{safeIdx}]</option>
-              <option value="root">raíz</option>
+              <option value="root">{c.advRoot}</option>
             </Select>
           </div>
 
           <div className="space-y-1.5 md:col-span-3">
             <div className="flex items-center gap-1">
-              <Label htmlFor="custom-key">Clave</Label>
-              <InfoTooltip text={PARAM_TOOLTIPS["custom-key"]} label="Clave" />
+              <Label htmlFor="custom-key">{c.advKey}</Label>
+              <InfoTooltip text={PARAM_TOOLTIPS["custom-key"]} label={c.advKey} />
             </div>
             <Input
               id="custom-key"
               className="font-mono text-xs"
-              placeholder="ej. route-tail-skip"
+              placeholder="route-tail-skip"
               value={newKey}
               onChange={(e) => setNewKey(e.target.value)}
             />
@@ -179,8 +207,8 @@ export function AdvancedTab() {
 
           <div className="space-y-1.5 md:col-span-2">
             <div className="flex items-center gap-1">
-              <Label htmlFor="custom-type">Tipo</Label>
-              <InfoTooltip text={PARAM_TOOLTIPS["custom-type"]} label="Tipo" />
+              <Label htmlFor="custom-type">{c.advType}</Label>
+              <InfoTooltip text={PARAM_TOOLTIPS["custom-type"]} label={c.advType} />
             </div>
             <Select
               id="custom-type"
@@ -197,13 +225,13 @@ export function AdvancedTab() {
 
           <div className="space-y-1.5 md:col-span-3">
             <div className="flex items-center gap-1">
-              <Label htmlFor="custom-value">Valor</Label>
-              <InfoTooltip text={PARAM_TOOLTIPS["custom-value"]} label="Valor" />
+              <Label htmlFor="custom-value">{c.advValue}</Label>
+              <InfoTooltip text={PARAM_TOOLTIPS["custom-value"]} label={c.advValue} />
             </div>
             <Input
               id="custom-value"
               className="font-mono text-xs"
-              placeholder={newType === "boolean" ? "true" : newType === "json" ? '["a","b"]' : "valor"}
+              placeholder={newType === "boolean" ? "true" : newType === "json" ? '["a","b"]' : "value"}
               value={newValue}
               onChange={(e) => setNewValue(e.target.value)}
             />
@@ -212,7 +240,7 @@ export function AdvancedTab() {
           <div className="flex items-end md:col-span-2">
             <Button type="submit" variant="secondary" className="w-full" size="sm">
               <Plus className="h-3.5 w-3.5" />
-              Añadir
+              {c.advAdd}
             </Button>
           </div>
         </form>
@@ -226,7 +254,7 @@ export function AdvancedTab() {
           </div>
           {currentEntries.length === 0 ? (
             <p className="border-t border-border/50 py-5 text-center text-xs text-muted-foreground">
-              Sin claves en esta sección.
+              {c.advEmpty}
             </p>
           ) : (
             <div className="max-h-56 divide-y divide-border/40 overflow-auto border-t border-border/50">
@@ -245,7 +273,8 @@ export function AdvancedTab() {
                     size="icon"
                     variant="ghost"
                     className="h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive"
-                    title={`Eliminar ${k}`}
+                    title={`${c.advDeletePrefix} ${k}`}
+                    aria-label={`${c.advDeletePrefix} ${k}`}
                     disabled={scope === "model" && k === "model"}
                     onClick={() => removeCustomField(scope, k, safeIdx)}
                   >

@@ -2,37 +2,57 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_BASALT_CONFIG } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "./useBasaltStore";
 
-describe("useBasaltStore (sincronización GUI ↔ JSON ↔ CLI)", () => {
+describe("useBasaltStore (estado de configuración y perfiles)", () => {
   beforeEach(() => {
     useBasaltStore.getState().updateConfig(DEFAULT_BASALT_CONFIG);
+    useBasaltStore.getState().markConfigSaved();
     useBasaltStore.getState().setExtraArgsRaw("");
+    useBasaltStore.getState().markConfigSaved();
     useBasaltStore.getState().setSelectedModelIndex(0);
   });
 
-  it("sincroniza cambios del formulario hacia jsonText", () => {
+  it("actualiza config y calcula configDirty correctamente al modificar y revertir", () => {
+    expect(useBasaltStore.getState().configDirty).toBe(false);
     useBasaltStore.getState().setModelField(0, "max-context", 131072);
     useBasaltStore.getState().setEngineField("pool-workers", 12);
-    const { jsonText, config } = useBasaltStore.getState();
-    expect(config.models[0]["max-context"]).toBe(131072);
-    expect(config.engine?.["pool-workers"]).toBe(12);
-    expect(jsonText).toContain('"max-context": 131072');
-    expect(jsonText).toContain('"pool-workers": 12');
+    expect(useBasaltStore.getState().config.models[0]["max-context"]).toBe(131072);
+    expect(useBasaltStore.getState().config.engine?.["pool-workers"]).toBe(12);
+    expect(useBasaltStore.getState().configDirty).toBe(true);
+
+    // Revertir al estado guardado limpia configDirty.
+    useBasaltStore.getState().updateConfig(DEFAULT_BASALT_CONFIG);
+    expect(useBasaltStore.getState().configDirty).toBe(false);
   });
 
-  it("conserva el último config válido cuando el JSON tiene errores y vuelve a sincronizar al corregirlo", () => {
-    useBasaltStore.getState().setModelField(0, "alias", "modelo-valido");
-    useBasaltStore.getState().updateFromJsonText("{ invalido");
-    expect(useBasaltStore.getState().jsonError).toBeTruthy();
-    expect(useBasaltStore.getState().config.models[0].alias).toBe("modelo-valido");
+  it("limpia needsRestart al revertir cambios respecto al config en ejecución", () => {
+    const runningKey = JSON.stringify({ config: DEFAULT_BASALT_CONFIG, extraArgsRaw: "" });
+    useBasaltStore.setState({
+      serverSnapshot: { ...useBasaltStore.getState().serverSnapshot, pid: 1234 },
+      runningConfigKey: runningKey,
+      needsRestart: false,
+    });
+    useBasaltStore.getState().setModelField(0, "max-context", 65536);
+    expect(useBasaltStore.getState().needsRestart).toBe(true);
+    useBasaltStore.getState().updateConfig(DEFAULT_BASALT_CONFIG);
+    expect(useBasaltStore.getState().needsRestart).toBe(false);
+    useBasaltStore.setState({
+      serverSnapshot: { ...useBasaltStore.getState().serverSnapshot, pid: null },
+      runningConfigKey: null,
+    });
+  });
 
-    useBasaltStore.getState().updateFromJsonText(
-      JSON.stringify({
-        version: 2,
-        models: [{ model: "models/nuevo.basalt", alias: "actualizado" }],
-        server: { port: 9000 },
-      }),
-    );
-    expect(useBasaltStore.getState().jsonError).toBeNull();
+  it("reporta validationIssues cuando la configuración es inválida", () => {
+    useBasaltStore.getState().updateConfig({
+      version: 2,
+      models: [{ model: "" }],
+    });
+    expect(useBasaltStore.getState().validationIssues.length).toBeGreaterThan(0);
+
+    useBasaltStore.getState().updateConfig({
+      version: 2,
+      models: [{ model: "models/nuevo.basalt", alias: "actualizado" }],
+      server: { port: 9000 },
+    });
     expect(useBasaltStore.getState().validationIssues).toHaveLength(0);
     expect(useBasaltStore.getState().config.models[0].alias).toBe("actualizado");
     expect(useBasaltStore.getState().config.server?.port).toBe(9000);
@@ -65,10 +85,11 @@ describe("useBasaltStore (sincronización GUI ↔ JSON ↔ CLI)", () => {
       config: DEFAULT_BASALT_CONFIG,
       extraArgs: [],
     });
-    const { settings } = useBasaltStore.getState();
+    const { settings, configDirty } = useBasaltStore.getState();
     expect(settings.basaltExecutable).toBe("C:/muse/src-v010/bin/basalt.exe");
     expect(settings.lastConfigPath).toBe("");
     expect(settings.activeProfileId).toBe("muse-fav");
+    expect(configDirty).toBe(false);
   });
 
   it("lowerContextAndRestart con disableSpec fija models[0].spec = 0 y limpia engine/CLI", async () => {

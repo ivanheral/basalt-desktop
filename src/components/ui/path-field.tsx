@@ -43,6 +43,7 @@ export function PathField({
           variant="ghost"
           size="icon"
           title={browseTitle}
+          aria-label={browseTitle}
           onClick={onBrowse}
         >
           <FolderOpen className="h-4 w-4" />

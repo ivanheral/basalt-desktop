@@ -113,6 +113,7 @@ export interface LogEntry {
   stream: LogStream;
   level: LogLevel;
   message: string;
+  launchId?: number | null;
 }
 
 /** Snapshot instantáneo del proceso servidor Basalt. */
@@ -442,6 +443,23 @@ export interface InstallSuggestion {
   summary: string;
   command: string | null;
   url: string | null;
+  canAutoInstall?: boolean;
+}
+
+export interface InstallProgressEvent {
+  id: string;
+  stage: "starting" | "output" | "completed" | "error" | string;
+  line: string;
+  ok: boolean | null;
+  exitCode: number | null;
+}
+
+export interface InstallPrereqResult {
+  id: string;
+  ok: boolean;
+  exitCode: number | null;
+  commandLabel: string;
+  output: string;
 }
 
 export interface SystemInspection {
@@ -503,6 +521,7 @@ export interface ChatMetrics {
   estimatedTokens: number;
   fromServerTimings: boolean;
   finishReason: string | null;
+  toolCalls?: ChatToolCall[];
 }
 
 export interface ChatStreamRequest {

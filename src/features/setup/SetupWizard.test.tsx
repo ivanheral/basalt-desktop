@@ -72,6 +72,7 @@ describe("SetupWizard (multi-paso)", () => {
             summary: "Instala CUDA Toolkit 13.",
             command: "winget install Nvidia.CUDA",
             url: "https://developer.nvidia.com/cuda-downloads",
+            canAutoInstall: true,
           },
           {
             id: "python",
@@ -80,6 +81,7 @@ describe("SetupWizard (multi-paso)", () => {
             summary: "Instala Python 3.12.",
             command: "winget install Python.Python.3.12",
             url: "https://www.python.org/downloads/",
+            canAutoInstall: true,
           },
         ],
       },
@@ -126,6 +128,8 @@ describe("SetupWizard (multi-paso)", () => {
     expect(screen.getByText("Blackwell lista")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    expect(screen.getByRole("button", { name: "Instalar Python" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Instalar CUDA" })).toBeInTheDocument();
     expect(screen.getByText("winget install Nvidia.CUDA")).toBeInTheDocument();
     expect(screen.getByText("winget install Python.Python.3.12")).toBeInTheDocument();
 

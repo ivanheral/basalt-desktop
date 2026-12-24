@@ -121,7 +121,7 @@ function validateModelEntry(
 
   if (typeof entry.model !== "string") {
     issues.push({ path: `${prefix}.model`, message: "La ruta del archivo .basalt es obligatoria." });
-  } else if (entry.model.length < 1) {
+  } else if (entry.model.trim().length < 1) {
     issues.push({
       path: `${prefix}.model`,
       message: "La ruta del archivo .basalt no puede estar vacía.",
@@ -136,10 +136,10 @@ function validateModelEntry(
     const g = entry.gpu;
     const valid =
       typeof g === "string" ||
-      isFiniteNum(g) ||
+      (isInt(g) && g >= 0) ||
       (Array.isArray(g) && g.every((x) => isInt(x) && x >= 0));
     if (!valid) {
-      issues.push({ path: `${prefix}.gpu`, message: "gpu debe ser texto, número o lista de enteros ≥ 0." });
+      issues.push({ path: `${prefix}.gpu`, message: "gpu debe ser texto, entero ≥ 0 o lista de enteros ≥ 0." });
     }
   }
 
@@ -147,12 +147,12 @@ function validateModelEntry(
     const s = entry["gpu-share"];
     const valid =
       typeof s === "string" ||
-      isFiniteNum(s) ||
+      (isFiniteNum(s) && s > 0) ||
       (Array.isArray(s) && s.every((x) => isFiniteNum(x) && x > 0));
     if (!valid) {
       issues.push({
         path: `${prefix}.gpu-share`,
-        message: "gpu-share debe ser texto, número o lista de números positivos.",
+        message: "gpu-share debe ser texto, número positivo o lista de números positivos.",
       });
     }
   }
@@ -387,6 +387,15 @@ export function splitCliArgs(input: string): { args: string[]; error: string | n
   return { args, error: null };
 }
 
+/** Cita de forma segura un argumento CLI preservando comillas y barras invertidas finales de Windows. */
+export function quoteCliArg(arg: string): string {
+  if (!arg || /[\s"]/.test(arg)) {
+    const escaped = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1");
+    return `"${escaped}"`;
+  }
+  return arg;
+}
+
 /** Extrae el valor de `--api-key` desde los argumentos CLI adicionales, si existe. */
 export function extractCliApiKey(extraArgsRaw: string): string | undefined {
   const { args } = splitCliArgs(extraArgsRaw);
@@ -395,13 +404,6 @@ export function extractCliApiKey(extraArgsRaw: string): string | undefined {
     if (args[i].startsWith("--api-key=")) return args[i].slice("--api-key=".length);
   }
   return undefined;
-}
-
-function quoteCliArg(arg: string): string {
-  if (!arg || /[\s"]/.test(arg)) {
-    return `"${arg.replace(/"/g, '\\"')}"`;
-  }
-  return arg;
 }
 
 /** Genera la vista previa exacta del comando `basalt serve` sin esperar IPC. */

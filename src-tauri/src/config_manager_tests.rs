@@ -62,6 +62,38 @@ fn profile_crud_and_import_raw_config() {
     mgr.delete_profile(&imported.id).unwrap();
     assert_eq!(mgr.list_profiles().unwrap().len(), 3);
 
+    // Crear dos perfiles nuevos con el mismo nombre no debe sobrescribir el primero.
+    let first = mgr
+        .save_profile(ProfileRecord {
+            id: String::new(),
+            name: "Mismo Nombre".into(),
+            description: "Uno".into(),
+            favorite: false,
+            executable: None,
+            python_path: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            config: raw_cfg.clone(),
+            extra_args: Vec::new(),
+        })
+        .unwrap();
+    let second = mgr
+        .save_profile(ProfileRecord {
+            id: String::new(),
+            name: "Mismo Nombre".into(),
+            description: "Dos".into(),
+            favorite: false,
+            executable: None,
+            python_path: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            config: raw_cfg,
+            extra_args: Vec::new(),
+        })
+        .unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!(mgr.list_profiles().unwrap().len(), 5);
+
     let _ = fs::remove_dir_all(mgr.base_dir());
 }
 
@@ -124,4 +156,23 @@ fn list_local_model_entries_and_delete_safely() {
     assert!(!complete_file.exists());
 
     let _ = fs::remove_dir_all(mgr.base_dir());
+}
+
+#[test]
+fn sanitize_profile_id_blocks_reserved_windows_names_and_secrets_redacted() {
+    assert!(sanitize_profile_id("CON").is_err());
+    assert!(sanitize_profile_id("nul").is_err());
+    assert!(sanitize_profile_id("COM1").is_err());
+    assert!(sanitize_profile_id("my-profile_1").is_ok());
+
+    assert_eq!(strip_partial_model_name("Model.Basalt.Part"), "Model");
+    assert_eq!(strip_partial_model_name("Model.part.tmp"), "Model.part");
+
+    let redacted = crate::platform::redact_cli_secrets(&[
+        "serve".into(),
+        "--api-key".into(),
+        "super-secret".into(),
+        "--token=abc123".into(),
+    ]);
+    assert_eq!(redacted, vec!["serve", "--api-key", "***", "--token=***"]);
 }

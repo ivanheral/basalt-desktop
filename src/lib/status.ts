@@ -49,3 +49,18 @@ export function resolveActiveServer(
     snapshot.status === "ready" || Boolean(health?.reachable && health.status === "ready");
   return { targetHost, targetPort, displayHost, activeModel, activeContext, serverOnline };
 }
+
+/** Devuelve la lista única de modelos seleccionables (modelo activo + modelos en config). */
+export function collectModelOptions(
+  defaultModel: string,
+  models: BasaltConfigV2["models"],
+): string[] {
+  return Array.from(
+    new Set([
+      defaultModel,
+      ...models
+        .map((m) => (m.alias || m.model.split(/[\\/]/).pop() || "").trim())
+        .filter(Boolean),
+    ]),
+  );
+}

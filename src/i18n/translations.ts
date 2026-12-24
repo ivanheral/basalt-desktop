@@ -76,9 +76,6 @@ export interface TranslationDict {
   configurator: {
     title: string;
     subtitle: string;
-    viewForm: string;
-    viewSplit: string;
-    viewJson: string;
   };
   chat: {
     title: string;
@@ -463,6 +460,231 @@ export interface TranslationDict {
     chatHistoryEmpty: string;
     chatDropImageHint: string;
     profilesImportShort: string;
+    chartClearBtn: string;
+    wizardAria: string;
+    wizardInstallBtn: string;
+    wizardInstallConfirm: string;
+    wizardInstalling: string;
+    wizardInstallDone: string;
+    wizardInstallFailed: string;
+    chatInputAria: string;
+    chatSvgPreview: string;
+    chatSvgAlt: string;
+    chatToolRejectedMsg: string;
+    chatImagesLimitWarn: string;
+    chatImagesOnlyWarn: string;
+    helpAriaPrefix: string;
+    copySuffix: string;
+    telemetryDisk: string;
+  };
+  wizardUi: {
+    pathsTitle: string;
+    pathsDesc: string;
+    autoDetect: string;
+    installRootLabel: string;
+    createFolders: string;
+    freeSpace: string;
+    modelsDirLabel: string;
+    detectedCount: string;
+    exeLabel: string;
+    pythonLabel: string;
+    probeLabel: string;
+    downloadLater: string;
+    openGithub: string;
+    browseRoot: string;
+    browseModels: string;
+    browseExe: string;
+    browsePython: string;
+    browseProbe: string;
+    modelsPh: string;
+    pythonPh: string;
+    probePh: string;
+    gpuTitle: string;
+    gpuDesc: string;
+    rescan: string;
+    scanning: string;
+    noData: string;
+    noNvidiaTitle: string;
+    noNvidiaDesc: string;
+    blackwellReady: string;
+    nvidiaNonBlackwell: string;
+    noCuda: string;
+    systemRam: string;
+    available: string;
+    targetDisk: string;
+    recommendedProfile: string;
+    runtimeTitle: string;
+    runtimeDesc: string;
+    recheck: string;
+    analyzing: string;
+    noRuntimeData: string;
+    statusReady: string;
+    statusUpdate: string;
+    statusRequired: string;
+    statusNoNvidia: string;
+    statusDriverReq: string;
+    statusCublasMissing: string;
+    notDetected: string;
+    driverNotDetected: string;
+    officialDownload: string;
+    doctorResult: string;
+    envValid: string;
+    envIssues: string;
+    copyCmd: string;
+    copiedCmd: string;
+    prefsTitle: string;
+    prefsDesc: string;
+    initialProfile: string;
+    suggested: string;
+    hostLabel: string;
+    hostWarn: string;
+    portLabel: string;
+    trayTitle: string;
+    trayDesc: string;
+    detectedAgents: string;
+    agentsHint: string;
+    summaryTitle: string;
+    summaryDesc: string;
+    summaryWs: string;
+    summaryModels: string;
+    summaryExe: string;
+    summaryGpu: string;
+    summaryRuntime: string;
+    summaryProfile: string;
+    summaryUnset: string;
+    summaryPendingExe: string;
+    summaryNoGpu: string;
+    summaryUnchecked: string;
+    summaryDefaultProfile: string;
+    summaryHint: string;
+  };
+  configTabs: {
+    hwCpuTitle: string;
+    hwCpuDesc: string;
+    hwAutoTune: string;
+    hwMeasuring: string;
+    hwWorkers: string;
+    hwWorkersHint: string;
+    hwAffinity: string;
+    hwAffinityHint: string;
+    hwExpertCache: string;
+    hwExpertCacheHint: string;
+    hwOffloadTitle: string;
+    hwOffloadDesc: string;
+    hwVramRes: string;
+    hwVramResHint: string;
+    hwRamRes: string;
+    hwRamResHint: string;
+    hwResBudget: string;
+    hwResBudgetHint: string;
+    hwPeerRes: string;
+    hwPeerResHint: string;
+    hwPleIo: string;
+    hwPleIoHint: string;
+    hwPleCache: string;
+    hwPleCacheHint: string;
+    hwPrefillCpu: string;
+    hwPrefillCpuHint: string;
+    hwPrefill: string;
+    hwPrefillHint: string;
+    hwAdaptSwaps: string;
+    hwAdaptSwapsHint: string;
+    hwResExperts: string;
+    hwResExpertsHint: string;
+    hwMmap: string;
+    hwMmapHint: string;
+    hwResCpu: string;
+    hwResCpuHint: string;
+    hwPeerExcl: string;
+    hwPeerExclHint: string;
+    hwDraftTitle: string;
+    hwDraftDesc: string;
+    hwSpec: string;
+    hwSpecHint: string;
+    hwDrafter: string;
+    hwDrafterHint: string;
+    hwSuffix: string;
+    hwSuffixHint: string;
+    hwMtpWin: string;
+    hwMtpWinHint: string;
+    hwProfSave: string;
+    hwProfSaveHint: string;
+    hwConvDisk: string;
+    hwConvDiskHint: string;
+    hwRelaxed: string;
+    hwRelaxedHint: string;
+    srvNetTitle: string;
+    srvNetDesc: string;
+    srvHost: string;
+    srvPort: string;
+    srvWebHost: string;
+    srvWebHostHint: string;
+    srvWebPort: string;
+    srvWebPortHint: string;
+    srvHealth: string;
+    srvHealthHint: string;
+    srvMaxLoaded: string;
+    srvMaxPayload: string;
+    srvMaxQueue: string;
+    srvMaxQueueHint: string;
+    srvQueueTimeout: string;
+    srvQueueTimeoutHint: string;
+    srvStall: string;
+    srvStallHint: string;
+    srvApiTitle: string;
+    srvApiDesc: string;
+    srvCors: string;
+    srvAllowedHost: string;
+    srvSessionHeaders: string;
+    srvTotalsFile: string;
+    srvMoreSamplers: string;
+    srvGbnf: string;
+    srvOpen: string;
+    srvOpenHint: string;
+    srvLazy: string;
+    srvLazyHint: string;
+    srvDebug: string;
+    srvDebugHint: string;
+    srvReqLines: string;
+    srvReqLinesHint: string;
+    sampReasonTitle: string;
+    sampReasonDesc: string;
+    sampEffort: string;
+    sampBudget: string;
+    sampBudgetHint: string;
+    sampWrapUp: string;
+    sampLoop: string;
+    sampLoopHint: string;
+    sampCodeblocks: string;
+    sampCodeblocksHint: string;
+    sampAnswerRoom: string;
+    sampAnswerRoomHint: string;
+    sampScriptFilter: string;
+    sampScriptFilterHint: string;
+    sampForceCall: string;
+    sampForceCallHint: string;
+    sampDefaultTitle: string;
+    sampDefaultDesc: string;
+    sampOptionalTitle: string;
+    sampOptionalDesc: string;
+    advCliTitle: string;
+    advCliDesc: string;
+    advExtraFlags: string;
+    advCustomTitle: string;
+    advCustomDesc: string;
+    advScope: string;
+    advKey: string;
+    advType: string;
+    advValue: string;
+    advAdd: string;
+    advEmpty: string;
+    advRoot: string;
+    advKeyRequired: string;
+    advInvalidNum: string;
+    advInvalidBool: string;
+    advInvalidJson: string;
+    advAddedPrefix: string;
+    advDeletePrefix: string;
   };
 }
 
@@ -528,9 +750,6 @@ const es: TranslationDict = {
   configurator: {
     title: "Configurador",
     subtitle: "Sincronización en tiempo real sobre basalt_config.json v2.",
-    viewForm: "Formulario",
-    viewSplit: "Dividida",
-    viewJson: "JSON v2",
   },
   chat: {
     title: "Chat con el modelo cargado",
@@ -918,6 +1137,231 @@ const es: TranslationDict = {
     chatHistoryEmpty: "Sin conversaciones guardadas.",
     chatDropImageHint: "Suelta las imágenes para adjuntarlas",
     profilesImportShort: "Importar JSON",
+    chartClearBtn: "Limpiar gráfico",
+    wizardAria: "Asistente de configuración inicial de Basalt Desktop",
+    wizardInstallBtn: "Instalar",
+    wizardInstallConfirm: "¿Instalar ahora?",
+    wizardInstalling: "Instalando…",
+    wizardInstallDone: "Instalación completada",
+    wizardInstallFailed: "La instalación falló",
+    chatInputAria: "Mensaje para el modelo",
+    chatSvgPreview: "Vista",
+    chatSvgAlt: "SVG generado",
+    chatToolRejectedMsg: "Acción rechazada por el usuario.",
+    chatImagesLimitWarn: "Solo se permiten hasta 4 imágenes por mensaje.",
+    chatImagesOnlyWarn: "Solo se pueden adjuntar archivos de imagen.",
+    helpAriaPrefix: "Ayuda",
+    copySuffix: "copia",
+    telemetryDisk: "Disco",
+  },
+  wizardUi: {
+    pathsTitle: "Ruta de instalación y workspace",
+    pathsDesc: "Define dónde se guardarán tus modelos .basalt, configuraciones y el binario de Basalt.",
+    autoDetect: "Autodetectar rutas",
+    installRootLabel: "Carpeta base de instalación / workspace",
+    createFolders: "Crear carpetas",
+    freeSpace: "Espacio libre",
+    modelsDirLabel: "Carpeta de modelos",
+    detectedCount: "detectado(s)",
+    exeLabel: "Ejecutable del motor Basalt",
+    pythonLabel: "Python (.venv / uv, opcional)",
+    probeLabel: "basalt-probe (opcional)",
+    downloadLater: "Puedes continuar sin él y descargarlo o añadirlo después en Entorno y Doctor.",
+    openGithub: "Abrir Basalt en GitHub",
+    browseRoot: "Seleccionar carpeta base",
+    browseModels: "Seleccionar carpeta de modelos",
+    browseExe: "Seleccionar ejecutable Basalt",
+    browsePython: "Seleccionar intérprete Python",
+    browseProbe: "Seleccionar basalt-probe",
+    modelsPh: "Vacío = <workspace>/models",
+    pythonPh: "Autodetectado en el siguiente paso",
+    probePh: "Se busca junto a basalt y PATH",
+    gpuTitle: "Detector de GPU y hardware",
+    gpuDesc: "Analiza tu tarjeta gráfica, VRAM, RAM del sistema y espacio disponible para packs .basalt.",
+    rescan: "Volver a detectar",
+    scanning: "Detectando…",
+    noData: "Pulsa «Volver a detectar» para analizar el equipo.",
+    noNvidiaTitle: "No se detectó ninguna GPU NVIDIA mediante nvidia-smi",
+    noNvidiaDesc: "Basalt requiere una GPU NVIDIA compatible con CUDA 13 (ideal arquitectura Blackwell). Si tienes una tarjeta NVIDIA, instala o actualiza el driver oficial y vuelve a detectar.",
+    blackwellReady: "Blackwell lista",
+    nvidiaNonBlackwell: "NVIDIA (no Blackwell)",
+    noCuda: "Sin CUDA",
+    systemRam: "RAM del sistema",
+    available: "disponibles",
+    targetDisk: "Disco destino",
+    recommendedProfile: "Perfil recomendado",
+    runtimeTitle: "Python, CUDA 13 y dependencias",
+    runtimeDesc: "Comprobación exacta de qué necesitas instalar o actualizar según tu sistema operativo.",
+    recheck: "Recomprobar",
+    analyzing: "Analizando Python, driver NVIDIA, cuBLAS 13 y nvcc…",
+    noRuntimeData: "Sin datos de análisis todavía.",
+    statusReady: "Listo",
+    statusUpdate: "Actualizar",
+    statusRequired: "Necesario",
+    statusNoNvidia: "Sin NVIDIA",
+    statusDriverReq: "Driver requerido",
+    statusCublasMissing: "cuBLAS 13 faltante",
+    notDetected: "No detectado",
+    driverNotDetected: "Driver no detectado",
+    officialDownload: "Descarga oficial",
+    doctorResult: "Resultado de basalt doctor:",
+    envValid: "Entorno validado",
+    envIssues: "Con incidencias",
+    copyCmd: "Copiar",
+    copiedCmd: "Copiado",
+    prefsTitle: "Perfil inicial y preferencias",
+    prefsDesc: "Elige la configuración de partida, dirección de red y comportamiento en segundo plano.",
+    initialProfile: "Perfil inicial",
+    suggested: "Sugerido",
+    hostLabel: "Host del servidor local",
+    hostWarn: "Si expones 0.0.0.0 añade --api-key en Avanzado antes de lanzar.",
+    portLabel: "Puerto HTTP",
+    trayTitle: "Minimizar a la bandeja del sistema",
+    trayDesc: "Al cerrar la ventana, Basalt sigue ejecutándose en segundo plano.",
+    detectedAgents: "Agentes de programación detectados",
+    agentsHint: "Podrás conectar Claude Code, OpenCode, Hermes, Codex, Aider y más desde la pestaña Agentes.",
+    summaryTitle: "Todo listo para empezar",
+    summaryDesc: "Revisa tu configuración inicial. Siempre podrás volver a abrir este asistente desde Entorno y Doctor → Asistente inicial.",
+    summaryWs: "Workspace base",
+    summaryModels: "Carpeta de modelos",
+    summaryExe: "Ejecutable Basalt",
+    summaryGpu: "GPU detectada",
+    summaryRuntime: "Python / CUDA 13",
+    summaryProfile: "Perfil y endpoint",
+    summaryUnset: "(sin definir)",
+    summaryPendingExe: "Pendiente de seleccionar",
+    summaryNoGpu: "No detectada",
+    summaryUnchecked: "Sin comprobar",
+    summaryDefaultProfile: "Por defecto",
+    summaryHint: "Si todavía no tienes un modelo .basalt, pulsa Guardar e ir a Modelos para descargarlo directamente desde Hugging Face con reanudación automática.",
+  },
+  configTabs: {
+    hwCpuTitle: "CPU pool y afinidad",
+    hwCpuDesc: "Workers de CPU encargados de enrutamiento y offload de expertos MoE.",
+    hwAutoTune: "Auto-tune",
+    hwMeasuring: "Midiendo…",
+    hwWorkers: "Workers CPU",
+    hwWorkersHint: "Vacío = auto (núcleos físicos − hilo host).",
+    hwAffinity: "Afinidad",
+    hwAffinityHint: "P-cores vs todos en CPUs híbridas.",
+    hwExpertCache: "Expertos en VRAM",
+    hwExpertCacheHint: '"auto" o un recuento exacto.',
+    hwOffloadTitle: "Offload MoE, reservas y tabla n-gram",
+    hwOffloadDesc: "Reparto de expertos entre GPU(s), RAM del sistema y SSD.",
+    hwVramRes: "Reserva VRAM (MiB)",
+    hwVramResHint: "700 en Windows/WSL2 y Linux para Flash-Next y Qwen4-35B.",
+    hwRamRes: "Reserva RAM (MiB)",
+    hwRamResHint: "Mínimo libre para el SO (0 desactiva).",
+    hwResBudget: "Tope expertos (GiB)",
+    hwResBudgetHint: "Límite en RAM (más calientes primero).",
+    hwPeerRes: "Reserva peer (MiB)",
+    hwPeerResHint: "VRAM libre en tarjetas secundarias.",
+    hwPleIo: "Modo n-gram",
+    hwPleIoHint: "direct lee del SSD; ram bloquea en memoria.",
+    hwPleCache: "Caché filas n-gram",
+    hwPleCacheHint: "90 bytes por fila (0 = off).",
+    hwPrefillCpu: "Cuota CPU prefill",
+    hwPrefillCpuHint: "Proporción (0.0 – 1.0).",
+    hwPrefill: "Chunk prefill",
+    hwPrefillHint: '"auto", "auto:16384" o tokens.',
+    hwAdaptSwaps: "Swaps adaptativos",
+    hwAdaptSwapsHint: "Expertos por ronda (0 = off).",
+    hwResExperts: "Expertos residentes en RAM",
+    hwResExpertsHint: "Memoria page-locked.",
+    hwMmap: "Mapear expertos",
+    hwMmapHint: "File mapping en vez de copia RAM.",
+    hwResCpu: "RAM ordinaria",
+    hwResCpuHint: "Junto a mmap-experts.",
+    hwPeerExcl: "Peer exclusivo",
+    hwPeerExclHint: "No duplica expertos peer en RAM.",
+    hwDraftTitle: "Drafting y speculative decoding",
+    hwDraftDesc: "Verificación especulativa y perfil de expertos persistente.",
+    hwSpec: "Ventana especulativa",
+    hwSpecHint: "0 o 1 desactiva el drafting.",
+    hwDrafter: "Drafter",
+    hwDrafterHint: "Para packs con MTP + DFlash 2.",
+    hwSuffix: "Prompt lookup",
+    hwSuffixHint: "0 = solo drafter.",
+    hwMtpWin: "Ventana MTP",
+    hwMtpWinHint: "Celdas de atención (0 = todas).",
+    hwProfSave: "Perfil de expertos",
+    hwProfSaveHint: "Ruta .prof persistente.",
+    hwConvDisk: "Caché disco (MiB)",
+    hwConvDiskHint: "0 desactiva el tier en disco.",
+    hwRelaxed: "Relaxed drafting",
+    hwRelaxedHint: "Solo Flash-Next. Puede variar ligeramente el muestreo; greedy/JSON permanecen exactos.",
+    srvNetTitle: "Red y listener",
+    srvNetDesc: "No expongas 0.0.0.0 sin pasar --api-key en argumentos CLI adicionales.",
+    srvHost: "Host",
+    srvPort: "Puerto",
+    srvWebHost: "Web host",
+    srvWebHostHint: "Requiere web-port.",
+    srvWebPort: "Web port",
+    srvWebPortHint: "Separa la UI de la API.",
+    srvHealth: "HTTP /health al cargar",
+    srvHealthHint: "503 es útil para proxies inversos.",
+    srvMaxLoaded: "Modelos simultáneos",
+    srvMaxPayload: "Payload máx. (MiB)",
+    srvMaxQueue: "Cola máxima",
+    srvMaxQueueHint: "Espera antes de devolver 429.",
+    srvQueueTimeout: "Timeout cola (s)",
+    srvQueueTimeoutHint: "Segundos antes de 503.",
+    srvStall: "Timeout stall (s)",
+    srvStallHint: "Súbelo si lee expertos desde SSD (0 = nunca).",
+    srvApiTitle: "API y CORS",
+    srvApiDesc: "Separa múltiples valores con comas.",
+    srvCors: "CORS origins",
+    srvAllowedHost: "Allowed hosts",
+    srvSessionHeaders: "Cabeceras de sesión",
+    srvTotalsFile: "Archivo de totales",
+    srvMoreSamplers: "Samplers extendidos",
+    srvGbnf: "Gramáticas GBNF",
+    srvOpen: "Abrir navegador",
+    srvOpenHint: "Abre la web integrada al estar listo.",
+    srvLazy: "Carga diferida",
+    srvLazyHint: "Carga pesos en la primera petición.",
+    srvDebug: "Modo debug",
+    srvDebugHint: "Logs por petición y texto raw.",
+    srvReqLines: "Resumen por petición",
+    srvReqLinesHint: "Echo en stdout por cada turno.",
+    sampReasonTitle: "Razonamiento y thinking",
+    sampReasonDesc: "Valores por defecto cuando la petición no especifica esfuerzo ni presupuesto.",
+    sampEffort: "Esfuerzo",
+    sampBudget: "Presupuesto",
+    sampBudgetHint: "0 = sin límite explícito.",
+    sampWrapUp: "Cierre al agotar",
+    sampLoop: "Corte por bucle",
+    sampLoopHint: "Detiene tras N repeticiones (0 = off).",
+    sampCodeblocks: "Máx. bloques código",
+    sampCodeblocksHint: "0 = off (ej. 6 a 8).",
+    sampAnswerRoom: "Reserva respuesta",
+    sampAnswerRoomHint: '"auto" o tokens reservados.',
+    sampScriptFilter: "Filtro de alfabeto",
+    sampScriptFilterHint: "Evita fugas CJK/Cirílico no presentes en el prompt.",
+    sampForceCall: "Forzar tool call al reabrir",
+    sampForceCallHint: "Cuando hay herramientas disponibles.",
+    sampDefaultTitle: "Muestreo por defecto",
+    sampDefaultDesc: "Se aplica si la petición no incluye estos campos (vacío = valor del .basalt).",
+    sampOptionalTitle: "Samplers opcionales",
+    sampOptionalDesc: "Requieren more-samplers: on. Se guardan en server.",
+    advCliTitle: "Argumentos CLI adicionales",
+    advCliDesc: "Cualquier flag nuevo de basalt serve o exclusivos de CLI como --api-key.",
+    advExtraFlags: "Flags extra",
+    advCustomTitle: "Campos JSON arbitrarios",
+    advCustomDesc: "Añade o elimina claves en engine, server, el modelo activo o la raíz.",
+    advScope: "Sección",
+    advKey: "Clave",
+    advType: "Tipo",
+    advValue: "Valor",
+    advAdd: "Añadir",
+    advEmpty: "Sin claves en esta sección.",
+    advRoot: "raíz",
+    advKeyRequired: "Introduce un nombre de clave JSON.",
+    advInvalidNum: "Número inválido.",
+    advInvalidBool: 'Usa "true" o "false".',
+    advInvalidJson: "Valor JSON inválido.",
+    advAddedPrefix: "Añadido",
+    advDeletePrefix: "Eliminar",
   },
 };
 

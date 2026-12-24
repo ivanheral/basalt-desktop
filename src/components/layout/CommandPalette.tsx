@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Bot,
@@ -40,6 +40,22 @@ export function CommandPalette() {
   const runDoctor = useBasaltStore((s) => s.runDoctor);
 
   const [query, setQuery] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      setSelectedIndex(0);
+    } else {
+      setQuery("");
+      setSelectedIndex(0);
+      if (previousFocusRef.current) {
+        previousFocusRef.current.focus();
+        previousFocusRef.current = null;
+      }
+    }
+  }, [open]);
 
   const items = useMemo<PaletteItem[]>(() => {
     const base: PaletteItem[] = [
@@ -106,10 +122,21 @@ export function CommandPalette() {
             type="text"
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIndex(0);
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && filtered[0]) {
-                closeAndRun(filtered[0]);
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "ArrowDown" && filtered.length > 0) {
+                e.preventDefault();
+                setSelectedIndex((prev) => (prev + 1) % filtered.length);
+              } else if (e.key === "ArrowUp" && filtered.length > 0) {
+                e.preventDefault();
+                setSelectedIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
+              } else if (e.key === "Enter" && filtered.length > 0) {
+                const target = filtered[Math.min(selectedIndex, filtered.length - 1)];
+                if (target) closeAndRun(target);
               }
             }}
             placeholder={t.extra.cmdPalettePlaceholder}
@@ -123,14 +150,18 @@ export function CommandPalette() {
               {t.extra.cmdPaletteEmpty}
             </p>
           ) : (
-            filtered.map((item) => {
+            filtered.map((item, idx) => {
               const Icon = item.icon;
+              const active = idx === Math.min(selectedIndex, filtered.length - 1);
               return (
                 <button
                   key={item.id}
                   type="button"
+                  onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => closeAndRun(item)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs text-foreground transition-colors hover:bg-secondary"
+                  className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs text-foreground transition-colors ${
+                    active ? "bg-secondary" : "hover:bg-secondary"
+                  }`}
                 >
                   <span className="flex min-w-0 items-center gap-2.5">
                     <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />

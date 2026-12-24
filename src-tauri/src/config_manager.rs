@@ -58,7 +58,8 @@ impl ConfigManager {
         }
         let raw =
             fs::read_to_string(&path).map_err(|e| format!("no se pudo leer settings.json: {e}"))?;
-        match serde_json::from_str::<AppSettings>(&raw) {
+        let clean = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+        match serde_json::from_str::<AppSettings>(clean) {
             Ok(parsed) => Ok(parsed),
             Err(err) => {
                 let backup = self.base_dir.join("settings.json.corrupt.bak");
@@ -81,7 +82,8 @@ impl ConfigManager {
     pub fn read_config_file(&self, path: &Path) -> Result<Value, String> {
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("no se pudo leer '{}': {e}", path.display()))?;
-        let cleaned = strip_json_line_comments(&raw);
+        let without_bom = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+        let cleaned = strip_json_line_comments(without_bom);
         let value: Value = serde_json::from_str(&cleaned)
             .map_err(|e| format!("JSON inválido en '{}': {e}", path.display()))?;
         validate_basic_config(&value)?;
@@ -190,7 +192,12 @@ impl ConfigManager {
         validate_basic_config(&profile.config)?;
 
         let id = if profile.id.trim().is_empty() {
-            slugify_id(&profile.name)
+            let slug = slugify_id(&profile.name);
+            if self.profile_path(&slug)?.exists() {
+                format!("{slug}-{}", &Uuid::new_v4().simple().to_string()[..8])
+            } else {
+                slug
+            }
         } else {
             sanitize_profile_id(&profile.id)?
         };
@@ -271,7 +278,8 @@ impl ConfigManager {
     pub fn import_profile_from_file(&self, path: &Path) -> Result<ProfileRecord, String> {
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("no se pudo leer '{}': {e}", path.display()))?;
-        let cleaned = strip_json_line_comments(&raw);
+        let without_bom = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+        let cleaned = strip_json_line_comments(without_bom);
         let value: Value = serde_json::from_str(&cleaned)
             .map_err(|e| format!("el archivo no contiene JSON válido: {e}"))?;
 
@@ -467,8 +475,13 @@ pub fn detect_environment(current: &AppSettings) -> DetectedEnvironment {
         } else {
             ["python3", "python"].as_slice()
         } {
-            if let Some(found) = find_in_path(candidate) {
-                detected.python_path = Some(found.to_string_lossy().into_owned());
+            for found in find_all_in_path(candidate) {
+                if !is_windows_store_python_stub(&found) {
+                    detected.python_path = Some(found.to_string_lossy().into_owned());
+                    break;
+                }
+            }
+            if detected.python_path.is_some() {
                 break;
             }
         }
@@ -477,16 +490,29 @@ pub fn detect_environment(current: &AppSettings) -> DetectedEnvironment {
     detected
 }
 
+/// Detecta el stub vacío de Microsoft Store (`WindowsApps\python.exe`).
+pub fn is_windows_store_python_stub(path: &Path) -> bool {
+    cfg!(windows)
+        && path
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains("\\microsoft\\windowsapps\\")
+}
+
+/// Busca todas las coincidencias de un binario en la variable de entorno `PATH`.
+pub fn find_all_in_path(binary_name: &str) -> Vec<PathBuf> {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    std::env::split_paths(&path_var)
+        .map(|dir| dir.join(binary_name))
+        .filter(|candidate| candidate.is_file())
+        .collect()
+}
+
 /// Busca un binario en la variable de entorno `PATH`.
 pub fn find_in_path(binary_name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(binary_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+    find_all_in_path(binary_name).into_iter().next()
 }
 
 fn find_all_common_basalt_executables(binary_name: &str) -> Vec<PathBuf> {
@@ -627,10 +653,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         file.sync_all()
             .map_err(|e| format!("no se pudo sincronizar '{}': {e}", tmp_path.display()))?;
     }
-    if path.exists() && cfg!(windows) {
-        let _ = fs::remove_file(path);
-    }
-    if let Err(e) = fs::rename(&tmp_path, path) {
+    if let Err(e) = crate::platform::replace_file_atomic(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(format!("no se pudo guardar '{}': {e}", path.display()));
     }
@@ -707,22 +730,49 @@ pub fn strip_json_line_comments(input: &str) -> String {
     out
 }
 
+fn strip_partial_model_name(file_name: &str) -> String {
+    let lower = file_name.to_ascii_lowercase();
+    let mut end = file_name.len();
+    for suffix in [".part", ".tmp"] {
+        if lower[..end].ends_with(suffix) {
+            end -= suffix.len();
+            break;
+        }
+    }
+    if lower[..end].ends_with(".basalt") {
+        end -= ".basalt".len();
+    }
+    file_name[..end].to_string()
+}
+
 fn collect_basalt_models(
     dir: &Path,
     depth: usize,
     max_depth: usize,
     out: &mut Vec<ModelFileInfo>,
 ) -> Result<(), String> {
-    let entries =
-        fs::read_dir(dir).map_err(|e| format!("no se pudo listar '{}': {e}", dir.display()))?;
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if depth > 0 => {
+            eprintln!("advertencia: omitiendo '{}': {e}", dir.display());
+            return Ok(());
+        }
+        Err(e) => return Err(format!("no se pudo listar '{}': {e}", dir.display())),
+    };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let Ok(meta) = entry.metadata() else {
             continue;
         };
-        if meta.is_dir() && depth < max_depth {
+        if ft.is_dir() && depth < max_depth {
             collect_basalt_models(&path, depth + 1, max_depth, out)?;
-        } else if meta.is_file()
+        } else if ft.is_file()
             && path
                 .extension()
                 .and_then(|s| s.to_str())
@@ -755,16 +805,28 @@ fn collect_local_model_entries(
     max_depth: usize,
     out: &mut Vec<LocalModelEntry>,
 ) -> Result<(), String> {
-    let entries =
-        fs::read_dir(dir).map_err(|e| format!("no se pudo listar '{}': {e}", dir.display()))?;
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if depth > 0 => {
+            eprintln!("advertencia: omitiendo '{}': {e}", dir.display());
+            return Ok(());
+        }
+        Err(e) => return Err(format!("no se pudo listar '{}': {e}", dir.display())),
+    };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let Ok(meta) = entry.metadata() else {
             continue;
         };
-        if meta.is_dir() && depth < max_depth {
+        if ft.is_dir() && depth < max_depth {
             collect_local_model_entries(&path, depth + 1, max_depth, out)?;
-        } else if meta.is_file() {
+        } else if ft.is_file() {
             let file_name = path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -782,14 +844,7 @@ fn collect_local_model_entries(
                     .unwrap_or(&file_name)
                     .to_string()
             } else {
-                file_name
-                    .trim_end_matches(".part")
-                    .trim_end_matches(".PART")
-                    .trim_end_matches(".tmp")
-                    .trim_end_matches(".TMP")
-                    .trim_end_matches(".basalt")
-                    .trim_end_matches(".BASALT")
-                    .to_string()
+                strip_partial_model_name(&file_name)
             };
             let modified_at_ms = meta
                 .modified()
@@ -809,14 +864,19 @@ fn collect_local_model_entries(
     Ok(())
 }
 
-/// Elimina de forma segura un archivo de modelo `.basalt` o descarga incompleta (`.part`/`.tmp`)
-/// verificando que esté dentro de una de las carpetas de modelos permitidas.
-pub fn delete_local_model_file(path: &Path, allowed_dirs: &[PathBuf]) -> Result<(), String> {
-    if !path.exists() {
-        return Err(format!("el archivo '{}' no existe", path.display()));
-    }
-    let sym_meta = fs::symlink_metadata(path)
-        .map_err(|e| format!("no se pudo inspeccionar '{}': {e}", path.display()))?;
+/// Valida que `path` sea un archivo regular `.basalt`/`.part`/`.tmp` dentro de `allowed_dirs`
+/// y devuelve su ruta canónica sin eliminarla.
+pub fn validate_local_model_target(
+    path: &Path,
+    allowed_dirs: &[PathBuf],
+) -> Result<PathBuf, String> {
+    let sym_meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("el archivo '{}' no existe", path.display()));
+        }
+        Err(e) => return Err(format!("no se pudo inspeccionar '{}': {e}", path.display())),
+    };
     if sym_meta.file_type().is_symlink() {
         return Err("no se permite eliminar enlaces simbólicos por seguridad".to_string());
     }
@@ -855,12 +915,18 @@ pub fn delete_local_model_file(path: &Path, allowed_dirs: &[PathBuf]) -> Result<
     if !inside_allowed {
         return Err("el archivo está fuera de las carpetas de modelos configuradas".to_string());
     }
+    Ok(canon_target)
+}
 
+/// Elimina de forma segura un archivo de modelo `.basalt` o descarga incompleta (`.part`/`.tmp`)
+/// verificando que esté dentro de una de las carpetas de modelos permitidas.
+pub fn delete_local_model_file(path: &Path, allowed_dirs: &[PathBuf]) -> Result<(), String> {
+    let canon_target = validate_local_model_target(path, allowed_dirs)?;
     fs::remove_file(&canon_target)
         .map_err(|e| format!("no se pudo eliminar '{}': {e}", path.display()))
 }
 
-/// Valida que el ID de perfil contenga solo caracteres seguros (evita path traversal).
+/// Valida que el ID de perfil contenga solo caracteres seguros (evita path traversal y nombres reservados).
 pub fn sanitize_profile_id(id: &str) -> Result<String, String> {
     let trimmed = id.trim();
     if trimmed.is_empty() || trimmed.len() > 80 {
@@ -873,6 +939,34 @@ pub fn sanitize_profile_id(id: &str) -> Result<String, String> {
         return Err(
             "el id del perfil solo puede contener letras ASCII, números, '-' y '_'".to_string(),
         );
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        return Err("el id del perfil no puede ser un nombre reservado del sistema".to_string());
     }
     Ok(trimmed.to_string())
 }

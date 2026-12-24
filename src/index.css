@@ -24,6 +24,7 @@
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-info: var(--info);
   --color-brand: var(--brand);
   --color-brand-light: var(--brand-light);
   --color-brand-deep: var(--brand-deep);
@@ -68,12 +69,15 @@
   --destructive-foreground: #e8ecef;
   --success: #ffc566;
   --warning: #f2662b;
+  --info: #38bdf8;
   --brand: #f2662b;
   --brand-light: #ffc566;
   --brand-deep: #c9461c;
   --border: #2c353e;
   --input: #3a4550;
   --ring: #f2662b;
+  --scrollbar-thumb: #2c353e;
+  --scrollbar-thumb-hover: #3a4550;
 }
 
 @layer base {
@@ -91,7 +95,7 @@
   /* Barras de desplazamiento discretas con tonos de piedra volcánica */
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2c353e transparent;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -104,12 +108,12 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #2c353e;
+    background-color: var(--scrollbar-thumb);
     border-radius: 9999px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #3a4550;
+    background-color: var(--scrollbar-thumb-hover);
   }
 
   ::selection {
@@ -135,16 +139,19 @@
   --muted-foreground: #4a5560;
   --accent: color-mix(in srgb, #5a6670 20%, #eef1f3);
   --accent-foreground: #0e1114;
-  --destructive: #c9461c;
+  --destructive: #b93815;
   --destructive-foreground: #eef1f3;
-  --success: #3a444e;
-  --warning: #f2662b;
-  --brand: #f2662b;
-  --brand-light: #ffc566;
-  --brand-deep: #c9461c;
+  --success: #15803d;
+  --warning: #b45309;
+  --info: #0369a1;
+  --brand: #c9461c;
+  --brand-light: #9a3412;
+  --brand-deep: #9a3412;
   --border: color-mix(in srgb, #5a6670 28%, transparent);
   --input: color-mix(in srgb, #4a5560 35%, transparent);
   --ring: #c9461c;
+  --scrollbar-thumb: #9aa5b1;
+  --scrollbar-thumb-hover: #7c8893;
 }
 
 /* Densidad compacta opcional */

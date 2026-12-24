@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpCircle,
   ExternalLink,
@@ -45,6 +45,16 @@ export function SettingsModal() {
   const installBasaltUpdate = useBasaltStore((s) => s.installBasaltUpdate);
   const serverRunning = useBasaltStore((s) => s.serverSnapshot.pid !== null);
   const [appearance, setAppearance] = useState(readAppearance);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (settingsOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+    } else if (previousFocusRef.current) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
+    }
+  }, [settingsOpen]);
 
   const updateAppearance = (patch: { theme?: AppTheme; density?: AppDensity }) => {
     const next = { ...appearance, ...patch };

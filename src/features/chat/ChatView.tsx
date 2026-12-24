@@ -1,577 +1,47 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
-  Check,
-  Copy,
-  Download,
   FolderOpen,
-  Gauge,
   ImagePlus,
-  Loader2,
-  Play,
-  RotateCcw,
   Send,
-  ShieldAlert,
   SlidersHorizontal,
   Square,
   Wrench,
   X,
-  Zap,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/useI18n";
-import { resolveActiveServer } from "@/lib/status";
+import { collectModelOptions, resolveActiveServer } from "@/lib/status";
 import { api, isTauriRuntime, pickDirectory } from "@/lib/tauri";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { extractCliApiKey } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
-import { useChatStore, type ChatMessage } from "@/stores/useChatStore";
-import type { AgentEnvironmentInfo, ChatMessageInput, ChatMetrics } from "@/types/config";
+import { useChatStore } from "@/stores/useChatStore";
+import type { AgentEnvironmentInfo, ChatMessageInput, ChatToolCall } from "@/types/config";
+import { AssistantMessageCard, MetricsStrip } from "./AssistantMessageCard";
+import {
+  AGENT_TOOLS_WORKSPACE,
+  APPROVAL_TOOLS,
+  buildPayloadHistory,
+  makeRequestId,
+  MAX_AGENT_ITERATIONS,
+  parseOptionalNumber,
+} from "./chatAgent";
 
-const MAX_AGENT_ITERATIONS = 8;
-const APPROVAL_TOOLS = new Set(["write_file", "run_command"]);
-
-const AGENT_TOOLS_WORKSPACE: Array<Record<string, unknown>> = [
-  {
-    type: "function",
-    function: {
-      name: "get_system_status",
-      description:
-        "Obtiene el estado actual del servidor Basalt, modelos cargados, GPU (VRAM, temperatura, potencia, relojes, PCIe), RAM y CPU.",
-      parameters: { type: "object", properties: {}, additionalProperties: false },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "list_files",
-      description: "Lista archivos y carpetas dentro de la carpeta de trabajo (por defecto el directorio home del usuario).",
-      parameters: {
-        type: "object",
-        properties: {
-          path: { type: "string", description: "Ruta relativa o absoluta dentro del workspace (por defecto '.')" },
-          max_depth: { type: "integer", description: "Profundidad máxima (1-6)" },
-        },
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "read_file",
-      description: "Lee el contenido numerado de un archivo de texto dentro del workspace.",
-      parameters: {
-        type: "object",
-        properties: {
-          path: { type: "string", description: "Ruta relativa o absoluta dentro del workspace" },
-          start_line: { type: "integer", description: "Línea inicial (1-indexed)" },
-          end_line: { type: "integer", description: "Línea final (inclusive)" },
-        },
-        required: ["path"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "search_text",
-      description: "Busca texto (sin distinguir mayúsculas) en archivos del workspace.",
-      parameters: {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "Texto a buscar" },
-          path: { type: "string", description: "Subcarpeta relativa o absoluta (por defecto '.')" },
-        },
-        required: ["query"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "write_file",
-      description: "Crea o sobrescribe un archivo dentro del workspace (por defecto home/Escritorio). La interfaz pide confirmación al usuario antes de escribir.",
-      parameters: {
-        type: "object",
-        properties: {
-          path: { type: "string", description: "Ruta relativa o absoluta dentro del workspace (p. ej. ruta exacta del Escritorio)" },
-          content: { type: "string", description: "Contenido completo del archivo" },
-        },
-        required: ["path", "content"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "run_command",
-      description:
-        "Ejecuta un comando en el workspace (pide confirmación al usuario antes de ejecutarse).",
-      parameters: {
-        type: "object",
-        properties: {
-          command: { type: "string", description: "Comando de terminal a ejecutar" },
-        },
-        required: ["command"],
-      },
-    },
-  },
-];
-
-function formatMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
-  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
-  return `${Math.round(ms)} ms`;
-}
-
-function formatRate(rate: number | null | undefined, approx = false): string {
-  if (rate === null || rate === undefined || !Number.isFinite(rate) || rate <= 0) return "—";
-  return `${approx ? "~" : ""}${rate.toFixed(1)} tok/s`;
-}
-
-function parseOptionalNumber(raw: string): number | undefined {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const n = Number(trimmed);
-  return Number.isFinite(n) ? n : undefined;
-}
-
-function extractToolTargetSummary(name: string, argumentsJson: string): string | null {
-  if (!argumentsJson.trim()) return null;
-  try {
-    const parsed = JSON.parse(argumentsJson) as Record<string, unknown>;
-    if (name === "write_file" && typeof parsed.path === "string" && parsed.path.trim()) {
-      const len = typeof parsed.content === "string" ? parsed.content.length : null;
-      return len !== null
-        ? `${parsed.path} (${len.toLocaleString()} chars)`
-        : parsed.path;
-    }
-    if (name === "run_command" && typeof parsed.command === "string" && parsed.command.trim()) {
-      return parsed.command;
-    }
-    if (
-      (name === "list_files" || name === "read_file" || name === "search_text") &&
-      typeof parsed.path === "string" &&
-      parsed.path.trim()
-    ) {
-      return parsed.path;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-async function waitForToolCalls(
-  requestId: string,
-  finishReason: string | null | undefined,
-): Promise<boolean> {
-  // En Tauri v2, invoke() puede resolverse antes de que el último evento IPC `delta` actualice Zustand.
-  const maxChecks = finishReason === "tool_calls" ? 8 : 1;
-  for (let i = 0; i < maxChecks; i++) {
-    await new Promise((r) => setTimeout(r, i === 0 ? 0 : 15));
-    const msg = useChatStore.getState().messages.find((m) => m.requestId === requestId);
-    if (msg?.toolCalls && msg.toolCalls.length > 0) {
-      return finishReason === "tool_calls" || finishReason !== "length";
-    }
-  }
-  return false;
-}
-
-function makeRequestId(): string {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `chat-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-}
-
-function MetricsStrip({ metrics, streaming }: { metrics: ChatMetrics; streaming: boolean }) {
-  const approxDecode = !metrics.fromServerTimings && metrics.completionTokens === null;
-  const completionCount = metrics.completionTokens ?? metrics.estimatedTokens;
-
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 font-mono text-[11px] text-muted-foreground tabular-nums">
-      <span className="inline-flex items-center gap-1 text-foreground">
-        <Zap className="h-3 w-3 text-brand" />
-        {formatRate(metrics.decodeTokPerSec, approxDecode)}
-      </span>
-      <span className="inline-flex items-center gap-1">
-        <Gauge className="h-3 w-3 text-sky-400" />
-        {formatRate(metrics.prefillTokPerSec, false)}
-      </span>
-      <span>{formatMs(metrics.prefillMs)}</span>
-      <span>
-        {metrics.promptTokens ?? "—"} → {completionCount > 0 ? completionCount : "—"}
-        {metrics.cachedTokens ? (
-          <span className="ml-1 text-success">({metrics.cachedTokens} cache)</span>
-        ) : null}
-      </span>
-      <span className="ml-auto inline-flex items-center gap-1.5 text-[10px]">
-        <span>{formatMs(metrics.totalMs)}</span>
-        <span className="text-muted-foreground">
-          {streaming ? "live" : metrics.fromServerTimings ? "server" : "SSE"}
-        </span>
-      </span>
-    </div>
-  );
-}
-
-function isSvgBlock(code: string, lang: string): boolean {
-  const lower = lang.trim().toLowerCase();
-  const trimmed = code.trim();
-  return (
-    (lower === "svg" && trimmed.includes("<svg")) ||
-    ((lower === "xml" || lower === "html" || lower === "") &&
-      /^<svg[\s>]/i.test(trimmed) &&
-      trimmed.includes("</svg>"))
-  );
-}
-
-function CodeBlockView({ code, lang, onCopied }: { code: string; lang: string; onCopied: () => void }) {
-  const { t } = useI18n();
-  const { copied, copy } = useCopyFeedback();
-  const isSvg = isSvgBlock(code, lang);
-  const [showPreview, setShowPreview] = useState(isSvg);
-
-  const svgDataUrl = useMemo(() => {
-    if (!isSvg) return null;
-    const raw = code.trim();
-    const withNs = /xmlns=/i.test(raw)
-      ? raw
-      : raw.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(withNs)}`;
-  }, [code, isSvg]);
-
-  const handleDownloadSvg = () => {
-    if (!svgDataUrl) return;
-    const a = document.createElement("a");
-    a.href = svgDataUrl;
-    a.download = "basalt-image.svg";
-    a.click();
-  };
-
-  return (
-    <div className="my-2 overflow-hidden rounded-lg border border-border/70 bg-background">
-      <div className="flex items-center justify-between gap-2 border-b border-border/50 px-3 py-1 text-[10px] text-muted-foreground">
-        <span className="font-mono uppercase">{isSvg ? "svg" : lang || "code"}</span>
-        <div className="flex items-center gap-1.5">
-          {isSvg && (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowPreview((v) => !v)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 hover:bg-secondary hover:text-foreground"
-              >
-                {showPreview ? "</>" : "Vista"}
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadSvg}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 hover:bg-secondary hover:text-foreground"
-              >
-                <Download className="h-3 w-3" />
-                SVG
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              void copy(code).then((ok) => {
-                if (ok) onCopied();
-              });
-            }}
-            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 hover:bg-secondary hover:text-foreground"
-          >
-            {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
-            {copied ? t.extra.copiedLabel : t.chat.copy}
-          </button>
-        </div>
-      </div>
-      {isSvg && showPreview && svgDataUrl ? (
-        <div className="flex justify-center bg-card p-4">
-          <img
-            src={svgDataUrl}
-            alt="SVG generado"
-            className="max-h-80 max-w-full rounded border border-border/40 bg-white/95 p-2"
-          />
-        </div>
-      ) : (
-        <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed text-foreground">
-          <code>{code}</code>
-        </pre>
-      )}
-    </div>
-  );
-}
-
-function renderFormattedContent(content: string, onCopied: () => void) {
-  const segments: Array<{ kind: "text" | "code"; value: string; lang: string }> = [];
-  const fence = /```([\w+-]*)\n?([\s\S]*?)```/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = fence.exec(content)) !== null) {
-    if (match.index > lastIndex) {
-      segments.push({ kind: "text", value: content.slice(lastIndex, match.index), lang: "" });
-    }
-    segments.push({ kind: "code", value: match[2].replace(/\n$/, ""), lang: match[1] ?? "" });
-    lastIndex = fence.lastIndex;
-  }
-  if (lastIndex < content.length) {
-    segments.push({ kind: "text", value: content.slice(lastIndex), lang: "" });
-  }
-  return segments.map((seg, idx) =>
-    seg.kind === "code" ? (
-      <CodeBlockView key={idx} code={seg.value} lang={seg.lang} onCopied={onCopied} />
-    ) : (
-      <span key={idx} className="whitespace-pre-wrap break-words">
-        {seg.value.split(/(`[^`\n]+`)/g).map((part, pIdx) =>
-          part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-            <code
-              key={pIdx}
-              className="rounded bg-secondary/70 px-1 py-0.5 font-mono text-[11px] text-foreground"
-            >
-              {part.slice(1, -1)}
-            </code>
-          ) : (
-            part
-          ),
-        )}
-      </span>
-    ),
-  );
-}
-
-const AssistantMessageCard = memo(function AssistantMessageCard({
-  message,
-  isLast,
-  showInlineMetrics,
-  canRegenerate,
-  onRegenerate,
-  onApproveTool,
-  onRejectTool,
-  onCopied,
-}: {
-  message: ChatMessage;
-  isLast: boolean;
-  showInlineMetrics: boolean;
-  canRegenerate: boolean;
-  onRegenerate: () => void;
-  onApproveTool: (assistantMsgId: string, toolCallId: string) => void;
-  onRejectTool: (assistantMsgId: string, toolCallId: string) => void;
-  onCopied: () => void;
-}) {
-  const { t } = useI18n();
-  const { copied, copy } = useCopyFeedback();
-  const isStreaming = message.status === "streaming";
-  const m = message.metrics;
-  const approxDecode = m ? !m.fromServerTimings && m.completionTokens === null : false;
-  const renderedContent = useMemo(
-    () => (message.content ? renderFormattedContent(message.content, onCopied) : null),
-    [message.content, onCopied],
-  );
-
-  return (
-    <div className="min-w-0 space-y-2">
-      {message.reasoning && (
-        <details
-          open={isStreaming && !message.content}
-          className="rounded-lg border border-border/50 bg-background/40 px-3 py-1.5"
-        >
-          <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
-            {t.chat.thinking}
-            {isStreaming && !message.content ? "…" : ""}
-          </summary>
-          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-muted-foreground">
-            {message.reasoning}
-          </pre>
-        </details>
-      )}
-
-      {renderedContent ? (
-        <div className="text-xs leading-relaxed text-foreground">
-          {renderedContent}
-          {isStreaming && (
-            <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-brand align-middle" />
-          )}
-        </div>
-      ) : isStreaming ? (
-        <span className="inline-block h-3.5 w-1.5 animate-pulse bg-brand" />
-      ) : message.error || (message.toolCalls && message.toolCalls.length > 0) ? null : (
-        <p className="text-xs text-muted-foreground">—</p>
-      )}
-
-      {message.toolCalls && message.toolCalls.length > 0 && (
-        <div className="space-y-2">
-          {message.toolCalls.map((tc) => {
-            const needsAction =
-              tc.status === "awaiting_approval" || (tc.status === "pending" && !isStreaming);
-            const targetSummary = extractToolTargetSummary(tc.name, tc.arguments);
-            return (
-              <div
-                key={tc.id}
-                className={`rounded-lg border px-3 py-2 text-[11px] ${
-                  needsAction
-                    ? "border-warning/50 bg-warning/[0.08]"
-                    : tc.status === "error" || tc.status === "rejected"
-                      ? "border-destructive/40 bg-destructive/[0.06]"
-                      : "border-border/60 bg-background/60"
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-mono font-medium text-foreground">
-                    {needsAction ? (
-                      <ShieldAlert className="h-3.5 w-3.5 text-warning" />
-                    ) : tc.status === "running" || (tc.status === "pending" && isStreaming) ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
-                    ) : (
-                      <Wrench className="h-3.5 w-3.5 text-brand" />
-                    )}
-                    {tc.name || "tool"}
-                    {tc.arguments.length > 0 && (tc.status === "pending" || tc.status === "awaiting_approval") && (
-                      <span className="font-normal text-[10px] text-muted-foreground tabular-nums">
-                        ({tc.arguments.length.toLocaleString()} chars)
-                      </span>
-                    )}
-                  </span>
-                  <Badge
-                    variant={
-                      tc.status === "done"
-                        ? "success"
-                        : needsAction
-                          ? "warning"
-                          : tc.status === "error" || tc.status === "rejected"
-                            ? "destructive"
-                            : "secondary"
-                    }
-                    className="text-[10px]"
-                  >
-                    {needsAction
-                      ? t.extra.chatToolApproveTitle
-                      : tc.status === "running" || (tc.status === "pending" && isStreaming)
-                        ? t.extra.chatToolRunning
-                        : tc.status === "rejected"
-                          ? t.extra.chatToolRejected
-                          : tc.status}
-                  </Badge>
-                </div>
-                {targetSummary && (
-                  <p className="mt-1 truncate font-mono text-[10px] text-foreground/90" title={targetSummary}>
-                    {targetSummary}
-                  </p>
-                )}
-                {tc.arguments && (
-                  <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-background p-2 font-mono text-[10px] text-foreground/90">
-                    {tc.arguments}
-                  </pre>
-                )}
-                {tc.result && (tc.status === "done" || tc.status === "error" || tc.status === "rejected") && (
-                  <pre
-                    className={`mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded p-2 font-mono text-[10px] ${
-                      tc.status === "error" || tc.status === "rejected"
-                        ? "bg-destructive/10 text-destructive"
-                        : "bg-success/10 text-success"
-                    }`}
-                  >
-                    {tc.result}
-                  </pre>
-                )}
-                {needsAction && (
-                  <div className="mt-2 flex items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      onClick={() => onApproveTool(message.id, tc.id)}
-                    >
-                      <Check className="h-3 w-3" />
-                      {t.extra.chatToolAllow}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => onRejectTool(message.id, tc.id)}
-                    >
-                      <X className="h-3 w-3" />
-                      {t.extra.chatToolDeny}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {message.error && (
-        <p className="rounded-md bg-destructive/10 px-2.5 py-1.5 font-mono text-[11px] text-destructive">
-          {message.error}
-        </p>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono tabular-nums">
-          {showInlineMetrics && m && (
-            <>
-              <span className="text-foreground/85">
-                {formatRate(m.decodeTokPerSec, approxDecode)}
-              </span>
-              <span>{formatRate(m.prefillTokPerSec, false)}</span>
-              <span>{formatMs(m.prefillMs)}</span>
-              <span>
-                {m.promptTokens ?? "—"}→{m.completionTokens ?? m.estimatedTokens}
-              </span>
-            </>
-          )}
-          {message.status === "cancelled" && (
-            <Badge variant="warning" className="text-[10px]">
-              {t.status.stopped}
-            </Badge>
-          )}
-        </div>
-
-        <div className="flex items-center gap-0.5">
-          {isLast && canRegenerate && (
-            <button
-              type="button"
-              aria-label={t.extra.chatRegenerate}
-              title={t.extra.chatRegenerate}
-              onClick={onRegenerate}
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-          )}
-          {message.content && (
-            <button
-              type="button"
-              aria-label={t.chat.copy}
-              title={t.chat.copy}
-              onClick={() => {
-                void copy(message.content).then((ok) => {
-                  if (ok) onCopied();
-                });
-              }}
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-            >
-              {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-});
+const MAX_ATTACHED_IMAGES = 4;
+const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
+const RASTER_IMAGE_MIME_RE = /^image\/(png|jpe?g|webp|gif|bmp|avif)$/i;
+const RASTER_IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+const MAX_U32 = 4_294_967_295;
 
 export function ChatView() {
   const { t } = useI18n();
   const config = useBasaltStore((s) => s.config);
   const snapshot = useBasaltStore((s) => s.serverSnapshot);
   const health = useBasaltStore((s) => s.health);
-  const busyAction = useBasaltStore((s) => s.busyAction);
-  const startServer = useBasaltStore((s) => s.startServer);
   const extraArgsRaw = useBasaltStore((s) => s.extraArgsRaw);
   const preferredModel = useBasaltStore((s) => s.preferredModel);
   const setPreferredModel = useBasaltStore((s) => s.setPreferredModel);
@@ -589,6 +59,7 @@ export function ChatView() {
   const setParams = useChatStore((s) => s.setParams);
   const startTurn = useChatStore((s) => s.startTurn);
   const startAssistantContinuation = useChatStore((s) => s.startAssistantContinuation);
+  const ensureToolCalls = useChatStore((s) => s.ensureToolCalls);
   const updateToolCallStatus = useChatStore((s) => s.updateToolCallStatus);
   const appendToolMessage = useChatStore((s) => s.appendToolMessage);
   const dropLastTurn = useChatStore((s) => s.dropLastTurn);
@@ -606,6 +77,7 @@ export function ChatView() {
   const dragCounterRef = useRef(0);
   const stickToBottomRef = useRef(true);
   const agentIterRef = useRef(0);
+  const processPendingRef = useRef<(requestId: string) => Promise<void>>(async () => {});
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -618,15 +90,7 @@ export function ChatView() {
   const { targetHost, targetPort, displayHost, activeModel: defaultModel, serverOnline } =
     resolveActiveServer(config, snapshot, health);
   const modelOptions = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          defaultModel,
-          ...config.models
-            .map((m) => (m.alias || m.model.split(/[\\/]/).pop() || "").trim())
-            .filter(Boolean),
-        ]),
-      ),
+    () => collectModelOptions(defaultModel, config.models),
     [config.models, defaultModel],
   );
   const activeModel =
@@ -635,6 +99,7 @@ export function ChatView() {
   const activeParamCount = [systemPrompt, temperature, topP, maxTokens, reasoningEffort].filter(
     (v) => v.trim().length > 0,
   ).length;
+  const activeTools = agentMode ? AGENT_TOOLS_WORKSPACE : undefined;
 
   const lastMetricsEntry = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -676,67 +141,94 @@ export function ChatView() {
     [notify, t.extra.copiedLabel],
   );
 
-  const buildPayloadHistory = useCallback(
-    (msgs: ChatMessage[], extraUser?: ChatMessageInput): ChatMessageInput[] => {
-      const history: ChatMessageInput[] = [];
-      const effectiveRoot = agentWorkspaceDir.trim() || agentEnv?.homeDir || "";
-      const envLines = [
-        agentEnv?.os ? `SO: ${agentEnv.os}` : "",
-        effectiveRoot ? `Carpeta de trabajo (workspace): ${effectiveRoot}` : "",
-        agentEnv?.desktopDir ? `Escritorio real del usuario: ${agentEnv.desktopDir}` : "",
-        agentEnv?.documentsDir ? `Documentos: ${agentEnv.documentsDir}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-      const agentPrompt = agentMode
-        ? [
-            "Eres un agente local conectado a Basalt Desktop con acceso a herramientas (get_system_status, list_files, read_file, search_text, write_file, run_command).",
-            envLines,
-            "Usa write_file directamente cuando te pidan crear o guardar un archivo (la app pedirá permiso al usuario antes de escribir). Para guardar en el escritorio usa exactamente la ruta indicada en 'Escritorio real del usuario'.",
-            "Basalt no soporta /v1/images (generación de imágenes raster), pero si te piden dibujar una imagen o ilustración simple, puedes responder directamente con un bloque de código ```svg ... ``` válido y la interfaz lo renderizará como imagen.",
-          ]
-            .filter(Boolean)
-            .join("\n")
-        : "";
-      const combinedSystem = [systemPrompt.trim(), agentPrompt].filter(Boolean).join("\n\n");
-      if (combinedSystem) {
-        history.push({ role: "system", content: combinedSystem });
+  const runToolCall = useCallback(
+    async (assistantMsgId: string, tc: ChatToolCall) => {
+      updateToolCallStatus(assistantMsgId, tc.id, "running");
+      try {
+        const res = await api.executeChatTool({
+          toolName: tc.name,
+          argumentsJson: tc.arguments,
+          workspaceDir: agentWorkspaceDir.trim() || undefined,
+          host: targetHost,
+          port: targetPort,
+          apiKey: extractCliApiKey(extraArgsRaw),
+        });
+        updateToolCallStatus(assistantMsgId, tc.id, res.ok ? "done" : "error", res.output);
+        appendToolMessage(tc.id, tc.name, res.output, res.ok);
+      } catch (err) {
+        const msg = String(err);
+        updateToolCallStatus(assistantMsgId, tc.id, "error", msg);
+        appendToolMessage(tc.id, tc.name, msg, false);
       }
-      for (const msg of msgs) {
-        if (msg.role === "tool") {
-          history.push({
-            role: "tool",
-            content: msg.content,
-            toolCallId: msg.toolCallId,
-            name: msg.toolName,
-          });
-          continue;
-        }
-        if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
-          history.push({
-            role: "assistant",
-            content: msg.content,
-            toolCalls: msg.toolCalls.map((tc) => ({
-              id: tc.id,
-              name: tc.name,
-              arguments: tc.arguments,
-            })),
-          });
-          continue;
-        }
-        if (msg.status === "error" || (!msg.content.trim() && !msg.images?.length)) continue;
-        history.push({ role: msg.role, content: msg.content, images: msg.images });
-      }
-      if (extraUser) history.push(extraUser);
-      return history;
     },
-    [agentMode, agentWorkspaceDir, agentEnv, systemPrompt],
+    [
+      agentWorkspaceDir,
+      appendToolMessage,
+      extraArgsRaw,
+      targetHost,
+      targetPort,
+      updateToolCallStatus,
+    ],
   );
 
-  const activeTools = useMemo(() => {
-    if (!agentMode) return undefined;
-    return AGENT_TOOLS_WORKSPACE;
-  }, [agentMode]);
+  const streamAssistantTurn = useCallback(
+    async (requestId: string, history: ChatMessageInput[]) => {
+      try {
+        const rawMax = parseOptionalNumber(maxTokens);
+        const validMaxTokens =
+          rawMax !== undefined && Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= MAX_U32
+            ? rawMax
+            : undefined;
+        const metrics = await api.chatStream({
+          requestId,
+          host: targetHost,
+          port: targetPort,
+          apiKey: extractCliApiKey(extraArgsRaw),
+          model: activeModel,
+          messages: history,
+          temperature: parseOptionalNumber(temperature),
+          topP: parseOptionalNumber(topP),
+          maxTokens: validMaxTokens,
+          reasoningEffort: reasoningEffort.trim() || undefined,
+          tools: activeTools,
+          toolChoice: activeTools ? "auto" : undefined,
+        });
+        const msgAfter = useChatStore.getState().messages.find((m) => m.requestId === requestId);
+        if (!msgAfter || msgAfter.status === "cancelled" || msgAfter.status === "error") {
+          return;
+        }
+        if (metrics.toolCalls && metrics.toolCalls.length > 0) {
+          ensureToolCalls(requestId, metrics.toolCalls);
+        }
+        const shouldRunTools =
+          useChatStore.getState().agentMode &&
+          metrics.finishReason !== "length" &&
+          Boolean(
+            (metrics.toolCalls && metrics.toolCalls.length > 0) ||
+              useChatStore.getState().messages.find((m) => m.requestId === requestId)?.toolCalls
+                ?.length,
+          );
+        if (shouldRunTools) {
+          await processPendingRef.current(requestId);
+        }
+      } catch (err) {
+        failTurn(requestId, String(err));
+      }
+    },
+    [
+      activeModel,
+      activeTools,
+      ensureToolCalls,
+      extraArgsRaw,
+      failTurn,
+      maxTokens,
+      reasoningEffort,
+      targetHost,
+      targetPort,
+      temperature,
+      topP,
+    ],
+  );
 
   const runContinuation = useCallback(async () => {
     if (agentIterRef.current >= MAX_AGENT_ITERATIONS) {
@@ -745,56 +237,29 @@ export function ChatView() {
     }
     agentIterRef.current += 1;
     const reqId = makeRequestId();
-    const stateMsgs = useChatStore.getState().messages;
-    const history = buildPayloadHistory(stateMsgs);
+    const state = useChatStore.getState();
+    const history = buildPayloadHistory({
+      msgs: state.messages,
+      agentMode: state.agentMode,
+      agentWorkspaceDir: state.agentWorkspaceDir,
+      agentEnv,
+      systemPrompt: state.systemPrompt,
+    });
     startAssistantContinuation(reqId, activeModel);
-    try {
-      const metrics = await api.chatStream({
-        requestId: reqId,
-        host: targetHost,
-        port: targetPort,
-        apiKey: extractCliApiKey(extraArgsRaw),
-        model: activeModel,
-        messages: history,
-        temperature: parseOptionalNumber(temperature),
-        topP: parseOptionalNumber(topP),
-        maxTokens: parseOptionalNumber(maxTokens),
-        reasoningEffort: reasoningEffort.trim() || undefined,
-        tools: activeTools,
-        toolChoice: activeTools ? "auto" : undefined,
-      });
-      if (
-        useChatStore.getState().agentMode &&
-        (await waitForToolCalls(reqId, metrics.finishReason))
-      ) {
-        await processPendingToolCalls(reqId);
-      }
-    } catch (err) {
-      failTurn(reqId, String(err));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    await streamAssistantTurn(reqId, history);
   }, [
     activeModel,
-    activeTools,
-    agentMode,
-    buildPayloadHistory,
-    extraArgsRaw,
-    failTurn,
-    maxTokens,
+    agentEnv,
     notify,
-    reasoningEffort,
     startAssistantContinuation,
+    streamAssistantTurn,
     t.extra.chatAgentMaxSteps,
-    targetHost,
-    targetPort,
-    temperature,
-    topP,
   ]);
 
   const processPendingToolCalls = useCallback(
     async (requestId: string) => {
       const msg = useChatStore.getState().messages.find((m) => m.requestId === requestId);
-      if (!msg || !msg.toolCalls || msg.toolCalls.length === 0) return;
+      if (!msg?.toolCalls || msg.toolCalls.length === 0) return;
       const needsApproval = msg.toolCalls.some((tc) => APPROVAL_TOOLS.has(tc.name));
       if (needsApproval) {
         stickToBottomRef.current = true;
@@ -806,17 +271,7 @@ export function ChatView() {
           if (APPROVAL_TOOLS.has(tc.name)) {
             updateToolCallStatus(msg.id, tc.id, "awaiting_approval");
           } else {
-            updateToolCallStatus(msg.id, tc.id, "running");
-            const res = await api.executeChatTool({
-              toolName: tc.name,
-              argumentsJson: tc.arguments,
-              workspaceDir: agentWorkspaceDir.trim() || undefined,
-              host: targetHost,
-              port: targetPort,
-              apiKey: extractCliApiKey(extraArgsRaw),
-            });
-            updateToolCallStatus(msg.id, tc.id, res.ok ? "done" : "error", res.output);
-            appendToolMessage(tc.id, tc.name, res.output, res.ok);
+            await runToolCall(msg.id, tc);
           }
         }
       } finally {
@@ -827,23 +282,20 @@ export function ChatView() {
         await runContinuation();
       }
     },
-    [
-      agentWorkspaceDir,
-      appendToolMessage,
-      extraArgsRaw,
-      runContinuation,
-      targetHost,
-      targetPort,
-      updateToolCallStatus,
-    ],
+    [runContinuation, runToolCall, updateToolCallStatus],
   );
+
+  processPendingRef.current = processPendingToolCalls;
 
   const continueIfAllResolved = useCallback(
     async (assistantMsgId: string) => {
       const msg = useChatStore.getState().messages.find((m) => m.id === assistantMsgId);
       if (!msg?.toolCalls) return;
       const stillPending = msg.toolCalls.some(
-        (tc) => tc.status === "pending" || tc.status === "awaiting_approval" || tc.status === "running",
+        (tc) =>
+          tc.status === "pending" ||
+          tc.status === "awaiting_approval" ||
+          tc.status === "running",
       );
       if (!stillPending) {
         await runContinuation();
@@ -854,49 +306,34 @@ export function ChatView() {
 
   const handleApproveTool = useCallback(
     async (assistantMsgId: string, toolCallId: string) => {
+      if (agentBusy) return;
       const msg = useChatStore.getState().messages.find((m) => m.id === assistantMsgId);
       const tc = msg?.toolCalls?.find((c) => c.id === toolCallId);
-      if (!msg || !tc) return;
-      setAgentBusy(true);
+      if (!msg || !tc || (tc.status !== "awaiting_approval" && tc.status !== "pending")) return;
       updateToolCallStatus(assistantMsgId, toolCallId, "running");
+      setAgentBusy(true);
       try {
-        const res = await api.executeChatTool({
-          toolName: tc.name,
-          argumentsJson: tc.arguments,
-          workspaceDir: agentWorkspaceDir.trim() || undefined,
-          host: targetHost,
-          port: targetPort,
-          apiKey: extractCliApiKey(extraArgsRaw),
-        });
-        updateToolCallStatus(assistantMsgId, toolCallId, res.ok ? "done" : "error", res.output);
-        appendToolMessage(tc.id, tc.name, res.output, res.ok);
+        await runToolCall(assistantMsgId, tc);
       } finally {
         setAgentBusy(false);
       }
       await continueIfAllResolved(assistantMsgId);
     },
-    [
-      agentWorkspaceDir,
-      appendToolMessage,
-      continueIfAllResolved,
-      extraArgsRaw,
-      targetHost,
-      targetPort,
-      updateToolCallStatus,
-    ],
+    [agentBusy, continueIfAllResolved, runToolCall, updateToolCallStatus],
   );
 
   const handleRejectTool = useCallback(
     async (assistantMsgId: string, toolCallId: string) => {
+      if (agentBusy) return;
       const msg = useChatStore.getState().messages.find((m) => m.id === assistantMsgId);
       const tc = msg?.toolCalls?.find((c) => c.id === toolCallId);
-      if (!msg || !tc) return;
-      const text = "Acción rechazada por el usuario.";
+      if (!msg || !tc || (tc.status !== "awaiting_approval" && tc.status !== "pending")) return;
+      const text = t.extra.chatToolRejectedMsg;
       updateToolCallStatus(assistantMsgId, toolCallId, "rejected", text);
       appendToolMessage(tc.id, tc.name, text, false);
       await continueIfAllResolved(assistantMsgId);
     },
-    [appendToolMessage, continueIfAllResolved, updateToolCallStatus],
+    [agentBusy, appendToolMessage, continueIfAllResolved, t.extra.chatToolRejectedMsg, updateToolCallStatus],
   );
 
   const handlePickWorkspace = async () => {
@@ -906,16 +343,33 @@ export function ChatView() {
 
   const handleAttachFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    Array.from(files).slice(0, 4).forEach((file) => {
-      const isImage =
-        file.type.startsWith("image/") ||
-        /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name);
-      if (!isImage) return;
+    const all = Array.from(files);
+    const valid = all.filter((file) => {
+      const mimeOk = file.type ? RASTER_IMAGE_MIME_RE.test(file.type) : RASTER_IMAGE_EXT_RE.test(file.name);
+      return mimeOk;
+    });
+    if (valid.length < all.length) {
+      notify("warn", t.extra.chatImagesOnlyWarn);
+    }
+    const sized = valid.filter((file) => file.size <= MAX_IMAGE_FILE_BYTES);
+    if (sized.length < valid.length) {
+      notify("warn", `${t.extra.chatImagesOnlyWarn} (max 10 MB)`);
+    }
+    const available = Math.max(0, MAX_ATTACHED_IMAGES - pendingImages.length);
+    if (sized.length > available) {
+      notify("warn", t.extra.chatImagesLimitWarn);
+    }
+    sized.slice(0, available).forEach((file) => {
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === "string") {
-          setPendingImages((prev) => [...prev.slice(0, 3), reader.result as string]);
+          setPendingImages((prev) =>
+            prev.length >= MAX_ATTACHED_IMAGES ? prev : [...prev, reader.result as string],
+          );
         }
+      };
+      reader.onerror = () => {
+        notify("error", t.extra.chatImagesOnlyWarn);
       };
       reader.readAsDataURL(file);
     });
@@ -931,43 +385,37 @@ export function ChatView() {
       return;
     }
 
+    const rawMax = maxTokens.trim();
+    if (rawMax) {
+      const n = Number(rawMax);
+      if (!Number.isInteger(n) || n < 1 || n > MAX_U32) {
+        notify("warn", `max_tokens: 1–${MAX_U32}`);
+        return;
+      }
+    }
+
     agentIterRef.current = 0;
     const requestId = makeRequestId();
-    const history = buildPayloadHistory(messages, {
-      role: "user",
-      content: text,
-      images: imagesToSend.length > 0 ? imagesToSend : undefined,
+    // Lee el estado fresco del store para evitar closures obsoletos (p. ej. tras dropLastTurn en Regenerar).
+    const chatState = useChatStore.getState();
+    const history = buildPayloadHistory({
+      msgs: chatState.messages,
+      agentMode: chatState.agentMode,
+      agentWorkspaceDir: chatState.agentWorkspaceDir,
+      agentEnv,
+      systemPrompt: chatState.systemPrompt,
+      extraUser: {
+        role: "user",
+        content: text,
+        images: imagesToSend.length > 0 ? imagesToSend : undefined,
+      },
     });
 
     stickToBottomRef.current = true;
     setInput("");
     setPendingImages([]);
     startTurn(requestId, text, imagesToSend, activeModel);
-
-    try {
-      const metrics = await api.chatStream({
-        requestId,
-        host: targetHost,
-        port: targetPort,
-        apiKey: extractCliApiKey(extraArgsRaw),
-        model: activeModel,
-        messages: history,
-        temperature: parseOptionalNumber(temperature),
-        topP: parseOptionalNumber(topP),
-        maxTokens: parseOptionalNumber(maxTokens),
-        reasoningEffort: reasoningEffort.trim() || undefined,
-        tools: activeTools,
-        toolChoice: activeTools ? "auto" : undefined,
-      });
-      if (
-        useChatStore.getState().agentMode &&
-        (await waitForToolCalls(requestId, metrics.finishReason))
-      ) {
-        await processPendingToolCalls(requestId);
-      }
-    } catch (err) {
-      failTurn(requestId, String(err));
-    }
+    await streamAssistantTurn(requestId, history);
   };
 
   const handleStop = async () => {
@@ -1013,7 +461,7 @@ export function ChatView() {
 
   return (
     <div
-      className="relative flex flex-1 flex-col gap-3"
+      className="relative flex h-[calc(100vh-5.75rem)] min-h-[420px] flex-1 flex-col gap-3"
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -1125,28 +573,6 @@ export function ChatView() {
         </div>
       )}
 
-      {!serverOnline && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/[0.08] px-4 py-2.5 text-xs">
-          <span className="text-foreground/90">
-            {t.extra.chatOfflineTitle}{" "}
-            <span className="font-mono text-muted-foreground">:{targetPort}</span>
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busyAction !== null}
-            onClick={() => void startServer()}
-          >
-            {busyAction === "start" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Play className="h-3 w-3 fill-current" />
-            )}
-            {t.extra.chatLaunchBtn}
-          </Button>
-        </div>
-      )}
-
       {showParams && (
         <div className="grid gap-3 rounded-xl border border-border/70 bg-card p-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1 sm:col-span-2 lg:col-span-4">
@@ -1225,7 +651,7 @@ export function ChatView() {
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex min-h-[260px] max-h-[calc(100vh-14rem)] flex-1 flex-col gap-5 overflow-y-auto rounded-xl border border-border/60 bg-background p-5"
+        className="flex min-h-[260px] flex-1 flex-col gap-5 overflow-y-auto rounded-xl border border-border/60 bg-background p-5"
       >
         {messages.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-1.5 text-center">
@@ -1260,11 +686,11 @@ export function ChatView() {
                 className="rounded-lg border border-border/50 bg-background/40 px-3 py-1.5 text-[11px]"
               >
                 <summary className="flex cursor-pointer items-center gap-2 font-mono text-muted-foreground hover:text-foreground">
-                  <Wrench className={`h-3 w-3 ${msg.toolOk ? "text-success" : "text-destructive"}`} />
+                  <Wrench
+                    className={`h-3 w-3 ${msg.toolOk ? "text-success" : "text-destructive"}`}
+                  />
                   <span>{msg.toolName ?? "tool"}</span>
-                  <span className="text-[10px]">
-                    ({msg.content.length} chars)
-                  </span>
+                  <span className="text-[10px]">({msg.content.length} chars)</span>
                 </summary>
                 <pre className="mt-1.5 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 font-mono text-[10px] text-foreground/90">
                   {msg.content}
@@ -1279,6 +705,7 @@ export function ChatView() {
                 canRegenerate={
                   !isGenerating && serverOnline && idx > 0 && messages[idx - 1].role === "user"
                 }
+                busy={agentBusy}
                 onRegenerate={() => {
                   const prev = dropLastTurn();
                   if (prev) void handleSend(prev.text, prev.images);
@@ -1331,7 +758,7 @@ export function ChatView() {
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"
           multiple
           className="hidden"
           onChange={(e) => {
@@ -1352,14 +779,14 @@ export function ChatView() {
         </Button>
         <Textarea
           ref={textareaRef}
-          aria-label="Mensaje para el modelo"
+          aria-label={t.extra.chatInputAria}
           rows={1}
           className="block min-h-[32px] max-h-40 min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent px-2 py-1.5 text-xs leading-5 focus-visible:ring-0"
           placeholder={activeModel}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void handleSend();
             }

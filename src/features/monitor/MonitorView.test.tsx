@@ -136,7 +136,7 @@ describe("MonitorView (unificado)", () => {
     expect(screen.queryByRole("button", { name: "Auto-scroll" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Exportar" })).not.toBeInTheDocument();
     // Solo queda el botón icono de limpiar del gráfico tok/s, ninguno en la consola de logs.
-    expect(screen.getAllByRole("button", { name: "Limpiar" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Limpiar gráfico" })).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("tab", { name: "Entorno y Doctor" }));
     expect(screen.getByText("Rutas del entorno local")).toBeInTheDocument();
@@ -188,7 +188,7 @@ describe("MonitorView (unificado)", () => {
     expect(screen.queryByRole("button", { name: "Barras" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Línea" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Limpiar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Limpiar gráfico" }));
     expect(useThroughputStore.getState().samples).toHaveLength(0);
     expect(screen.getByRole("img", { name: "Rendimiento en tiempo real (tok/s)" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ir a Chat" })).toBeInTheDocument();

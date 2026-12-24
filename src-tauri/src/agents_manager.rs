@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -496,6 +497,7 @@ pub fn launch_agent_in_terminal(
         .unwrap_or_else(|| PathBuf::from("."));
 
     let command_preview = format_preview(&exe_str, &plan.env, &plan.args);
+    cleanup_stale_launch_scripts(runtime_dir);
 
     spawn_terminal_script(
         runtime_dir,
@@ -596,7 +598,7 @@ fn format_preview(exe: &str, env: &[(String, String)], args: &[String]) -> Strin
     let env_part = env
         .iter()
         .map(|(k, v)| {
-            if k.contains("KEY") || k.contains("TOKEN") {
+            if is_secret_env_var(k) {
                 format!("{k}=***")
             } else {
                 format!("{k}={v}")
@@ -660,12 +662,41 @@ fn build_windows_launch_script(
 }
 
 fn is_secret_env_var(key: &str) -> bool {
-    key.contains("KEY") || key.contains("TOKEN")
+    crate::platform::is_secret_name(key)
+}
+
+fn cleanup_stale_launch_scripts(runtime_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(runtime_dir) else {
+        return;
+    };
+    let cutoff = Duration::from_secs(3600);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("launch-") || !(name.ends_with(".ps1") || name.ends_with(".sh")) {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if modified.elapsed().is_ok_and(|age| age > cutoff) {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(any(windows, test))]
 fn ps_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
+    let escaped = value
+        .replace('\'', "''")
+        .replace('\u{2018}', "\u{2018}\u{2018}")
+        .replace('\u{2019}', "\u{2019}\u{2019}")
+        .replace('\u{201A}', "\u{201A}\u{201A}")
+        .replace('\u{201B}', "\u{201B}\u{201B}");
+    format!("'{escaped}'")
 }
 
 #[cfg(windows)]
@@ -709,7 +740,10 @@ fn spawn_terminal_script(
     ])
     .creation_flags(CREATE_NEW_CONSOLE)
     .spawn()
-    .map_err(|e| format!("no se pudo abrir la terminal para {display_name}: {e}"))?;
+    .map_err(|e| {
+        let _ = std::fs::remove_file(&script_path);
+        format!("no se pudo abrir la terminal para {display_name}: {e}")
+    })?;
     Ok(())
 }
 
@@ -813,10 +847,17 @@ fn spawn_terminal_script(
             "tell application \"Terminal\" to do script {}",
             applescript_quote(&shell_cmd)
         );
-        Command::new("osascript")
+        let status = Command::new("osascript")
             .args(["-e", &osa])
-            .spawn()
-            .map_err(|e| format!("no se pudo abrir Terminal.app para {display_name}: {e}"))?;
+            .status()
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&script_path);
+                format!("no se pudo abrir Terminal.app para {display_name}: {e}")
+            })?;
+        if !status.success() {
+            let _ = std::fs::remove_file(&script_path);
+            return Err(format!("Terminal.app rechazó abrir {display_name}"));
+        }
         Ok(())
     }
 
@@ -842,11 +883,14 @@ fn spawn_terminal_script(
                     cmd.arg(flag);
                 }
                 cmd.arg(&script_str);
-                cmd.spawn()
-                    .map_err(|e| format!("no se pudo abrir {term} para {display_name}: {e}"))?;
+                cmd.spawn().map_err(|e| {
+                    let _ = std::fs::remove_file(&script_path);
+                    format!("no se pudo abrir {term} para {display_name}: {e}")
+                })?;
                 return Ok(());
             }
         }
+        let _ = std::fs::remove_file(&script_path);
         Err(format!(
             "no se encontró un emulador de terminal para lanzar {display_name}"
         ))

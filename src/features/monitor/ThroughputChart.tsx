@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Activity, Download, Flame, Gauge, Trash2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,17 +17,15 @@ interface Point {
   idx: number;
 }
 
-// Paleta oficial extraída de basalt-mark.svg y favicon.svg.
-const LOGO_PALETTE = {
-  canvas: "#0E1114",
-  facet: "#222A31",
-  border: "#2C353E",
-  borderLight: "#3A4550",
-  brand: "#F2662B",
-  brandLight: "#FFC566",
-  brandDeep: "#C9461C",
-  slate: "#8E9AA5",
-  slateMuted: "#6B7782",
+// Tokens CSS del tema activo para soportar tanto tema oscuro como claro.
+const CHART_THEME = {
+  canvas: "var(--background)",
+  facet: "var(--secondary)",
+  border: "var(--border)",
+  brand: "var(--brand)",
+  brandLight: "var(--brand-light)",
+  brandDeep: "var(--brand-deep)",
+  slate: "var(--muted-foreground)",
 } as const;
 
 const VIEW_W = 960;
@@ -110,6 +108,12 @@ export function ThroughputChart() {
     [allSamples],
   );
 
+  useEffect(() => {
+    if (modelFilter !== "all" && !modelNames.includes(modelFilter)) {
+      setModelFilter("all");
+    }
+  }, [modelFilter, modelNames]);
+
   const samples = useMemo(
     () =>
       modelFilter === "all"
@@ -145,8 +149,12 @@ export function ThroughputChart() {
         filters: [{ name: format.toUpperCase(), extensions: [format] }],
       });
       if (picked) {
-        await api.exportLogs(picked, content);
-        notify("success", picked);
+        try {
+          await api.exportLogs(picked, content);
+          notify("success", picked);
+        } catch (err) {
+          notify("error", String(err));
+        }
       }
       return;
     }
@@ -312,6 +320,18 @@ export function ThroughputChart() {
           </Button>
 
           <Button
+            size="sm"
+            variant="ghost"
+            className="h-8 px-2 text-[11px]"
+            disabled={samples.length === 0}
+            onClick={() => void handleExport("json")}
+            title={t.extra.chartExportJson}
+          >
+            <Download className="h-3.5 w-3.5" />
+            {t.extra.chartExportJson}
+          </Button>
+
+          <Button
             size="icon"
             variant="ghost"
             disabled={samples.length === 0}
@@ -320,8 +340,8 @@ export function ThroughputChart() {
               setModelFilter("all");
               clearSamples();
             }}
-            aria-label={t.monitor.clearLogs}
-            title={t.monitor.clearLogs}
+            aria-label={t.extra.chartClearBtn}
+            title={t.extra.chartClearBtn}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
@@ -399,18 +419,18 @@ export function ThroughputChart() {
           >
             <defs>
               <linearGradient id="basaltLogoDecodeArea" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={LOGO_PALETTE.brand} stopOpacity="0.34" />
-                <stop offset="58%" stopColor={LOGO_PALETTE.brandDeep} stopOpacity="0.14" />
-                <stop offset="100%" stopColor={LOGO_PALETTE.canvas} stopOpacity="0" />
+                <stop offset="0%" stopColor={CHART_THEME.brand} stopOpacity="0.34" />
+                <stop offset="58%" stopColor={CHART_THEME.brandDeep} stopOpacity="0.14" />
+                <stop offset="100%" stopColor={CHART_THEME.canvas} stopOpacity="0" />
               </linearGradient>
               <linearGradient id="basaltLogoDecodeStroke" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stopColor={LOGO_PALETTE.brandDeep} />
-                <stop offset="50%" stopColor={LOGO_PALETTE.brand} />
-                <stop offset="100%" stopColor={LOGO_PALETTE.brandLight} />
+                <stop offset="0%" stopColor={CHART_THEME.brandDeep} />
+                <stop offset="50%" stopColor={CHART_THEME.brand} />
+                <stop offset="100%" stopColor={CHART_THEME.brandLight} />
               </linearGradient>
               <linearGradient id="basaltLogoPrefillArea" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={LOGO_PALETTE.slate} stopOpacity="0.22" />
-                <stop offset="100%" stopColor={LOGO_PALETTE.facet} stopOpacity="0" />
+                <stop offset="0%" stopColor={CHART_THEME.slate} stopOpacity="0.22" />
+                <stop offset="100%" stopColor={CHART_THEME.facet} stopOpacity="0" />
               </linearGradient>
               <filter id="basaltLogoGlow" x="-20%" y="-20%" width="140%" height="140%">
                 <feGaussianBlur stdDeviation="2.8" result="blur" />
@@ -432,7 +452,7 @@ export function ThroughputChart() {
                     x2={VIEW_W - PAD_R}
                     y1={y}
                     y2={y}
-                    stroke={LOGO_PALETTE.border}
+                    stroke={CHART_THEME.border}
                     strokeDasharray={tick === 0 ? undefined : "4 5"}
                     strokeWidth={1}
                   />
@@ -441,7 +461,7 @@ export function ThroughputChart() {
                       x={PAD_L - 8}
                       y={y + 3.5}
                       textAnchor="end"
-                      fill={LOGO_PALETTE.brandLight}
+                      fill={CHART_THEME.brand}
                       fontSize="10"
                       fontFamily="ui-monospace, monospace"
                     >
@@ -453,7 +473,7 @@ export function ThroughputChart() {
                       x={VIEW_W - PAD_R + 8}
                       y={y + 3.5}
                       textAnchor="start"
-                      fill={LOGO_PALETTE.slate}
+                      fill={CHART_THEME.slate}
                       fontSize="10"
                       fontFamily="ui-monospace, monospace"
                     >
@@ -471,7 +491,7 @@ export function ThroughputChart() {
                 <text
                   x={PAD_L}
                   y={VIEW_H - 10}
-                  fill={LOGO_PALETTE.slate}
+                  fill={CHART_THEME.slate}
                   fontSize="10"
                   fontFamily="ui-monospace, monospace"
                 >
@@ -481,7 +501,7 @@ export function ThroughputChart() {
                   x={VIEW_W - PAD_R}
                   y={VIEW_H - 10}
                   textAnchor="end"
-                  fill={LOGO_PALETTE.slate}
+                  fill={CHART_THEME.slate}
                   fontSize="10"
                   fontFamily="ui-monospace, monospace"
                 >
@@ -501,7 +521,7 @@ export function ThroughputChart() {
                 <path
                   d={buildSmoothPath(prefillPoints)}
                   fill="none"
-                  stroke={LOGO_PALETTE.slate}
+                  stroke={CHART_THEME.slate}
                   strokeWidth={1.8}
                   strokeLinecap="round"
                   strokeOpacity={0.85}
@@ -531,8 +551,8 @@ export function ThroughputChart() {
                 cx={lastPrefillPt.x}
                 cy={lastPrefillPt.y}
                 r={3.5}
-                fill={LOGO_PALETTE.slate}
-                stroke={LOGO_PALETTE.canvas}
+                fill={CHART_THEME.slate}
+                stroke={CHART_THEME.canvas}
                 strokeWidth={1.5}
               />
             )}
@@ -543,7 +563,7 @@ export function ThroughputChart() {
                   cx={lastDecodePt.x}
                   cy={lastDecodePt.y}
                   r={9}
-                  fill={LOGO_PALETTE.brand}
+                  fill={CHART_THEME.brand}
                   opacity="0.22"
                 >
                   <animate
@@ -563,8 +583,8 @@ export function ThroughputChart() {
                   cx={lastDecodePt.x}
                   cy={lastDecodePt.y}
                   r={4.2}
-                  fill={LOGO_PALETTE.brandLight}
-                  stroke={LOGO_PALETTE.canvas}
+                  fill={CHART_THEME.brandLight}
+                  stroke={CHART_THEME.canvas}
                   strokeWidth={1.8}
                 />
               </g>
@@ -576,7 +596,7 @@ export function ThroughputChart() {
                 x2={hoverX}
                 y1={PAD_T}
                 y2={baselineY}
-                stroke={LOGO_PALETTE.slate}
+                stroke={CHART_THEME.slate}
                 strokeDasharray="3 3"
                 strokeOpacity={0.45}
                 strokeWidth={1}

@@ -13,6 +13,7 @@ import {
   removeFlagFromConfig,
 } from "@/lib/modelSwitch";
 import { pickFile } from "@/lib/tauri";
+import { pathsEqual } from "@/lib/utils";
 import { isMacPlatform, isWindowsPlatform } from "@/lib/utils";
 import { countGpus, formatBytes } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
@@ -90,11 +91,13 @@ export function ModelsTab() {
     ? findMatchingProfileForModel(profiles, current.model)
     : null;
   const showSwitchBanner = Boolean(unsupportedFlags.length > 0 || matchingProfile);
+  const normPath = (p: string) =>
+    isWindowsPlatform() ? p.trim().toLowerCase() : p.trim();
   const modelLooksMissing =
     current.model.trim() === "models/model.basalt" ||
     (detectedModels.length > 0 &&
       current.model.trim().length > 0 &&
-      !detectedModels.some((m) => m.path.toLowerCase() === current.model.trim().toLowerCase()));
+      !detectedModels.some((m) => normPath(m.path) === normPath(current.model)));
 
   const applyModelSelection = (nextPath: string) => {
     if (nextPath && nextPath !== current.model) {
@@ -181,7 +184,7 @@ export function ModelsTab() {
                 <Select
                   aria-label={t.extra.modelsChooseDetected}
                   className="font-mono text-xs sm:w-64"
-                  value={detectedModels.some((m) => m.path === current.model) ? current.model : ""}
+                  value={detectedModels.some((m) => pathsEqual(m.path, current.model)) ? current.model : ""}
                   onChange={(e) => {
                     if (e.target.value) applyModelSelection(e.target.value);
                   }}
@@ -199,8 +202,8 @@ export function ModelsTab() {
                   id="model-path"
                   className="font-mono text-xs"
                   placeholder="models/Qwen4-35B-A3B-NVFP4.basalt"
-                  value={current.model}
-                  onChange={(e) => setModelField(safeIdx, "model", e.target.value)}
+                  value={current.model ?? ""}
+                  onChange={(e) => applyModelSelection(e.target.value)}
                 />
                 <Button
                   type="button"
@@ -302,7 +305,9 @@ export function ModelsTab() {
               placeholder="8192"
               onChange={(e) => {
                 const raw = e.target.value.trim();
-                setModelField(safeIdx, "max-context", raw === "" ? undefined : parseInt(raw, 10));
+                if (raw === "") return setModelField(safeIdx, "max-context", undefined);
+                const parsed = parseInt(raw, 10);
+                if (Number.isFinite(parsed)) setModelField(safeIdx, "max-context", parsed);
               }}
             />
             <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -463,9 +468,11 @@ export function ModelsTab() {
               mono
               onChange={(v) => {
                 if (v === undefined) return setModelField(safeIdx, "kv-pool", undefined);
-                if (v === "true") return setModelField(safeIdx, "kv-pool", true);
-                if (/^\d+$/.test(v)) return setModelField(safeIdx, "kv-pool", parseInt(v, 10));
-                setModelField(safeIdx, "kv-pool", v);
+                const trimmed = v.trim();
+                if (trimmed === "true") return setModelField(safeIdx, "kv-pool", true);
+                if (trimmed === "false") return setModelField(safeIdx, "kv-pool", false);
+                if (/^\d+$/.test(trimmed)) return setModelField(safeIdx, "kv-pool", parseInt(trimmed, 10));
+                setModelField(safeIdx, "kv-pool", trimmed);
               }}
             />
 

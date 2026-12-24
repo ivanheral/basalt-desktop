@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +13,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::config_manager::{
-    collect_candidate_home_roots, find_in_path, path_dedup_key, ConfigManager,
+    collect_candidate_home_roots, find_in_path, path_dedup_key, strip_json_line_comments,
+    ConfigManager,
 };
 use crate::models::{
     now_epoch_ms, BasaltProcessInfo, DoctorCheck, DoctorCuda, DoctorDisk, DoctorDriver, DoctorGpu,
@@ -43,9 +44,13 @@ pub struct ProcessManager {
 
 struct ProcessManagerInner {
     running: Mutex<Option<RunningChild>>,
+    starting: AtomicBool,
+    managed_pid: AtomicU32,
+    shutting_down: AtomicBool,
     snapshot: RwLock<ServerSnapshot>,
     logs: RwLock<VecDeque<LogEntry>>,
     next_log_id: AtomicU64,
+    next_launch_id: AtomicU64,
 }
 
 impl Default for ProcessManager {
@@ -69,9 +74,13 @@ impl ProcessManager {
         Self {
             inner: Arc::new(ProcessManagerInner {
                 running: Mutex::new(None),
+                starting: AtomicBool::new(false),
+                managed_pid: AtomicU32::new(0),
+                shutting_down: AtomicBool::new(false),
                 snapshot: RwLock::new(ServerSnapshot::default()),
                 logs: RwLock::new(VecDeque::with_capacity(512)),
                 next_log_id: AtomicU64::new(1),
+                next_launch_id: AtomicU64::new(1),
             }),
         }
     }
@@ -129,13 +138,29 @@ impl ProcessManager {
         config_manager: &ConfigManager,
         options: StartServerOptions,
     ) -> Result<ServerSnapshot, String> {
-        let mut running_guard = self.inner.running.lock().await;
-        if running_guard.is_some() {
+        if self
+            .inner
+            .starting
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("el servidor Basalt ya se está iniciando".to_string());
+        }
+        struct ResetStarting<'a>(&'a AtomicBool);
+        impl Drop for ResetStarting<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _starting_guard = ResetStarting(&self.inner.starting);
+
+        if self.inner.running.lock().await.is_some() {
             return Err(
                 "el servidor Basalt ya está en ejecución; deténlo o usa Reiniciar".to_string(),
             );
         }
 
+        // Validación y escritura de disco ocurren fuera del mutex `running` para no bloquear el cierre de la UI.
         let executable = options.executable.trim().to_string();
         if executable.is_empty() {
             return Err("debes seleccionar la ruta del ejecutable basalt".to_string());
@@ -164,7 +189,9 @@ impl ProcessManager {
                 config_path.display()
             ));
         } else if let Ok(raw_cfg) = std::fs::read_to_string(&config_path) {
-            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_cfg) {
+            let without_bom = raw_cfg.strip_prefix('\u{FEFF}').unwrap_or(&raw_cfg);
+            let cleaned = strip_json_line_comments(without_bom);
+            if let Ok(parsed) = serde_json::from_str::<Value>(&cleaned) {
                 validate_config_models_exist(&parsed, &config_path)?;
             }
         }
@@ -180,6 +207,13 @@ impl ProcessManager {
                 .filter(|s| !s.is_empty());
         let args = build_serve_args(&config_path, effective_python.as_deref(), &extra_args);
         let command_line = format_command_line(&executable, &args);
+
+        let mut running_guard = self.inner.running.lock().await;
+        if running_guard.is_some() {
+            return Err(
+                "el servidor Basalt ya está en ejecución; deténlo o usa Reiniciar".to_string(),
+            );
+        }
 
         let mut cmd = Command::new(&exec_path);
         cmd.args(&args)
@@ -228,6 +262,7 @@ impl ProcessManager {
         let child_arc = Arc::new(Mutex::new(child));
         let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
+        self.inner.managed_pid.store(pid, Ordering::SeqCst);
         *running_guard = Some(RunningChild {
             pid,
             child: Arc::clone(&child_arc),
@@ -258,24 +293,27 @@ impl ProcessManager {
             s.clone()
         };
 
+        let launch_id = self.inner.next_launch_id.fetch_add(1, Ordering::Relaxed);
         let _ = app.emit(EVENT_STATUS, &snap);
         tray::update_tray_status(app, snap.status);
         if python_changed {
             if let Some(ref chosen) = effective_python {
-                self.push_log(
+                self.push_log_for_launch(
                     app,
                     LogStream::System,
                     LogLevel::Info,
                     format!("Python seleccionado por compatibilidad de uv.lock: {chosen}"),
+                    Some(launch_id),
                 )
                 .await;
             }
         }
-        self.push_log(
+        self.push_log_for_launch(
             app,
             LogStream::System,
             LogLevel::Info,
             format!("Lanzando (PID {pid}): {command_line}"),
+            Some(launch_id),
         )
         .await;
 
@@ -283,14 +321,14 @@ impl ProcessManager {
             let pm = self.clone();
             let app_clone = app.clone();
             tokio::spawn(async move {
-                stream_reader(pm, app_clone, out, LogStream::Stdout).await;
+                stream_reader(pm, app_clone, out, LogStream::Stdout, launch_id).await;
             });
         }
         if let Some(err) = stderr {
             let pm = self.clone();
             let app_clone = app.clone();
             tokio::spawn(async move {
-                stream_reader(pm, app_clone, err, LogStream::Stderr).await;
+                stream_reader(pm, app_clone, err, LogStream::Stderr, launch_id).await;
             });
         }
 
@@ -298,7 +336,7 @@ impl ProcessManager {
         let pm = self.clone();
         let app_clone = app.clone();
         tokio::spawn(async move {
-            monitor_child_exit(pm, app_clone, child_arc, pid, stopping).await;
+            monitor_child_exit(pm, app_clone, child_arc, pid, stopping, launch_id).await;
         });
 
         Ok(snap)
@@ -307,6 +345,7 @@ impl ProcessManager {
     pub async fn stop(&self, app: &AppHandle) -> Result<ServerSnapshot, String> {
         let running = self.inner.running.lock().await.take();
         if let Some(entry) = running {
+            self.inner.managed_pid.store(0, Ordering::SeqCst);
             entry.stopping.store(true, Ordering::SeqCst);
             self.push_log(
                 app,
@@ -340,28 +379,35 @@ impl ProcessManager {
         options: StartServerOptions,
     ) -> Result<ServerSnapshot, String> {
         if self.is_running().await {
+            let prev = self.snapshot().await;
             self.stop(app).await?;
-            tokio::time::sleep(Duration::from_millis(400)).await;
+            let host = crate::platform::normalize_connect_host(&prev.host);
+            let addr = crate::platform::format_host_port(&host, prev.port);
+            let deadline = std::time::Instant::now() + Duration::from_millis(2500);
+            while std::time::Instant::now() < deadline {
+                if tokio::net::TcpStream::connect(&addr).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
         }
         self.start(app, config_manager, options).await
     }
 
-    /// Parada síncrona garantizada al cerrar la aplicación (evita procesos zombis).
+    /// Parada síncrona garantizada al cerrar la aplicación (sin `block_on` en el hilo UI).
     pub fn stop_blocking(&self) {
         if let Ok(mut guard) = self.inner.running.try_lock() {
             if let Some(entry) = guard.take() {
+                self.inner.managed_pid.store(0, Ordering::SeqCst);
                 entry.stopping.store(true, Ordering::SeqCst);
                 terminate_process_tree_blocking(&entry);
             }
             return;
         }
-        // Fallback si el lock está ocupado durante el cierre.
-        tauri::async_runtime::block_on(async {
-            if let Some(entry) = self.inner.running.lock().await.take() {
-                entry.stopping.store(true, Ordering::SeqCst);
-                terminate_process_tree(&entry).await;
-            }
-        });
+        let pid = self.inner.managed_pid.swap(0, Ordering::SeqCst);
+        if pid > 0 {
+            kill_process_tree_by_pid_blocking(pid);
+        }
     }
 
     /// Detiene el servidor gestionado y cualquier otro proceso `basalt` vivo en el equipo.
@@ -431,8 +477,16 @@ impl ProcessManager {
         Ok(true)
     }
 
-    /// Cierre síncrono completo al salir de la app: detiene el servidor gestionado y cualquier `basalt` huérfano.
+    /// Cierre síncrono completo al salir de la app (idempotente para evitar doble apagado).
     pub fn stop_all_blocking(&self) {
+        if self
+            .inner
+            .shutting_down
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
         self.stop_blocking();
         let _ = terminate_other_basalt_processes_blocking();
     }
@@ -444,12 +498,25 @@ impl ProcessManager {
         level: LogLevel,
         message: String,
     ) {
+        self.push_log_for_launch(app, stream, level, message, None)
+            .await;
+    }
+
+    pub async fn push_log_for_launch(
+        &self,
+        app: &AppHandle,
+        stream: LogStream,
+        level: LogLevel,
+        message: String,
+        launch_id: Option<u64>,
+    ) {
         let entry = LogEntry {
             id: self.inner.next_log_id.fetch_add(1, Ordering::Relaxed),
             timestamp_ms: now_epoch_ms(),
             stream,
             level,
             message,
+            launch_id,
         };
         {
             let mut logs = self.inner.logs.write().await;
@@ -462,15 +529,33 @@ impl ProcessManager {
     }
 }
 
-async fn stream_reader<R>(pm: ProcessManager, app: AppHandle, reader: R, stream: LogStream)
-where
+async fn stream_reader<R>(
+    pm: ProcessManager,
+    app: AppHandle,
+    reader: R,
+    stream: LogStream,
+    launch_id: u64,
+) where
     R: tokio::io::AsyncRead + Unpin,
 {
-    let mut lines = BufReader::new(reader).lines();
-    while let Ok(Some(raw_line)) = lines.next_line().await {
-        let clean = strip_ansi_codes(&raw_line);
-        let level = classify_log_level(&clean, stream);
-        pm.push_log(&app, stream, level, clean).await;
+    let mut buf_reader = BufReader::new(reader);
+    let mut raw = Vec::with_capacity(512);
+    loop {
+        raw.clear();
+        match buf_reader.read_until(b'\n', &mut raw).await {
+            Ok(0) => break,
+            Ok(_) => {
+                while matches!(raw.last(), Some(b'\n' | b'\r')) {
+                    raw.pop();
+                }
+                let decoded = String::from_utf8_lossy(&raw);
+                let clean = strip_ansi_codes(&decoded);
+                let level = classify_log_level(&clean, stream);
+                pm.push_log_for_launch(&app, stream, level, clean, Some(launch_id))
+                    .await;
+            }
+            Err(_) => break,
+        }
     }
 }
 
@@ -480,6 +565,7 @@ async fn monitor_child_exit(
     child_arc: Arc<Mutex<Child>>,
     pid: u32,
     stopping: Arc<std::sync::atomic::AtomicBool>,
+    launch_id: u64,
 ) {
     let status = loop {
         {
@@ -522,9 +608,10 @@ async fn monitor_child_exit(
         )
     };
 
-    let snap = {
+    let (was_current, snap) = {
         let mut s = pm.inner.snapshot.write().await;
         if s.pid == Some(pid) {
+            pm.inner.managed_pid.store(0, Ordering::SeqCst);
             s.status = new_status;
             s.pid = None;
             s.load_percent = None;
@@ -532,14 +619,19 @@ async fn monitor_child_exit(
             s.message = message.clone();
             s.last_error = last_error;
             s.lazy_ready = false;
+            (true, s.clone())
+        } else {
+            (false, s.clone())
         }
-        s.clone()
     };
 
-    let _ = app.emit(EVENT_STATUS, &snap);
-    tray::update_tray_status(&app, snap.status);
-    if let Some(msg) = message {
-        pm.push_log(&app, LogStream::System, log_level, msg).await;
+    if was_current {
+        let _ = app.emit(EVENT_STATUS, &snap);
+        tray::update_tray_status(&app, snap.status);
+        if let Some(msg) = message {
+            pm.push_log_for_launch(&app, LogStream::System, log_level, msg, Some(launch_id))
+                .await;
+        }
     }
 }
 
@@ -637,8 +729,8 @@ pub fn resolve_python_for_executable(
     if let Some(ref py) = fallback {
         let py_path = Path::new(py);
         let inside_root = if cfg!(windows) {
-            let py_low = py_path.to_string_lossy().to_lowercase();
-            let root_low = root.to_string_lossy().to_lowercase();
+            let py_low = py_path.to_string_lossy().replace('/', "\\").to_lowercase();
+            let root_low = root.to_string_lossy().replace('/', "\\").to_lowercase();
             py_low == root_low
                 || py_low.starts_with(&format!("{}\\", root_low.trim_end_matches('\\')))
         } else {
@@ -846,11 +938,12 @@ pub fn split_cli_args(input: &str) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-/// Formatea ejecutable y argumentos como una línea legible/copiable.
+/// Formatea ejecutable y argumentos como una línea legible/copiable ocultando secretos.
 pub fn format_command_line(executable: &str, args: &[String]) -> String {
-    let mut parts = Vec::with_capacity(args.len() + 1);
+    let redacted = crate::platform::redact_cli_secrets(args);
+    let mut parts = Vec::with_capacity(redacted.len() + 1);
     parts.push(quote_arg(executable));
-    for arg in args {
+    for arg in &redacted {
         parts.push(quote_arg(arg));
     }
     parts.join(" ")
@@ -872,7 +965,10 @@ async fn run_captured_command(
     label: &str,
 ) -> Result<(String, String, Option<i32>), String> {
     let mut cmd = Command::new(executable);
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     configure_command_isolation(&mut cmd);
 
     let output = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
@@ -1210,9 +1306,43 @@ pub async fn check_config_with_basalt(
 }
 
 fn extract_json_object(text: &str) -> Option<&str> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    (end >= start).then_some(&text[start..=end])
+    // Encuentra el primer objeto JSON balanceado `{...}` válido aunque los logs contengan otras llaves.
+    for (start, ch) in text.char_indices() {
+        if ch != '{' {
+            continue;
+        }
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut escaped = false;
+        for (offset, c) in text[start..].char_indices() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match c {
+                '"' => in_str = true,
+                '{' => depth += 1,
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        let candidate = &text[start..start + offset + 1];
+                        if serde_json::from_str::<Value>(candidate).is_ok() {
+                            return Some(candidate);
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 fn combine_output(stdout: &str, stderr: &str) -> String {
@@ -1622,7 +1752,7 @@ pub fn list_basalt_processes(managed_pid: Option<u32>) -> Vec<BasaltProcessInfo>
                             out.push(BasaltProcessInfo {
                                 pid,
                                 name,
-                                command_line: None,
+                                command_line: query_windows_process_image_path(pid),
                                 managed: managed_pid == Some(pid),
                             });
                         }
@@ -1652,7 +1782,30 @@ pub fn list_basalt_processes(managed_pid: Option<u32>) -> Vec<BasaltProcessInfo>
     }
 }
 
-fn kill_process_tree_by_pid_blocking(pid: u32) {
+#[cfg(windows)]
+fn query_windows_process_image_path(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: handle abierto con permisos mínimos, buffer de tamaño explícito y cierre garantizado.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
+pub(crate) fn kill_process_tree_by_pid_blocking(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

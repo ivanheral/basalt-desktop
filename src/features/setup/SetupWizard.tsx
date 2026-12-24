@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,6 +11,7 @@ import { useI18n } from "@/i18n/useI18n";
 import {
   api,
   isTauriRuntime,
+  listenInstallProgressEvents,
   pickDirectory,
   pickFile,
 } from "@/lib/tauri";
@@ -58,9 +59,10 @@ export function SetupWizard() {
 
   const [stepIndex, setStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.6.0");
+  const [appVersion, setAppVersion] = useState("0.7.0");
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
-  const [profileTouched, setProfileTouched] = useState(false);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+  const [installLog, setInstallLog] = useState<Record<string, string[]>>({});
   const [form, setForm] = useState<WizardFormState>(() => ({
     installRoot: settings.installRoot,
     basaltExecutable: settings.basaltExecutable,
@@ -73,40 +75,93 @@ export function SetupWizard() {
     minimizeToTray: settings.minimizeToTray,
   }));
 
+  const profileTouchedRef = useRef(false);
   const patchForm = (patch: Partial<WizardFormState>) => {
-    if ("profileId" in patch) setProfileTouched(true);
+    if ("profileId" in patch) {
+      profileTouchedRef.current = true;
+    }
     setForm((prev) => ({ ...prev, ...patch }));
   };
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let active = true;
     void api
       .getAppInfo()
-      .then((info) => setAppVersion(info.version))
+      .then((info) => {
+        if (active) setAppVersion(info.version);
+      })
       .catch(() => {});
     void api
       .detectAgents()
-      .then(setAgents)
+      .then((list) => {
+        if (active) setAgents(list);
+      })
       .catch(() => {});
     void inspectSystem({
       targetPath: settings.modelsDir || settings.installRoot || undefined,
       basaltExecutable: settings.basaltExecutable || undefined,
       pythonPath: settings.pythonPath || undefined,
     }).then((report) => {
-      if (!report) return;
+      if (!active || !report) return;
       setForm((prev) => ({
         ...prev,
         installRoot: prev.installRoot || report.defaultInstallRoot,
         pythonPath: prev.pythonPath || report.python.executable || "",
         profileId:
-          profileTouched || !profiles.some((p) => p.id === report.recommendedProfileId)
+          profileTouchedRef.current || !profiles.some((p) => p.id === report.recommendedProfileId)
             ? prev.profileId
             : report.recommendedProfileId,
       }));
     });
+    return () => {
+      active = false;
+    };
     // Solo se ejecuta al abrir el asistente.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listenInstallProgressEvents((evt) => {
+      if (!active) return;
+      setInstallLog((prev) => {
+        const current = prev[evt.id] ?? [];
+        return {
+          ...prev,
+          [evt.id]: [...current, evt.line].slice(-40),
+        };
+      });
+    }).then((fn) => {
+      if (!active) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  const handleInstallPrereq = async (id: string) => {
+    if (!isTauriRuntime()) return;
+    setInstallingId(id);
+    setInstallLog((prev) => ({ ...prev, [id]: [] }));
+    try {
+      const res = await api.installPrerequisite(id, form.pythonPath || undefined);
+      if (res.ok) {
+        notify("success", t.extra.wizardInstallDone);
+        await handleRescan();
+      } else {
+        notify("error", `${t.extra.wizardInstallFailed} (exit ${res.exitCode ?? "?"})`);
+      }
+    } catch (err) {
+      notify("error", `${t.extra.wizardInstallFailed}: ${String(err)}`);
+    } finally {
+      setInstallingId(null);
+    }
+  };
 
   const handleRescan = async () => {
     const report = await inspectSystem({
@@ -120,7 +175,7 @@ export function SetupWizard() {
       installRoot: prev.installRoot || report.defaultInstallRoot,
       pythonPath: prev.pythonPath || report.python.executable || "",
       profileId:
-        profileTouched || !profiles.some((p) => p.id === report.recommendedProfileId)
+        profileTouchedRef.current || !profiles.some((p) => p.id === report.recommendedProfileId)
           ? prev.profileId
           : report.recommendedProfileId,
     }));
@@ -192,6 +247,17 @@ export function SetupWizard() {
     closeWizard();
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        void handleSkip();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tauriAvailable]);
+
   const handleFinish = async (navigateTo?: "models-hf") => {
     setSaving(true);
     try {
@@ -228,7 +294,7 @@ export function SetupWizard() {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Asistente de configuración inicial de Basalt Desktop"
+      aria-label={t.extra.wizardAria}
       className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm"
     >
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
@@ -318,11 +384,15 @@ export function SetupWizard() {
               inspection={inspection}
               inspecting={inspecting}
               hasBasaltExe={Boolean(form.basaltExecutable.trim())}
+              tauriAvailable={tauriAvailable}
+              installingId={installingId}
+              installLog={installLog}
               doctorReport={doctorReport}
               doctorRunning={doctorRunning}
               onRescan={() => void handleRescan()}
               onRunDoctor={() => void handleRunDoctor()}
-              onCommandCopied={() => notify("success", "Comando copiado al portapapeles.")}
+              onInstallPrereq={(id) => void handleInstallPrereq(id)}
+              onCommandCopied={() => notify("success", t.extra.copiedLabel)}
             />
           )}
           {currentStep.id === "preferences" && (

@@ -23,7 +23,7 @@ use crate::models::{
     ServerSnapshot, ServerStatus, StartServerOptions,
 };
 use crate::process_manager::{self, HealthUpdate, ProcessManager};
-use crate::system_inspector::{self, SystemInspection, WorkspaceInitResult};
+use crate::system_inspector::{self, InstallPrereqResult, SystemInspection, WorkspaceInitResult};
 use crate::updater::{self, BasaltUpdateInfo, BasaltUpdateProgress, UpdateBasaltRequest};
 
 /// Estado compartido accesible por los comandos IPC y hooks de ciclo de vida.
@@ -130,26 +130,31 @@ pub async fn delete_local_model(
     state: State<'_, AppState>,
     hf: State<'_, HfManager>,
     path: String,
-    allowed_dirs: Option<Vec<String>>,
+    #[allow(unused_variables)] allowed_dirs: Option<Vec<String>>,
 ) -> Result<(), String> {
     let target = PathBuf::from(path.trim());
-    let mut dirs: Vec<PathBuf> = allowed_dirs
-        .unwrap_or_default()
+    // La frontera de contención se calcula exclusivamente en el backend (no se confía en `allowed_dirs` de IPC).
+    let settings = state.config.load_settings().unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = detect_env_impl(&settings)
+        .models_dirs
         .into_iter()
-        .map(|d| d.trim().to_string())
-        .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .collect();
-    if let Ok(settings) = state.config.load_settings() {
-        let configured = settings.models_dir.trim();
-        if !configured.is_empty() {
-            dirs.push(PathBuf::from(configured));
-        }
+    let configured = settings.models_dir.trim();
+    if !configured.is_empty() {
+        dirs.push(PathBuf::from(configured));
     }
-    if hf.cancel_matching_path(&target).await {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+    let install_root = settings.install_root.trim();
+    if !install_root.is_empty() {
+        dirs.push(PathBuf::from(install_root).join("models"));
     }
-    delete_local_model_file(&target, &dirs)
+    dirs.extend(hf.known_download_dirs().await);
+
+    let canon_target = crate::config_manager::validate_local_model_target(&target, &dirs)?;
+    hf.cancel_matching_path(&canon_target).await;
+    tokio::task::spawn_blocking(move || delete_local_model_file(&canon_target, &dirs))
+        .await
+        .map_err(|e| format!("error al eliminar el archivo: {e}"))?
 }
 
 #[tauri::command]
@@ -255,8 +260,10 @@ pub async fn list_loaded_models(
     host: String,
     port: u16,
     api_key: Option<String>,
+    include_processes: Option<bool>,
 ) -> Result<LoadedModelsSnapshot, String> {
     let managed_pid = pm.snapshot().await.pid;
+    let should_list_processes = include_processes.unwrap_or(true);
     let timeout = Some(Duration::from_millis(1200));
     let (status_res, metrics_res) = futures_util::join!(
         healthcheck::fetch_v1_status(&host, port, api_key.as_deref(), timeout),
@@ -279,9 +286,15 @@ pub async fn list_loaded_models(
             }
         },
         async {
-            tokio::task::spawn_blocking(move || process_manager::list_basalt_processes(managed_pid))
+            if should_list_processes {
+                tokio::task::spawn_blocking(move || {
+                    process_manager::list_basalt_processes(managed_pid)
+                })
                 .await
                 .unwrap_or_default()
+            } else {
+                Vec::new()
+            }
         }
     );
     let telemetry = healthcheck::merge_telemetry(status_tel, metrics_tel, fallback_gpus);
@@ -374,7 +387,9 @@ pub async fn export_logs(
             .collect::<Vec<_>>()
             .join("\n"),
     };
-    write_atomic(&target, text.as_bytes())
+    tokio::task::spawn_blocking(move || write_atomic(&target, text.as_bytes()))
+        .await
+        .map_err(|e| format!("error al exportar logs: {e}"))?
 }
 
 #[tauri::command]
@@ -386,38 +401,42 @@ pub async fn check_health(
 ) -> Result<HealthStatus, String> {
     let health = healthcheck::check_health(&host, port, Some(Duration::from_millis(1500))).await;
 
-    // Si hay un proceso gestionado activo, sincronizar estado y tooltip de la bandeja.
+    // Solo sincroniza el snapshot gestionado si coincide con el host/puerto activo.
     if pm.is_running().await {
-        let lazy_ready = health.reachable
-            && health.http_status == Some(200)
-            && health.loaded == Some(false)
-            && health.loading == Some(false);
-        let mapped_status = if health.reachable {
-            health.status
-        } else {
-            // Mientras el servidor aún arranca y todavía no abre el socket, mantenemos Starting.
-            let current = pm.snapshot().await;
-            if current.status == ServerStatus::Starting {
+        let current = pm.snapshot().await;
+        let same_host = crate::platform::normalize_connect_host(&current.host)
+            == crate::platform::normalize_connect_host(&host);
+        if same_host && current.port == port {
+            let lazy_ready = health.reachable
+                && health.http_status == Some(200)
+                && health.loaded == Some(false)
+                && health.loading == Some(false);
+            let mapped_status = if health.reachable {
+                health.status
+            } else if current.status == ServerStatus::Starting {
                 ServerStatus::Starting
+            } else if current.status == ServerStatus::Ready {
+                // Evita parpadear Ready -> Loading por un único timeout transitorio.
+                ServerStatus::Ready
             } else {
                 ServerStatus::Loading
-            }
-        };
-        let percent = health
-            .percent
-            .or_else(|| health.progress.map(|p| p * 100.0));
-        pm.update_from_health(
-            &app,
-            HealthUpdate {
-                status: mapped_status,
-                load_percent: percent,
-                message: health.message.clone(),
-                model: health.model.clone(),
-                max_context: health.max_context,
-                lazy_ready,
-            },
-        )
-        .await;
+            };
+            let percent = health
+                .percent
+                .or_else(|| health.progress.map(|p| p * 100.0));
+            pm.update_from_health(
+                &app,
+                HealthUpdate {
+                    status: mapped_status,
+                    load_percent: percent,
+                    message: health.message.clone(),
+                    model: health.model.clone(),
+                    max_context: health.max_context,
+                    lazy_ready,
+                },
+            )
+            .await;
+        }
     }
 
     Ok(health)
@@ -559,6 +578,15 @@ pub async fn inspect_system(
 #[tauri::command]
 pub fn prepare_install_workspace(install_root: String) -> Result<WorkspaceInitResult, String> {
     system_inspector::prepare_install_workspace(&install_root)
+}
+
+#[tauri::command]
+pub async fn install_prerequisite(
+    app: AppHandle,
+    id: String,
+    python_path: Option<String>,
+) -> Result<InstallPrereqResult, String> {
+    system_inspector::install_prerequisite(&app, &id, python_path.as_deref()).await
 }
 
 #[tauri::command]

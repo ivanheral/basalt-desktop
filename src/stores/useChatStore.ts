@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { readStorage, removeStorage, writeStorage } from "@/lib/storage";
 import type { ChatMetrics, ChatStreamEvent, ChatToolCall, ChatToolCallDelta } from "@/types/config";
 import { useThroughputStore } from "./useThroughputStore";
 
@@ -33,13 +34,6 @@ export interface ChatMessage {
   createdAtMs: number;
 }
 
-export interface ChatConversation {
-  id: string;
-  title: string;
-  messages: ChatMessage[];
-  updatedAtMs: number;
-}
-
 interface ChatParams {
   systemPrompt: string;
   temperature: string;
@@ -52,7 +46,6 @@ interface ChatParams {
 
 const PARAMS_STORAGE_KEY = "basalt-desktop-chat-params-v1";
 const LEGACY_STORAGE_KEYS = ["basalt-desktop-chat-v2", "basalt-desktop-chat-v1"];
-const MAX_CONVERSATIONS = 15;
 
 const EMPTY_PARAMS: ChatParams = {
   systemPrompt: "",
@@ -63,21 +56,6 @@ const EMPTY_PARAMS: ChatParams = {
   agentMode: false,
   agentWorkspaceDir: "",
 };
-
-function makeConversationId(): string {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `conv-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-}
-
-function createEmptyConversation(title = "Chat 1"): ChatConversation {
-  return {
-    id: makeConversationId(),
-    title,
-    messages: [],
-    updatedAtMs: Date.now(),
-  };
-}
 
 function pickChatParams(raw: unknown): ChatParams {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...EMPTY_PARAMS };
@@ -95,23 +73,22 @@ function pickChatParams(raw: unknown): ChatParams {
 }
 
 function loadChatParams(): ChatParams {
-  if (typeof window === "undefined") return { ...EMPTY_PARAMS };
   try {
-    const rawParams = window.localStorage.getItem(PARAMS_STORAGE_KEY);
+    const rawParams = readStorage(PARAMS_STORAGE_KEY);
     if (rawParams) {
       for (const legacyKey of LEGACY_STORAGE_KEYS) {
-        window.localStorage.removeItem(legacyKey);
+        removeStorage(legacyKey);
       }
       return pickChatParams(JSON.parse(rawParams));
     }
 
     let migrated: ChatParams | null = null;
     for (const legacyKey of LEGACY_STORAGE_KEYS) {
-      const rawLegacy = window.localStorage.getItem(legacyKey);
+      const rawLegacy = readStorage(legacyKey);
       if (rawLegacy && !migrated) {
         migrated = pickChatParams(JSON.parse(rawLegacy));
       }
-      window.localStorage.removeItem(legacyKey);
+      removeStorage(legacyKey);
     }
     if (migrated) {
       saveChatParams(migrated);
@@ -124,30 +101,7 @@ function loadChatParams(): ChatParams {
 }
 
 function saveChatParams(params: ChatParams): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(PARAMS_STORAGE_KEY, JSON.stringify(params));
-  } catch {
-    // Ignorar errores de cuota en modo restringido.
-  }
-}
-
-function syncActiveConversation(
-  conversations: ChatConversation[],
-  activeId: string,
-  messages: ChatMessage[],
-  titleOverride?: string,
-): ChatConversation[] {
-  return conversations.map((c) =>
-    c.id === activeId
-      ? {
-          ...c,
-          title: titleOverride ?? c.title,
-          messages,
-          updatedAtMs: Date.now(),
-        }
-      : c,
-  );
+  writeStorage(PARAMS_STORAGE_KEY, JSON.stringify(params));
 }
 
 function mergeToolCallDeltas(
@@ -173,18 +127,29 @@ function mergeToolCallDeltas(
   return list;
 }
 
+function reconcileToolCalls(
+  existing: ChatToolRecord[] | undefined,
+  finalCalls: ChatToolCall[] | undefined,
+): ChatToolRecord[] | undefined {
+  if (!finalCalls || finalCalls.length === 0) return existing;
+  if (existing && existing.length >= finalCalls.length) {
+    return existing;
+  }
+  return finalCalls.map((tc, idx) => ({
+    ...tc,
+    status: existing?.[idx]?.status ?? "pending",
+    result: existing?.[idx]?.result,
+  }));
+}
+
 interface ChatStore extends ChatParams {
-  activeConversationId: string;
-  conversations: ChatConversation[];
   messages: ChatMessage[];
   activeRequestId: string | null;
 
   setParams: (patch: Partial<ChatParams>) => void;
-  newConversation: () => void;
-  selectConversation: (id: string) => void;
-  deleteConversation: (id: string) => void;
   startTurn: (requestId: string, userText: string, images?: string[], model?: string) => void;
   startAssistantContinuation: (requestId: string, model?: string) => void;
+  ensureToolCalls: (requestId: string, toolCalls: ChatToolCall[]) => void;
   updateToolCallStatus: (
     assistantMsgId: string,
     toolCallId: string,
@@ -198,14 +163,11 @@ interface ChatStore extends ChatParams {
   clearMessages: () => void;
 }
 
-const initialConv = createEmptyConversation("Chat 1");
 const initialParams = loadChatParams();
 
-/** Store de chat con sesiones en memoria (siempre arranca vacío) y parámetros persistentes. */
+/** Store de chat con sesión en memoria (siempre arranca vacío) y parámetros persistentes. */
 export const useChatStore = create<ChatStore>()((set, get) => ({
   ...initialParams,
-  activeConversationId: initialConv.id,
-  conversations: [initialConv],
   messages: [],
   activeRequestId: null,
 
@@ -221,46 +183,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       agentMode: s.agentMode,
       agentWorkspaceDir: s.agentWorkspaceDir,
     });
-  },
-
-  newConversation: () => {
-    if (get().activeRequestId !== null) return;
-    const conv = createEmptyConversation(`Chat ${get().conversations.length + 1}`);
-    set((state) => ({
-      activeConversationId: conv.id,
-      conversations: [conv, ...state.conversations].slice(0, MAX_CONVERSATIONS),
-      messages: [],
-    }));
-  },
-
-  selectConversation: (id) => {
-    if (get().activeRequestId !== null) return;
-    const target = get().conversations.find((c) => c.id === id);
-    if (!target) return;
-    set({ activeConversationId: target.id, messages: target.messages });
-  },
-
-  deleteConversation: (id) => {
-    if (get().activeRequestId !== null) return;
-    const remaining = get().conversations.filter((c) => c.id !== id);
-    if (remaining.length === 0) {
-      const fresh = createEmptyConversation("Chat 1");
-      set({
-        activeConversationId: fresh.id,
-        conversations: [fresh],
-        messages: [],
-      });
-    } else {
-      const nextActive =
-        get().activeConversationId === id
-          ? remaining[0]
-          : remaining.find((c) => c.id === get().activeConversationId) ?? remaining[0];
-      set({
-        activeConversationId: nextActive.id,
-        conversations: remaining,
-        messages: nextActive.messages,
-      });
-    }
   },
 
   startTurn: (requestId, userText, images, model) => {
@@ -288,23 +210,10 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       error: null,
       createdAtMs: now,
     };
-    set((state) => {
-      const nextMessages = [...state.messages, userMsg, assistantMsg];
-      const nextTitle =
-        state.messages.length === 0
-          ? userText.trim().slice(0, 36) || "Vision"
-          : undefined;
-      return {
-        messages: nextMessages,
-        conversations: syncActiveConversation(
-          state.conversations,
-          state.activeConversationId,
-          nextMessages,
-          nextTitle,
-        ),
-        activeRequestId: requestId,
-      };
-    });
+    set((state) => ({
+      messages: [...state.messages, userMsg, assistantMsg],
+      activeRequestId: requestId,
+    }));
   },
 
   startAssistantContinuation: (requestId, model) => {
@@ -321,23 +230,26 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       error: null,
       createdAtMs: now,
     };
-    set((state) => {
-      const nextMessages = [...state.messages, assistantMsg];
-      return {
-        messages: nextMessages,
-        conversations: syncActiveConversation(
-          state.conversations,
-          state.activeConversationId,
-          nextMessages,
-        ),
-        activeRequestId: requestId,
-      };
-    });
+    set((state) => ({
+      messages: [...state.messages, assistantMsg],
+      activeRequestId: requestId,
+    }));
+  },
+
+  ensureToolCalls: (requestId, toolCalls) => {
+    if (toolCalls.length === 0) return;
+    set((state) => ({
+      messages: state.messages.map((m) =>
+        m.requestId === requestId
+          ? { ...m, toolCalls: reconcileToolCalls(m.toolCalls, toolCalls) }
+          : m,
+      ),
+    }));
   },
 
   updateToolCallStatus: (assistantMsgId, toolCallId, status, result) => {
-    set((state) => {
-      const nextMessages = state.messages.map((m) =>
+    set((state) => ({
+      messages: state.messages.map((m) =>
         m.id === assistantMsgId && m.toolCalls
           ? {
               ...m,
@@ -346,16 +258,8 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
               ),
             }
           : m,
-      );
-      return {
-        messages: nextMessages,
-        conversations: syncActiveConversation(
-          state.conversations,
-          state.activeConversationId,
-          nextMessages,
-        ),
-      };
-    });
+      ),
+    }));
   },
 
   appendToolMessage: (toolCallId, toolName, content, ok) => {
@@ -372,17 +276,9 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       error: ok ? null : content,
       createdAtMs: Date.now(),
     };
-    set((state) => {
-      const nextMessages = [...state.messages, toolMsg];
-      return {
-        messages: nextMessages,
-        conversations: syncActiveConversation(
-          state.conversations,
-          state.activeConversationId,
-          nextMessages,
-        ),
-      };
-    });
+    set((state) => ({
+      messages: [...state.messages, toolMsg],
+    }));
   },
 
   dropLastTurn: () => {
@@ -391,15 +287,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     const last = messages[messages.length - 1];
     const prev = messages[messages.length - 2];
     if (last.role !== "assistant" || prev.role !== "user") return null;
-    const nextMessages = messages.slice(0, -2);
-    set((state) => ({
-      messages: nextMessages,
-      conversations: syncActiveConversation(
-        state.conversations,
-        state.activeConversationId,
-        nextMessages,
-      ),
-    }));
+    set({ messages: messages.slice(0, -2) });
     return { text: prev.content, images: prev.images };
   },
 
@@ -418,7 +306,10 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
               : event.kind === "error"
                 ? "error"
                 : "streaming";
-        const mergedTools = mergeToolCallDeltas(msg.toolCalls, event.toolCallDeltas);
+        const mergedTools = reconcileToolCalls(
+          mergeToolCallDeltas(msg.toolCalls, event.toolCallDeltas),
+          event.metrics.toolCalls,
+        );
         return {
           ...msg,
           content: event.contentDelta ? msg.content + event.contentDelta : msg.content,
@@ -434,11 +325,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         event.kind === "done" || event.kind === "cancelled" || event.kind === "error";
       return {
         messages,
-        conversations: syncActiveConversation(
-          state.conversations,
-          state.activeConversationId,
-          messages,
-        ),
         activeRequestId:
           finished && state.activeRequestId === event.requestId
             ? null
@@ -466,34 +352,18 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
   },
 
   failTurn: (requestId, errorMessage) => {
-    set((state) => {
-      const nextMessages = state.messages.map((msg) =>
+    set((state) => ({
+      messages: state.messages.map((msg) =>
         msg.requestId === requestId && msg.status === "streaming"
           ? { ...msg, status: "error" as const, error: errorMessage }
           : msg,
-      );
-      return {
-        messages: nextMessages,
-        conversations: syncActiveConversation(
-          state.conversations,
-          state.activeConversationId,
-          nextMessages,
-        ),
-        activeRequestId:
-          state.activeRequestId === requestId ? null : state.activeRequestId,
-      };
-    });
+      ),
+      activeRequestId:
+        state.activeRequestId === requestId ? null : state.activeRequestId,
+    }));
   },
 
   clearMessages: () => {
-    set((state) => ({
-      messages: [],
-      conversations: syncActiveConversation(
-        state.conversations,
-        state.activeConversationId,
-        [],
-      ),
-      activeRequestId: null,
-    }));
+    set({ messages: [], activeRequestId: null });
   },
 }));

@@ -132,38 +132,37 @@ export function PathsStep({
   onAutoDetect: () => void;
   onCreateWorkspace: () => void;
 }) {
+  const { t } = useI18n();
+  const w = t.wizardUi;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-foreground">
-            Ruta de instalación y workspace
+            {w.pathsTitle}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Define dónde se guardarán tus modelos <code className="font-mono">.basalt</code>,
-            configuraciones y el binario de Basalt.
+            {w.pathsDesc}
           </p>
         </div>
         <Button variant="secondary" size="sm" onClick={onAutoDetect}>
           <Search className="h-3.5 w-3.5" />
-          Autodetectar rutas
+          {w.autoDetect}
         </Button>
       </div>
 
       <div className="grid gap-4">
         <PathField
           id="wiz-install-root"
-          label="Carpeta base de instalación / workspace"
+          label={w.installRootLabel}
           value={form.installRoot}
           placeholder={
             inspection?.defaultInstallRoot ||
             (isWindowsPlatform() ? "C:\\Users\\...\\basalt" : "~/basalt")
           }
-          browseTitle="Seleccionar carpeta base"
+          browseTitle={w.browseRoot}
           onChange={(v) => onChange({ installRoot: v })}
-          onBrowse={() =>
-            onBrowseDir("installRoot", "Seleccionar carpeta base del workspace Basalt")
-          }
+          onBrowse={() => onBrowseDir("installRoot", w.browseRoot)}
           extraAction={
             <Button
               type="button"
@@ -174,16 +173,16 @@ export function PathsStep({
               onClick={onCreateWorkspace}
             >
               <FolderPlus className="h-3.5 w-3.5" />
-              Crear carpetas
+              {w.createFolders}
             </Button>
           }
           hint={
             <p className="text-[11px] text-muted-foreground">
-              Crea las subcarpetas <code className="font-mono">models/</code> y{" "}
-              <code className="font-mono">configs/</code> sin sobrescribir archivos existentes.
+              <code className="font-mono">models/</code> ·{" "}
+              <code className="font-mono">configs/</code>
               {inspection?.disk.freeBytes ? (
                 <span className="ml-1.5 font-mono text-foreground/85 tabular-nums">
-                  Espacio libre: {formatBytes(inspection.disk.freeBytes)}
+                  {w.freeSpace}: {formatBytes(inspection.disk.freeBytes)}
                 </span>
               ) : null}
             </p>
@@ -194,34 +193,34 @@ export function PathsStep({
           id="wiz-models-dir"
           label={
             <>
-              Carpeta de modelos <code className="font-mono">.basalt</code>
+              {w.modelsDirLabel} <code className="font-mono">.basalt</code>
               {modelsCount > 0 && (
                 <span className="ml-2 font-mono text-[11px] font-normal text-success">
-                  {modelsCount} detectado(s)
+                  {modelsCount} {w.detectedCount}
                 </span>
               )}
             </>
           }
           value={form.modelsDir}
-          placeholder="Vacío = <workspace>/models"
-          browseTitle="Seleccionar carpeta de modelos"
+          placeholder={w.modelsPh}
+          browseTitle={w.browseModels}
           onChange={(v) => onChange({ modelsDir: v })}
-          onBrowse={() => onBrowseDir("modelsDir", "Seleccionar carpeta de modelos .basalt")}
+          onBrowse={() => onBrowseDir("modelsDir", w.browseModels)}
         />
 
         <PathField
           id="wiz-basalt-exe"
           label={
             <>
-              Ejecutable del motor Basalt (<code className="font-mono">basalt</code> /{" "}
+              {w.exeLabel} (<code className="font-mono">basalt</code> /{" "}
               <code className="font-mono">basalt.exe</code>)
             </>
           }
           value={form.basaltExecutable}
           placeholder=".../basalt/bin/basalt(.exe)"
-          browseTitle="Seleccionar ejecutable Basalt"
+          browseTitle={w.browseExe}
           onChange={(v) => onChange({ basaltExecutable: v })}
-          onBrowse={() => onBrowseFile("basaltExecutable", "Seleccionar ejecutable basalt")}
+          onBrowse={() => onBrowseFile("basaltExecutable", w.browseExe)}
           hint={
             <>
               {detectedExecutables.length > 1 && (
@@ -247,15 +246,13 @@ export function PathsStep({
               )}
               {!form.basaltExecutable.trim() && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-secondary/20 px-3 py-2 text-[11px] text-muted-foreground">
-                  <span>
-                    Puedes continuar sin él y descargarlo o añadirlo después en Entorno y Doctor.
-                  </span>
+                  <span>{w.downloadLater}</span>
                   <button
                     type="button"
                     onClick={() => void openExternalUrl("https://github.com/jesdga95/basalt")}
                     className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground hover:underline"
                   >
-                    Abrir Basalt en GitHub
+                    {w.openGithub}
                     <ExternalLink className="h-3 w-3" />
                   </button>
                 </div>
@@ -267,27 +264,21 @@ export function PathsStep({
         <div className="grid gap-4 sm:grid-cols-2">
           <PathField
             id="wiz-python-path"
-            label="Python (.venv / uv, opcional)"
+            label={w.pythonLabel}
             value={form.pythonPath}
-            placeholder="Autodetectado en el siguiente paso"
-            browseTitle="Seleccionar intérprete Python"
+            placeholder={w.pythonPh}
+            browseTitle={w.browsePython}
             onChange={(v) => onChange({ pythonPath: v })}
-            onBrowse={() =>
-              onBrowseFile("pythonPath", "Seleccionar intérprete Python (.venv / uv)")
-            }
+            onBrowse={() => onBrowseFile("pythonPath", w.browsePython)}
           />
           <PathField
             id="wiz-probe-exe"
-            label={
-              <>
-                <code className="font-mono">basalt-probe</code> (opcional)
-              </>
-            }
+            label={w.probeLabel}
             value={form.probeExecutable}
-            placeholder="Se busca junto a basalt y PATH"
-            browseTitle="Seleccionar basalt-probe"
+            placeholder={w.probePh}
+            browseTitle={w.browseProbe}
             onChange={(v) => onChange({ probeExecutable: v })}
-            onBrowse={() => onBrowseFile("probeExecutable", "Seleccionar basalt-probe")}
+            onBrowse={() => onBrowseFile("probeExecutable", w.browseProbe)}
           />
         </div>
       </div>

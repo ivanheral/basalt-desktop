@@ -114,3 +114,9 @@ Pages speculative:                         2048.
     // (10240 + 20480 + 2048) * 16384 / 1048576 = 512 MiB
     assert_eq!(parse_macos_vm_stat_available_mib(sample), Some(512));
 }
+
+#[test]
+fn resolve_prereq_command_rejects_unknown_ids() {
+    assert!(resolve_prereq_command("arbitrary; rm -rf /", None).is_err());
+    assert!(resolve_prereq_command("driver", None).is_err());
+}

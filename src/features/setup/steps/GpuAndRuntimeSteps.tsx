@@ -1,6 +1,8 @@
-import { Cpu, ExternalLink, HardDrive, MemoryStick, RefreshCw, Stethoscope, XCircle } from "lucide-react";
+import { Cpu, Download, ExternalLink, HardDrive, Loader2, MemoryStick, RefreshCw, Stethoscope, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
+import { useI18n } from "@/i18n/useI18n";
 import { openExternalUrl } from "@/lib/tauri";
 import { formatBytes } from "@/schemas/basaltConfig";
 import type { DoctorReport, SystemInspection } from "@/types/config";
@@ -15,27 +17,28 @@ export function GpuStep({
   inspecting: boolean;
   onRescan: () => void;
 }) {
+  const { t } = useI18n();
+  const w = t.wizardUi;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-foreground">
-            Detector de GPU y hardware
+            {w.gpuTitle}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Analiza tu tarjeta gráfica, VRAM, RAM del sistema y espacio disponible para packs{" "}
-            <code className="font-mono">.basalt</code>.
+            {w.gpuDesc}
           </p>
         </div>
         <Button variant="secondary" size="sm" disabled={inspecting} onClick={onRescan}>
           <RefreshCw className={`h-3.5 w-3.5 ${inspecting ? "animate-spin" : ""}`} />
-          {inspecting ? "Detectando…" : "Volver a detectar"}
+          {inspecting ? w.scanning : w.rescan}
         </Button>
       </div>
 
       {!inspection ? (
         <div className="rounded-lg border border-border/60 bg-background/50 py-10 text-center text-xs text-muted-foreground">
-          {inspecting ? "Escaneando GPU, memoria y disco…" : "Pulsa «Volver a detectar» para analizar el equipo."}
+          {inspecting ? w.scanning : w.noData}
         </div>
       ) : (
         <div className="space-y-4">
@@ -45,12 +48,10 @@ export function GpuStep({
                 <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
                 <div className="space-y-1">
                   <p className="text-xs font-medium text-foreground">
-                    No se detectó ninguna GPU NVIDIA mediante{" "}
-                    <code className="font-mono">nvidia-smi</code>
+                    {w.noNvidiaTitle}
                   </p>
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    Basalt requiere una GPU NVIDIA compatible con CUDA 13 (ideal arquitectura Blackwell).
-                    Si tienes una tarjeta NVIDIA, instala o actualiza el driver oficial y vuelve a detectar.
+                    {w.noNvidiaDesc}
                   </p>
                 </div>
               </div>
@@ -67,7 +68,7 @@ export function GpuStep({
                         GPU {gpu.index}: {gpu.name}
                       </p>
                       <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-                        {gpu.archLabel ?? "Arquitectura desconocida"}
+                        {gpu.archLabel ?? "—"}
                         {gpu.driverVersion ? ` · Driver ${gpu.driverVersion}` : ""}
                         {gpu.vramMib ? ` · ${(gpu.vramMib / 1024).toFixed(1)} GiB VRAM` : ""}
                       </p>
@@ -83,10 +84,10 @@ export function GpuStep({
                     }
                   >
                     {gpu.blackwellCompatible
-                      ? "Blackwell lista"
+                      ? w.blackwellReady
                       : gpu.cudaSupported
-                        ? "NVIDIA (no Blackwell)"
-                        : "Sin CUDA"}
+                        ? w.nvidiaNonBlackwell
+                        : w.noCuda}
                   </Badge>
                 </div>
               ))
@@ -97,16 +98,16 @@ export function GpuStep({
             <div className="rounded-lg border border-border/60 bg-background/60 p-3.5">
               <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <MemoryStick className="h-3.5 w-3.5" />
-                RAM del sistema
+                {w.systemRam}
               </div>
               <p className="mt-1.5 font-mono text-sm font-medium text-foreground tabular-nums">
                 {inspection.memory.totalMib
                   ? `${(inspection.memory.totalMib / 1024).toFixed(1)} GiB`
-                  : "N/D"}
+                  : "—"}
               </p>
               {inspection.memory.availableMib && (
                 <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {(inspection.memory.availableMib / 1024).toFixed(1)} GiB disponibles
+                  {(inspection.memory.availableMib / 1024).toFixed(1)} GiB {w.available}
                 </p>
               )}
             </div>
@@ -114,10 +115,12 @@ export function GpuStep({
             <div className="rounded-lg border border-border/60 bg-background/60 p-3.5">
               <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <HardDrive className="h-3.5 w-3.5" />
-                Disco destino
+                {w.targetDisk}
               </div>
               <p className="mt-1.5 font-mono text-sm font-medium text-foreground tabular-nums">
-                {inspection.disk.freeBytes ? `${formatBytes(inspection.disk.freeBytes)} libres` : "N/D"}
+                {inspection.disk.freeBytes
+                  ? `${formatBytes(inspection.disk.freeBytes)} ${t.extra.diagFree}`
+                  : "—"}
               </p>
               <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground" title={inspection.disk.targetPath}>
                 {inspection.disk.targetPath}
@@ -125,7 +128,7 @@ export function GpuStep({
             </div>
 
             <div className="rounded-lg border border-border/60 bg-background/60 p-3.5">
-              <p className="text-[11px] text-muted-foreground">Perfil recomendado</p>
+              <p className="text-[11px] text-muted-foreground">{w.recommendedProfile}</p>
               <p className="mt-1.5 text-sm font-medium text-foreground">
                 {inspection.recommendedProfileId}
               </p>
@@ -144,49 +147,67 @@ export function RuntimeStep({
   inspection,
   inspecting,
   hasBasaltExe,
+  tauriAvailable,
+  installingId,
+  installLog,
   doctorReport,
   doctorRunning,
   onRescan,
   onRunDoctor,
+  onInstallPrereq,
   onCommandCopied,
 }: {
   inspection: SystemInspection | null;
   inspecting: boolean;
   hasBasaltExe: boolean;
+  tauriAvailable: boolean;
+  installingId: string | null;
+  installLog: Record<string, string[]>;
   doctorReport: DoctorReport | null;
   doctorRunning: boolean;
   onRescan: () => void;
   onRunDoctor: () => void;
+  onInstallPrereq: (id: string) => void;
   onCommandCopied: () => void;
 }) {
+  const { t } = useI18n();
+  const w = t.wizardUi;
+  const pythonSuggestion = inspection?.suggestions.find((s) => s.id === "python");
+  const cudaSuggestion = inspection?.suggestions.find((s) => s.id === "cuda");
+  const showPythonInstall = Boolean(inspection?.python.needsInstall && pythonSuggestion?.canAutoInstall);
+  const showCudaInstall = Boolean(
+    inspection &&
+      (!inspection.cuda.cublas13Ready || inspection.cuda.needsCuda13) &&
+      cudaSuggestion?.canAutoInstall,
+  );
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-foreground">
-            Python, CUDA 13 y dependencias
+            {w.runtimeTitle}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Comprobación exacta de qué necesitas instalar o actualizar según tu sistema operativo.
+            {w.runtimeDesc}
           </p>
         </div>
         <div className="flex gap-1.5">
           {hasBasaltExe && (
             <Button variant="outline" size="sm" disabled={doctorRunning} onClick={onRunDoctor}>
               <Stethoscope className="h-3.5 w-3.5" />
-              {doctorRunning ? "Ejecutando…" : "basalt doctor"}
+              {doctorRunning ? t.extra.diagProbeRunning : "basalt doctor"}
             </Button>
           )}
           <Button variant="secondary" size="sm" disabled={inspecting} onClick={onRescan}>
             <RefreshCw className={`h-3.5 w-3.5 ${inspecting ? "animate-spin" : ""}`} />
-            Recomprobar
+            {w.recheck}
           </Button>
         </div>
       </div>
 
       {!inspection ? (
         <div className="rounded-lg border border-border/60 bg-background/50 py-10 text-center text-xs text-muted-foreground">
-          {inspecting ? "Analizando Python, driver NVIDIA, cuBLAS 13 y nvcc…" : "Sin datos de análisis todavía."}
+          {inspecting ? w.analyzing : w.noRuntimeData}
         </div>
       ) : (
         <>
@@ -205,19 +226,45 @@ export function RuntimeStep({
                 >
                   {inspection.python.needsInstall
                     ? inspection.python.found
-                      ? "Actualizar"
-                      : "Necesario"
-                    : "Listo"}
+                      ? w.statusUpdate
+                      : w.statusRequired
+                    : w.statusReady}
                 </Badge>
               </div>
               <p className="font-mono text-xs text-foreground/90">
                 {inspection.python.version
                   ? `Python ${inspection.python.version}${inspection.python.isVenv ? " (.venv)" : ""}`
-                  : "No detectado"}
+                  : w.notDetected}
               </p>
               <p className="text-[11px] leading-snug text-muted-foreground">
                 {inspection.python.recommendation}
               </p>
+              {showPythonInstall && (
+                <div className="pt-1">
+                  <ConfirmButton
+                    size="sm"
+                    variant="secondary"
+                    disabled={!tauriAvailable || installingId !== null}
+                    confirmLabel={t.extra.wizardInstallConfirm}
+                    cancelLabel={t.extra.profileCancel}
+                    onConfirm={() => onInstallPrereq("python")}
+                  >
+                    {installingId === "python" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    {installingId === "python"
+                      ? t.extra.wizardInstalling
+                      : `${t.extra.wizardInstallBtn} Python`}
+                  </ConfirmButton>
+                </div>
+              )}
+              {installLog.python && installLog.python.length > 0 && (
+                <pre className="max-h-28 overflow-auto whitespace-pre-wrap rounded-md bg-background p-2 font-mono text-[10px] leading-relaxed text-muted-foreground ring-1 ring-border/50">
+                  {installLog.python.join("\n")}
+                </pre>
+              )}
             </div>
 
             <div className="space-y-2 rounded-lg border border-border/70 bg-background/60 p-4">
@@ -233,12 +280,12 @@ export function RuntimeStep({
                   }
                 >
                   {!inspection.hasNvidiaGpu
-                    ? "Sin NVIDIA"
+                    ? w.statusNoNvidia
                     : inspection.cuda.needsDriver
-                      ? "Driver requerido"
+                      ? w.statusDriverReq
                       : inspection.cuda.needsCuda13
-                        ? "cuBLAS 13 faltante"
-                        : "Listo"}
+                        ? w.statusCublasMissing
+                        : w.statusReady}
                 </Badge>
               </div>
               <p className="font-mono text-xs text-foreground/90">
@@ -247,13 +294,39 @@ export function RuntimeStep({
                   : inspection.cuda.driverCudaVersion
                     ? `Driver CUDA ${inspection.cuda.driverCudaVersion}`
                     : inspection.cuda.driverVersion
-                      ? `Driver ${inspection.cuda.driverVersion} (CUDA N/D)`
-                      : "Driver no detectado"}
+                      ? `Driver ${inspection.cuda.driverVersion} (CUDA —)`
+                      : w.driverNotDetected}
                 {inspection.cuda.nvccVersion ? ` · nvcc ${inspection.cuda.nvccVersion}` : ""}
               </p>
               <p className="text-[11px] leading-snug text-muted-foreground">
                 {inspection.cuda.recommendation}
               </p>
+              {showCudaInstall && (
+                <div className="pt-1">
+                  <ConfirmButton
+                    size="sm"
+                    variant="secondary"
+                    disabled={!tauriAvailable || installingId !== null}
+                    confirmLabel={t.extra.wizardInstallConfirm}
+                    cancelLabel={t.extra.profileCancel}
+                    onConfirm={() => onInstallPrereq("cuda")}
+                  >
+                    {installingId === "cuda" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    {installingId === "cuda"
+                      ? t.extra.wizardInstalling
+                      : `${t.extra.wizardInstallBtn} CUDA`}
+                  </ConfirmButton>
+                </div>
+              )}
+              {installLog.cuda && installLog.cuda.length > 0 && (
+                <pre className="max-h-28 overflow-auto whitespace-pre-wrap rounded-md bg-background p-2 font-mono text-[10px] leading-relaxed text-muted-foreground ring-1 ring-border/50">
+                  {installLog.cuda.join("\n")}
+                </pre>
+              )}
             </div>
           </div>
 
@@ -274,7 +347,7 @@ export function RuntimeStep({
                       onClick={() => void openExternalUrl(item.url!)}
                       className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
                     >
-                      Descarga oficial
+                      {w.officialDownload}
                       <ExternalLink className="h-3 w-3" />
                     </button>
                   )}
@@ -289,11 +362,9 @@ export function RuntimeStep({
 
           {doctorReport && (
             <div className="flex items-center justify-between rounded-lg border border-border/70 bg-secondary/20 px-3.5 py-2.5 text-xs">
-              <span>
-                Resultado de <code className="font-mono">basalt doctor</code>:
-              </span>
+              <span>{w.doctorResult}</span>
               <Badge variant={doctorReport.ok ? "success" : "destructive"}>
-                {doctorReport.ok ? "Entorno validado" : "Con incidencias"}
+                {doctorReport.ok ? w.envValid : w.envIssues}
               </Badge>
             </div>
           )}

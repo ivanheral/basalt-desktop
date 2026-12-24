@@ -1,5 +1,6 @@
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n/useI18n";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import {
   NumberField,
@@ -10,19 +11,27 @@ import {
 } from "./FormHelpers";
 
 export function HardwareTab() {
+  const { t } = useI18n();
+  const c = t.configTabs;
   const engine = useBasaltStore((s) => s.config.engine ?? {});
+  const models = useBasaltStore((s) => s.config.models);
+  const selectedModelIndex = useBasaltStore((s) => s.selectedModelIndex);
+  const safeIdx = Math.min(selectedModelIndex, Math.max(0, models.length - 1));
+  const activeModel = models[safeIdx];
   const setEngineField = useBasaltStore((s) => s.setEngineField);
+  const setModelField = useBasaltStore((s) => s.setModelField);
   const runProbe = useBasaltStore((s) => s.runProbe);
   const probeRunning = useBasaltStore((s) => s.probeRunning);
+  const effectiveSpec = activeModel?.spec ?? engine.spec;
 
   return (
     <div className="space-y-6">
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2">
           <div>
-            <h3 className="text-xs font-medium text-foreground">CPU pool y afinidad</h3>
+            <h3 className="text-xs font-medium text-foreground">{c.hwCpuTitle}</h3>
             <p className="mt-0.5 text-[11px] text-muted-foreground/80">
-              Workers de CPU encargados de enrutamiento y offload de expertos MoE.
+              {c.hwCpuDesc}
             </p>
           </div>
           <Button
@@ -32,16 +41,16 @@ export function HardwareTab() {
             onClick={() => void runProbe(true)}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            {probeRunning ? "Midiendo…" : "Auto-tune"}
+            {probeRunning ? c.hwMeasuring : c.hwAutoTune}
           </Button>
         </div>
 
         <div className="grid gap-x-5 gap-y-4 md:grid-cols-3">
           <NumberField
             id="eng-pool-workers"
-            label="Workers CPU"
+            label={c.hwWorkers}
             keyName="pool-workers"
-            hint="Vacío = auto (núcleos físicos − hilo host)."
+            hint={c.hwWorkersHint}
             value={engine["pool-workers"]}
             min={1}
             placeholder="auto"
@@ -49,28 +58,29 @@ export function HardwareTab() {
           />
           <SelectField
             id="eng-pool-affinity"
-            label="Afinidad"
+            label={c.hwAffinity}
             keyName="pool-affinity"
-            hint="P-cores vs todos en CPUs híbridas."
+            hint={c.hwAffinityHint}
             value={engine["pool-affinity"]}
             options={[
               { value: "auto", label: "auto (P-cores + E-cores)" },
-              { value: "p-cores", label: "p-cores (solo P-cores − 1)" },
-              { value: "all", label: "all (todos los núcleos físicos)" },
+              { value: "p-cores", label: "p-cores (P-cores − 1)" },
+              { value: "all", label: "all" },
             ]}
             onChange={(v) => setEngineField("pool-affinity", v)}
           />
           <TextField
             id="eng-expert-cache"
-            label="Expertos en VRAM"
+            label={c.hwExpertCache}
             keyName="expert-cache"
-            hint='"auto" o un recuento exacto.'
+            hint={c.hwExpertCacheHint}
             value={engine["expert-cache"]}
             placeholder="auto"
             mono
             onChange={(v) => {
               if (v === undefined) return setEngineField("expert-cache", undefined);
-              setEngineField("expert-cache", /^\d+$/.test(v) ? parseInt(v, 10) : v);
+              const trimmed = v.trim();
+              setEngineField("expert-cache", /^\d+$/.test(trimmed) ? parseInt(trimmed, 10) : trimmed);
             }}
           />
         </div>
@@ -78,16 +88,16 @@ export function HardwareTab() {
 
       <div className="space-y-4">
         <SectionTitle
-          title="Offload MoE, reservas y tabla n-gram"
-          description="Reparto de expertos entre GPU(s), RAM del sistema y SSD."
+          title={c.hwOffloadTitle}
+          description={c.hwOffloadDesc}
         />
 
         <div className="grid gap-x-5 gap-y-4 md:grid-cols-3">
           <NumberField
             id="eng-vram-reserve"
-            label="Reserva VRAM (MiB)"
+            label={c.hwVramRes}
             keyName="vram-reserve-mib"
-            hint="700 en Windows/WSL2 y Linux para Flash-Next y Qwen4-35B."
+            hint={c.hwVramResHint}
             value={engine["vram-reserve-mib"]}
             min={0}
             placeholder="auto"
@@ -95,9 +105,9 @@ export function HardwareTab() {
           />
           <NumberField
             id="eng-ram-reserve"
-            label="Reserva RAM (MiB)"
+            label={c.hwRamRes}
             keyName="ram-reserve-mib"
-            hint="Mínimo libre para el SO (0 desactiva)."
+            hint={c.hwRamResHint}
             value={engine["ram-reserve-mib"]}
             min={0}
             placeholder="2048"
@@ -105,9 +115,9 @@ export function HardwareTab() {
           />
           <NumberField
             id="eng-resident-budget"
-            label="Tope expertos (GiB)"
+            label={c.hwResBudget}
             keyName="resident-budget-gib"
-            hint="Límite en RAM (más calientes primero)."
+            hint={c.hwResBudgetHint}
             value={engine["resident-budget-gib"]}
             min={0}
             integer={false}
@@ -116,9 +126,9 @@ export function HardwareTab() {
           />
           <NumberField
             id="eng-peer-reserve"
-            label="Reserva peer (MiB)"
+            label={c.hwPeerRes}
             keyName="peer-reserve-mib"
-            hint="VRAM libre en tarjetas secundarias."
+            hint={c.hwPeerResHint}
             value={engine["peer-reserve-mib"]}
             min={0}
             placeholder="600"
@@ -126,21 +136,21 @@ export function HardwareTab() {
           />
           <SelectField
             id="eng-ple-io"
-            label="Modo n-gram"
+            label={c.hwPleIo}
             keyName="ple-io"
-            hint="direct lee del SSD; ram bloquea en memoria."
+            hint={c.hwPleIoHint}
             value={engine["ple-io"]}
             options={[
               { value: "direct", label: "direct (SSD 4 KiB)" },
-              { value: "ram", label: "ram (bloqueada en RAM)" },
+              { value: "ram", label: "ram" },
             ]}
             onChange={(v) => setEngineField("ple-io", v)}
           />
           <NumberField
             id="eng-ple-row-cache"
-            label="Caché filas n-gram"
+            label={c.hwPleCache}
             keyName="ple-row-cache"
-            hint="90 bytes por fila (0 = off)."
+            hint={c.hwPleCacheHint}
             value={engine["ple-row-cache"]}
             min={0}
             placeholder="1048576"
@@ -148,9 +158,9 @@ export function HardwareTab() {
           />
           <NumberField
             id="eng-prefill-cpu"
-            label="Cuota CPU prefill"
+            label={c.hwPrefillCpu}
             keyName="prefill-cpu-share"
-            hint="Proporción (0.0 – 1.0)."
+            hint={c.hwPrefillCpuHint}
             value={engine["prefill-cpu-share"]}
             min={0}
             max={1}
@@ -161,9 +171,9 @@ export function HardwareTab() {
           />
           <TextField
             id="eng-prefill"
-            label="Chunk prefill"
+            label={c.hwPrefill}
             keyName="prefill"
-            hint='"auto", "auto:16384" o tokens.'
+            hint={c.hwPrefillHint}
             value={engine.prefill}
             placeholder="auto"
             mono
@@ -171,9 +181,9 @@ export function HardwareTab() {
           />
           <NumberField
             id="eng-adapt-swaps"
-            label="Swaps adaptativos"
+            label={c.hwAdaptSwaps}
             keyName="adapt-swaps"
-            hint="Expertos por ronda (0 = off)."
+            hint={c.hwAdaptSwapsHint}
             value={engine["adapt-swaps"]}
             min={0}
             placeholder="96"
@@ -184,33 +194,33 @@ export function HardwareTab() {
         <div className="grid gap-x-4 gap-y-0.5 border-t border-border/50 pt-2 md:grid-cols-2">
           <SwitchField
             id="eng-resident-experts"
-            label="Expertos residentes en RAM"
+            label={c.hwResExperts}
             keyName="resident-experts"
-            hint="Memoria page-locked."
+            hint={c.hwResExpertsHint}
             checked={engine["resident-experts"] === true}
             onChange={(v) => setEngineField("resident-experts", v)}
           />
           <SwitchField
             id="eng-mmap-experts"
-            label="Mapear expertos"
+            label={c.hwMmap}
             keyName="mmap-experts"
-            hint="File mapping en vez de copia RAM."
+            hint={c.hwMmapHint}
             checked={engine["mmap-experts"] === true}
             onChange={(v) => setEngineField("mmap-experts", v)}
           />
           <SwitchField
             id="eng-resident-cpu"
-            label="RAM ordinaria"
+            label={c.hwResCpu}
             keyName="resident-cpu-experts"
-            hint="Junto a mmap-experts."
+            hint={c.hwResCpuHint}
             checked={engine["resident-cpu-experts"] === true}
             onChange={(v) => setEngineField("resident-cpu-experts", v)}
           />
           <SwitchField
             id="eng-peer-exclusive"
-            label="Peer exclusivo"
+            label={c.hwPeerExcl}
             keyName="peer-exclusive"
-            hint="No duplica expertos peer en RAM."
+            hint={c.hwPeerExclHint}
             checked={engine["peer-exclusive"] === true}
             onChange={(v) => setEngineField("peer-exclusive", v)}
           />
@@ -219,27 +229,32 @@ export function HardwareTab() {
 
       <div className="space-y-4">
         <SectionTitle
-          title="Drafting y speculative decoding"
-          description="Verificación especulativa y perfil de expertos persistente."
+          title={c.hwDraftTitle}
+          description={c.hwDraftDesc}
         />
 
         <div className="grid gap-x-5 gap-y-4 md:grid-cols-3">
           <NumberField
             id="eng-spec"
-            label="Ventana especulativa"
+            label={c.hwSpec}
             keyName="spec"
-            hint="0 o 1 desactiva el drafting."
-            value={engine.spec}
+            hint={c.hwSpecHint}
+            value={effectiveSpec}
             min={0}
             max={32}
             placeholder="8"
-            onChange={(v) => setEngineField("spec", v)}
+            onChange={(v) => {
+              if (activeModel && activeModel.spec !== undefined) {
+                setModelField(safeIdx, "spec", undefined);
+              }
+              setEngineField("spec", v);
+            }}
           />
           <SelectField
             id="eng-drafter"
-            label="Drafter"
+            label={c.hwDrafter}
             keyName="drafter"
-            hint="Para packs con MTP + DFlash 2."
+            hint={c.hwDrafterHint}
             value={engine.drafter}
             options={[
               { value: "dmtp", label: "dmtp (MTP + DFlash 2)" },
@@ -250,9 +265,9 @@ export function HardwareTab() {
           />
           <NumberField
             id="eng-suffix-draft"
-            label="Prompt lookup"
+            label={c.hwSuffix}
             keyName="suffix-draft"
-            hint="0 = solo drafter."
+            hint={c.hwSuffixHint}
             value={engine["suffix-draft"]}
             min={0}
             placeholder="3"
@@ -260,9 +275,9 @@ export function HardwareTab() {
           />
           <NumberField
             id="eng-mtp-window"
-            label="Ventana MTP"
+            label={c.hwMtpWin}
             keyName="mtp-window"
-            hint="Celdas de atención (0 = todas)."
+            hint={c.hwMtpWinHint}
             value={engine["mtp-window"]}
             min={0}
             placeholder="32768"
@@ -270,9 +285,9 @@ export function HardwareTab() {
           />
           <TextField
             id="eng-expert-profile-save"
-            label="Perfil de expertos"
+            label={c.hwProfSave}
             keyName="expert-profile-save"
-            hint="Ruta .prof persistente."
+            hint={c.hwProfSaveHint}
             value={engine["expert-profile-save"]}
             placeholder="data/profiles/local.prof"
             mono
@@ -280,9 +295,9 @@ export function HardwareTab() {
           />
           <NumberField
             id="eng-conv-disk"
-            label="Caché disco (MiB)"
+            label={c.hwConvDisk}
             keyName="conversation-cache-disk-mib"
-            hint="0 desactiva el tier en disco."
+            hint={c.hwConvDiskHint}
             value={engine["conversation-cache-disk-mib"]}
             min={0}
             placeholder="0"
@@ -292,9 +307,9 @@ export function HardwareTab() {
 
         <SwitchField
           id="eng-relaxed-drafting"
-          label="Relaxed drafting"
+          label={c.hwRelaxed}
           keyName="relaxed-drafting"
-          hint="Solo Flash-Next. Puede variar ligeramente el muestreo; greedy/JSON permanecen exactos."
+          hint={c.hwRelaxedHint}
           checked={engine["relaxed-drafting"] === true}
           onChange={(v) => setEngineField("relaxed-drafting", v)}
         />

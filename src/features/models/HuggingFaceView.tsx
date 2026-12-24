@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Download,
@@ -49,7 +49,11 @@ function formatSpeed(bytesPerSec: number): string {
 
 function looksLikeRepoSlugOrUrl(raw: string): boolean {
   const s = raw.trim();
-  return /^https?:\/\/huggingface\.co\//i.test(s) || /^[\w.-]+\/[\w.-]+$/.test(s);
+  if (/^https?:\/\/(www\.)?huggingface\.co\/[^/\s]+\/[^/\s]+/i.test(s)) return true;
+  if (/^\d+(\.\d+)?\/\d+(\.\d+)?$/.test(s)) return false;
+  if (!/^[\w.-]+\/[\w.-]+$/.test(s)) return false;
+  const [owner, repo] = s.split("/");
+  return owner !== "." && owner !== ".." && repo !== "." && repo !== "..";
 }
 
 function joinPath(dir: string, fileName: string): string {
@@ -67,6 +71,7 @@ export function HuggingFaceView() {
   const settings = useBasaltStore((s) => s.settings);
   const hfDownloads = useBasaltStore((s) => s.hfDownloads);
   const upsertHfDownload = useBasaltStore((s) => s.upsertHfDownload);
+  const removeHfDownloadByPath = useBasaltStore((s) => s.removeHfDownloadByPath);
   const refreshModels = useBasaltStore((s) => s.refreshModels);
   const config = useBasaltStore((s) => s.config);
   const supportedFlags = useBasaltStore((s) => s.supportedFlags);
@@ -90,6 +95,12 @@ export function HuggingFaceView() {
   const [loadingLocal, setLoadingLocal] = useState(false);
   const [localFilter, setLocalFilter] = useState<LocalFilter>("all");
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
+  const repoSeqRef = useRef(0);
+  const searchSeqRef = useRef(0);
+  const localSeqRef = useRef(0);
+  const selectedRepoRef = useRef("");
+  const startingIdsRef = useRef<Set<string>>(new Set());
+  selectedRepoRef.current = selectedRepo;
 
   useEffect(() => {
     if (!destDir && settings.modelsDir) {
@@ -106,17 +117,19 @@ export function HuggingFaceView() {
   );
 
   const refreshLocalEntries = useCallback(async () => {
+    const seq = ++localSeqRef.current;
     if (!isTauriRuntime() || targetDirs.length === 0) {
       setLocalEntries([]);
       return;
     }
     setLoadingLocal(true);
     try {
-      setLocalEntries(await api.listLocalModelEntries(targetDirs));
+      const list = await api.listLocalModelEntries(targetDirs);
+      if (seq === localSeqRef.current) setLocalEntries(list);
     } catch (err) {
-      notify("warn", String(err));
+      if (seq === localSeqRef.current) notify("warn", String(err));
     } finally {
-      setLoadingLocal(false);
+      if (seq === localSeqRef.current) setLoadingLocal(false);
     }
   }, [targetDirs, notify]);
 
@@ -153,7 +166,9 @@ export function HuggingFaceView() {
   const handleInspectRepo = async (repoId: string) => {
     const target = repoId.trim();
     if (!target) return;
+    const seq = ++repoSeqRef.current;
     setSelectedRepo(target);
+    selectedRepoRef.current = target;
     setLoadingFiles(true);
     try {
       const list = await api.listHfBasaltFiles(
@@ -161,15 +176,17 @@ export function HuggingFaceView() {
         destDir || settings.modelsDir || undefined,
         hfToken || undefined,
       );
+      if (seq !== repoSeqRef.current) return;
       setFiles(list);
       if (list.length === 0) {
         notify("warn", `${t.extra.modelsNoBasaltInRepo}: ${target}`);
       }
     } catch (err) {
+      if (seq !== repoSeqRef.current) return;
       setFiles([]);
       notify("error", String(err));
     } finally {
-      setLoadingFiles(false);
+      if (seq === repoSeqRef.current) setLoadingFiles(false);
     }
   };
 
@@ -180,17 +197,19 @@ export function HuggingFaceView() {
       await handleInspectRepo(raw);
       return;
     }
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     try {
       const results = await api.searchHfRepos(raw, hfToken || undefined, basaltOnly);
+      if (seq !== searchSeqRef.current) return;
       setSearchResults(results);
       if (results.length === 0) {
         notify("info", t.extra.hfEmptyHint);
       }
     } catch (err) {
-      notify("error", String(err));
+      if (seq === searchSeqRef.current) notify("error", String(err));
     } finally {
-      setSearching(false);
+      if (seq === searchSeqRef.current) setSearching(false);
     }
   };
 
@@ -200,6 +219,9 @@ export function HuggingFaceView() {
       notify("warn", t.hf.destLabel);
       return;
     }
+    const downloadId = `${file.repoId}::${file.path}`;
+    if (startingIdsRef.current.has(downloadId)) return;
+    startingIdsRef.current.add(downloadId);
     try {
       const res = await api.downloadHfModel({
         repoId: file.repoId,
@@ -211,41 +233,51 @@ export function HuggingFaceView() {
       // Sincroniza el estado terminal en el store aunque el último evento IPC llegue con retraso.
       upsertHfDownload(res);
       if (res.status === "completed") {
-        setFiles((prev) =>
-          prev.map((f) =>
-            f.repoId === file.repoId && f.path === file.path
-              ? { ...f, alreadyInstalled: true, partialBytes: 0 }
-              : f,
-          ),
-        );
+        if (selectedRepoRef.current === file.repoId) {
+          setFiles((prev) =>
+            prev.map((f) =>
+              f.repoId === file.repoId && f.path === file.path
+                ? { ...f, alreadyInstalled: true, partialBytes: 0 }
+                : f,
+            ),
+          );
+        }
         if (localFilter === "partial") {
           setLocalFilter("all");
         }
         notify("success", `${t.extra.hfCompleted}: ${res.fileName}`);
       } else if (res.status === "cancelled") {
-        setFiles((prev) =>
-          prev.map((f) =>
-            f.repoId === file.repoId && f.path === file.path
-              ? { ...f, partialBytes: res.downloadedBytes }
-              : f,
-          ),
-        );
+        if (selectedRepoRef.current === file.repoId) {
+          setFiles((prev) =>
+            prev.map((f) =>
+              f.repoId === file.repoId && f.path === file.path
+                ? { ...f, partialBytes: res.downloadedBytes }
+                : f,
+            ),
+          );
+        }
         notify("info", `${t.extra.hfPaused}: ${res.fileName}`);
       }
       await Promise.all([refreshModels(targetDir), refreshLocalEntries()]);
-      try {
-        const refreshed = await api.listHfBasaltFiles(
-          file.repoId,
-          targetDir,
-          hfToken || undefined,
-        );
-        setFiles(refreshed);
-      } catch {
-        // Conserva la lista ya actualizada en memoria si falla el refresco remoto.
+      if (selectedRepoRef.current === file.repoId) {
+        try {
+          const refreshed = await api.listHfBasaltFiles(
+            file.repoId,
+            targetDir,
+            hfToken || undefined,
+          );
+          if (selectedRepoRef.current === file.repoId) {
+            setFiles(refreshed);
+          }
+        } catch {
+          // Conserva la lista ya actualizada en memoria si falla el refresco remoto.
+        }
       }
     } catch (err) {
       notify("error", String(err));
       await refreshLocalEntries();
+    } finally {
+      startingIdsRef.current.delete(downloadId);
     }
   };
 
@@ -261,10 +293,11 @@ export function HuggingFaceView() {
     setDeletingPath(filePath);
     try {
       await api.deleteLocalModel(filePath, targetDirs);
+      removeHfDownloadByPath(filePath);
       notify("success", `${t.extra.modelsDeleted}: ${label}`);
       await Promise.all([refreshModels(), refreshLocalEntries()]);
-      if (selectedRepo) {
-        await handleInspectRepo(selectedRepo);
+      if (selectedRepoRef.current) {
+        await handleInspectRepo(selectedRepoRef.current);
       }
     } catch (err) {
       notify("error", String(err));
@@ -479,14 +512,14 @@ export function HuggingFaceView() {
                                   ? t.extra.hfPaused
                                   : t.status.error}
                       </Badge>
-                      {isActive && !isVerifying && (
+                      {isActive && (
                         <Button
                           size="sm"
                           variant="ghost"
                           onClick={() => void handleCancel(dl.downloadId)}
                         >
                           <Square className="h-3 w-3 fill-current" />
-                          {t.extra.hfPause}
+                          {isVerifying ? t.extra.profileCancel : t.extra.hfPause}
                         </Button>
                       )}
                       {dl.status === "completed" && (
@@ -498,6 +531,7 @@ export function HuggingFaceView() {
                         <ConfirmButton
                           size="sm"
                           variant="ghost"
+                          aria-label={`${t.extra.modelsDeleteBtn} ${dl.fileName}`}
                           confirmLabel={t.extra.modelsDeleteConfirm}
                           cancelLabel={t.extra.profileCancel}
                           onConfirm={() => void handleDeleteLocal(targetFile, dl.fileName)}
@@ -595,6 +629,8 @@ export function HuggingFaceView() {
                   <Input
                     id="hf-token"
                     type="password"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="font-mono text-xs"
                     placeholder="hf_…"
                     value={hfToken}
@@ -748,6 +784,7 @@ export function HuggingFaceView() {
                                 <ConfirmButton
                                   size="sm"
                                   variant="ghost"
+                                  aria-label={`${t.extra.modelsDeleteBtn} ${file.fileName}`}
                                   confirmLabel={t.extra.modelsDeleteConfirm}
                                   cancelLabel={t.extra.profileCancel}
                                   onConfirm={() => void handleDeleteLocal(fullPath, file.fileName)}
@@ -760,11 +797,10 @@ export function HuggingFaceView() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              disabled={dl?.status === "verifying"}
                               onClick={() => void handleCancel(id)}
                             >
                               <Square className="h-3 w-3 fill-current" />
-                              {dl?.status === "verifying" ? "SHA-256…" : t.extra.hfPause}
+                              {dl?.status === "verifying" ? t.extra.profileCancel : t.extra.hfPause}
                             </Button>
                           ) : (
                             <>
@@ -776,6 +812,7 @@ export function HuggingFaceView() {
                                 <ConfirmButton
                                   size="sm"
                                   variant="ghost"
+                                  aria-label={`${t.extra.modelsDeleteBtn} ${file.fileName}.part`}
                                   confirmLabel={t.extra.modelsDeleteConfirm}
                                   cancelLabel={t.extra.profileCancel}
                                   onConfirm={() =>

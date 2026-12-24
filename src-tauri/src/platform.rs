@@ -12,13 +12,92 @@ pub const DOWNLOAD_BUFFER_BYTES: usize = 256 * 1024;
 /// User-Agent único para todas las peticiones HTTP salientes de Basalt Desktop.
 pub const APP_USER_AGENT: &str = concat!("basalt-desktop/", env!("CARGO_PKG_VERSION"));
 
-/// Construye un cliente HTTP `reqwest` (`rustls-tls`) reutilizando `APP_USER_AGENT`.
+/// Construye un cliente HTTP `reqwest` (`rustls-tls`) reutilizando `APP_USER_AGENT` y timeout de conexión.
 pub fn build_http_client(timeout: Option<Duration>) -> Client {
-    let mut builder = Client::builder().user_agent(APP_USER_AGENT);
+    let mut builder = Client::builder()
+        .user_agent(APP_USER_AGENT)
+        .connect_timeout(Duration::from_secs(15));
     if let Some(t) = timeout {
         builder = builder.timeout(t);
     }
     builder.build().unwrap_or_else(|_| Client::new())
+}
+
+/// Reemplaza `dst` por `src` de forma atómica sin borrar antes el archivo destino.
+pub fn replace_file_atomic(src: &Path, dst: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src_w: Vec<u16> = src
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let dst_w: Vec<u16> = dst
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: ambos buffers UTF-16 terminan en cero y MoveFileExW reemplaza sin borrar antes el destino.
+        let ok = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok == 0 {
+            return Err(format!(
+                "no se pudo finalizar '{}' (comprueba si el archivo está en uso)",
+                dst.display()
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(src, dst)
+            .map_err(|e| format!("no se pudo finalizar '{}': {e}", dst.display()))
+    }
+}
+
+/// Devuelve `true` si un nombre de variable o flag parece contener un secreto o credencial.
+pub fn is_secret_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.contains("KEY")
+        || upper.contains("TOKEN")
+        || upper.contains("SECRET")
+        || upper.contains("PASSWORD")
+        || upper.contains("AUTH")
+        || upper.contains("CREDENTIAL")
+}
+
+/// Enmascara valores sensibles (como `--api-key <secreto>` o `--token=...`) antes de mostrar o loguear CLI args.
+pub fn redact_cli_secrets(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut redact_next = false;
+    for arg in args {
+        if redact_next {
+            out.push("***".to_string());
+            redact_next = false;
+            continue;
+        }
+        if let Some((flag, _)) = arg.split_once('=') {
+            if flag.starts_with('-') && is_secret_name(flag) && !flag.ends_with("-file") {
+                out.push(format!("{flag}=***"));
+                continue;
+            }
+        }
+        if arg.starts_with('-') && is_secret_name(arg) && !arg.ends_with("-file") {
+            redact_next = true;
+        }
+        out.push(arg.clone());
+    }
+    out
 }
 
 /// Evita destellos de ventana de consola en Windows al lanzar subprocesos desde la GUI.
@@ -30,6 +109,26 @@ pub fn apply_no_window(cmd: &mut Command) {
     #[cfg(not(windows))]
     {
         let _ = cmd;
+    }
+}
+
+/// Ejecuta `fut` hasta completarse o hasta que `cancel_rx` pase a `true` (sin requerir `tokio/macros`).
+pub async fn race_cancel<F, T>(
+    cancel_rx: &mut tokio::sync::watch::Receiver<bool>,
+    fut: F,
+) -> Option<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    use futures_util::future::{select, Either};
+    if *cancel_rx.borrow() {
+        return None;
+    }
+    let cancel_fut = std::pin::pin!(cancel_rx.wait_for(|&c| c));
+    let work_fut = std::pin::pin!(fut);
+    match select(cancel_fut, work_fut).await {
+        Either::Left(_) => None,
+        Either::Right((val, _)) => Some(val),
     }
 }
 

@@ -7,6 +7,7 @@ import type { AppSettings } from "@/types/config";
 import { parseThroughputLogLine, useThroughputStore } from "./useThroughputStore";
 import {
   buildStartOptions,
+  configSnapshotKey,
   DEFAULT_SERVER_SNAPSHOT,
   DEFAULT_SETTINGS,
   getErrorMessage,
@@ -16,28 +17,44 @@ import {
 } from "./storeTypes";
 
 let toastSeq = 1;
-let loadedModelsInFlight = false;
+let loadedModelsSeq = 0;
+let healthSeq = 0;
 
 async function runServerLifecycle(
   action: "start" | "restart",
   get: () => BasaltStore,
   set: (partial: Partial<BasaltStore>) => void,
-): Promise<void> {
-  const { extraArgsRaw, jsonError, validationIssues, notify } = get();
+): Promise<boolean> {
+  const { extraArgsRaw, validationIssues, notify } = get();
   const verb = action === "start" ? "lanzar" : "reiniciar";
-  if (jsonError || validationIssues.length > 0) {
-    return notify("error", `Corrige los errores de configuración antes de ${verb} Basalt.`);
+  if (validationIssues.length > 0) {
+    notify("error", `Corrige los errores de configuración antes de ${verb} Basalt.`);
+    return false;
   }
   const { args, error } = splitCliArgs(extraArgsRaw);
-  if (error) return notify("error", error);
+  if (error) {
+    notify("error", error);
+    return false;
+  }
+  const launchedConfig = get().config;
+  const launchedExtraRaw = extraArgsRaw;
   set({ busyAction: action });
   try {
     const options = buildStartOptions(get(), args);
     const snapshot =
       action === "start" ? await api.startServer(options) : await api.restartServer(options);
-    set({ serverSnapshot: snapshot, activeSection: "monitor", needsRestart: false });
+    const launchedKey = configSnapshotKey(launchedConfig, launchedExtraRaw);
+    const currentKey = configSnapshotKey(get().config, get().extraArgsRaw);
+    set({
+      serverSnapshot: snapshot,
+      activeSection: "monitor",
+      runningConfigKey: launchedKey,
+      needsRestart: currentKey !== launchedKey,
+    });
+    return true;
   } catch (err) {
     notify("error", `No se pudo ${verb} Basalt: ${getErrorMessage(err)}`);
+    return false;
   } finally {
     set({ busyAction: null });
   }
@@ -64,7 +81,6 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   flagsByExecutable: {},
   hfDownloads: {},
   busyAction: null,
-  toast: null,
   toasts: [],
   settingsOpen: false,
   commandPaletteOpen: false,
@@ -77,15 +93,12 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   notify: (kind, text) =>
     set((state) => {
       const next = { id: toastSeq++, kind, text };
-      const toasts = [...state.toasts, next].slice(-3);
-      return { toast: next, toasts };
+      return { toasts: [...state.toasts, next].slice(-3) };
     }),
   dismissToast: (id) =>
-    set((state) => {
-      const toasts =
-        id === undefined ? [] : state.toasts.filter((item) => item.id !== id);
-      return { toasts, toast: toasts.length > 0 ? toasts[toasts.length - 1] : null };
-    }),
+    set((state) => ({
+      toasts: id === undefined ? [] : state.toasts.filter((item) => item.id !== id),
+    })),
 
   appendLog: (entry) => get().appendLogs([entry]),
 
@@ -119,16 +132,36 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   upsertHfDownload: (progress) =>
     set((state) => {
       const prev = state.hfDownloads[progress.downloadId];
-      // Evita que un evento IPC atrasado (`downloading` / `verifying`) pise el estado final `completed`.
-      if (
-        prev?.status === "completed" &&
-        (progress.status === "downloading" || progress.status === "verifying")
-      ) {
+      const terminal = prev?.status === "completed" || prev?.status === "cancelled" || prev?.status === "error";
+      const nonTerminal =
+        progress.status === "starting" ||
+        progress.status === "downloading" ||
+        progress.status === "verifying";
+      if (prev?.status === "completed" && progress.status !== "starting") {
+        return state;
+      }
+      if (terminal && nonTerminal && progress.status !== "starting") {
         return state;
       }
       return {
         hfDownloads: { ...state.hfDownloads, [progress.downloadId]: progress },
       };
+    }),
+
+  removeHfDownloadByPath: (filePath) =>
+    set((state) => {
+      const norm = (p: string) =>
+        p.replace(/[\\/]+/g, "/").replace(/\.(part|tmp)$/i, "").toLowerCase();
+      const target = norm(filePath);
+      const next = { ...state.hfDownloads };
+      let changed = false;
+      for (const [id, dl] of Object.entries(next)) {
+        if (norm(dl.destPath) === target) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? { hfDownloads: next } : state;
     }),
 
   bootstrap: async () => {
@@ -187,6 +220,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
         try {
           const extCfg = await api.readConfigFile(savedExternal);
           get().updateConfig(extCfg);
+          get().markConfigSaved();
           loadedExternal = true;
         } catch {
           mergedSettings.lastConfigPath = "";
@@ -290,6 +324,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     try {
       const cfg = await api.readConfigFile(path);
       get().updateConfig(cfg);
+      get().markConfigSaved();
       await get().persistSettings({ lastConfigPath: path });
       get().notify("success", `Configuración cargada desde ${path}`);
     } catch (err) {
@@ -298,12 +333,13 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   },
 
   saveConfigFile: async (path) => {
-    const { config, jsonError, validationIssues } = get();
-    if (jsonError || validationIssues.length > 0) {
+    const { config, validationIssues } = get();
+    if (validationIssues.length > 0) {
       return get().notify("error", "Corrige los errores de validación antes de guardar.");
     }
     try {
       await api.writeConfigFile(path, config);
+      get().markConfigSaved();
       await get().persistSettings({ lastConfigPath: path });
       get().notify("success", `Configuración guardada en ${path}`);
     } catch (err) {
@@ -316,7 +352,12 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   stopServer: async () => {
     set({ busyAction: "stop" });
     try {
-      set({ serverSnapshot: await api.stopServer(), health: null, needsRestart: false });
+      set({
+        serverSnapshot: await api.stopServer(),
+        health: null,
+        runningConfigKey: null,
+        needsRestart: false,
+      });
       void get().refreshLoadedModels();
     } catch (err) {
       get().notify("error", `Error al detener Basalt: ${getErrorMessage(err)}`);
@@ -330,7 +371,12 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     try {
       const count = await api.stopAllModels();
       const snapshot = await api.getServerStatus();
-      set({ serverSnapshot: snapshot, health: null, needsRestart: false });
+      set({
+        serverSnapshot: snapshot,
+        health: null,
+        runningConfigKey: null,
+        needsRestart: false,
+      });
       await get().refreshLoadedModels();
       get().notify(
         "success",
@@ -338,16 +384,18 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
           ? `Se detuvo ${count} proceso(s) de Basalt.`
           : "No había modelos ni procesos de Basalt activos.",
       );
+      return true;
     } catch (err) {
       get().notify("error", `Error al detener los modelos: ${getErrorMessage(err)}`);
+      return false;
     } finally {
       set({ busyAction: null });
     }
   },
 
   refreshLoadedModels: async () => {
-    if (!isTauriRuntime() || loadedModelsInFlight) return;
-    loadedModelsInFlight = true;
+    if (!isTauriRuntime()) return;
+    const seq = ++loadedModelsSeq;
     const { config, serverSnapshot, extraArgsRaw } = get();
     const { host, port } =
       serverSnapshot.pid !== null
@@ -356,7 +404,8 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     const apiKey = extractCliApiKey(extraArgsRaw);
     set({ loadedModelsBusy: true });
     try {
-      const snap = await api.listLoadedModels(host, port, apiKey);
+      const snap = await api.listLoadedModels(host, port, apiKey, false);
+      if (seq !== loadedModelsSeq) return;
       set({ loadedModels: snap });
       const activeModel =
         snap.models.find((m) => m.status === "loaded")?.id ||
@@ -403,8 +452,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     } catch {
       // Silencioso para no inundar con toasts durante refrescos.
     } finally {
-      loadedModelsInFlight = false;
-      set({ loadedModelsBusy: false });
+      if (seq === loadedModelsSeq) set({ loadedModelsBusy: false });
     }
   },
 
@@ -451,13 +499,15 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
 
   pollHealth: async () => {
     if (!isTauriRuntime()) return;
+    const seq = ++healthSeq;
     const { config, serverSnapshot } = get();
     const { host, port } =
       serverSnapshot.pid !== null
         ? { host: serverSnapshot.host, port: serverSnapshot.port }
         : extractServerEndpoint(config);
     try {
-      set({ health: await api.checkHealth(host, port) });
+      const res = await api.checkHealth(host, port);
+      if (seq === healthSeq) set({ health: res });
     } catch {
       // Silencioso en polling periódico para no inundar la UI.
     }
@@ -543,6 +593,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     }
     try {
       const flags = await api.listBasaltFlags(exe);
+      if (get().settings.basaltExecutable.trim() !== exe) return;
       const cacheKey = exe.toLowerCase();
       set((state) => ({
         supportedFlags: flags,

@@ -86,7 +86,7 @@ export const createUpdaterSlice: StateCreator<BasaltStore, [], [], UpdaterSlice>
       return;
     }
     const state = get();
-    const { settings, extraArgsRaw, serverSnapshot, jsonError, validationIssues, notify } = state;
+    const { settings, extraArgsRaw, serverSnapshot, validationIssues, notify } = state;
     const exec = settings.basaltExecutable.trim();
     if (!exec) {
       notify("warn", "Selecciona primero la ruta del ejecutable basalt.");
@@ -94,7 +94,7 @@ export const createUpdaterSlice: StateCreator<BasaltStore, [], [], UpdaterSlice>
     }
     const { args, error: argsError } = splitCliArgs(extraArgsRaw);
     const canRestart =
-      serverSnapshot.pid !== null && !jsonError && validationIssues.length === 0 && !argsError;
+      serverSnapshot.pid !== null && validationIssues.length === 0 && !argsError;
     if (serverSnapshot.pid !== null && !canRestart) {
       notify(
         "warn",

@@ -1,17 +1,12 @@
 import { create } from "zustand";
+import { removeStorage } from "@/lib/storage";
 import type { ThroughputSample } from "@/types/config";
 
 const LEGACY_STORAGE_KEY = "basalt-desktop-throughput-v1";
 const MAX_SAMPLES = 80;
 
 // Limpia datos persistidos antiguos: el rendimiento solo vive durante la sesión actual.
-if (typeof window !== "undefined") {
-  try {
-    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
-  } catch {
-    // Silencioso si localStorage no está disponible.
-  }
-}
+removeStorage(LEGACY_STORAGE_KEY);
 
 const LOG_TIMINGS_RE =
   /prompt\s+(\d+)\s+tokens[\s\S]*?\(\s*(\d+(?:\.\d+)?)\s+tok\/s\s*\)[\s\S]*?(\d+)\s+generated\s+in\s+\d+(?:\.\d+)?\s*ms\s*\(\s*(\d+(?:\.\d+)?)\s+tok\/s\s*\)/i;

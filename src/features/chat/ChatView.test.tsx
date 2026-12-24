@@ -237,8 +237,6 @@ describe("ChatView (streaming + métricas)", () => {
 
       // Siempre arranca vacío, sin mensajes heredados, pero conserva los parámetros del chat.
       expect(state.messages).toHaveLength(0);
-      expect(state.conversations).toHaveLength(1);
-      expect(state.conversations[0].messages).toHaveLength(0);
       expect(state.systemPrompt).toBe("sys heredado");
       expect(state.temperature).toBe("0.7");
       expect(state.reasoningEffort).toBe("high");

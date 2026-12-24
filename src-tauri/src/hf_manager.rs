@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -10,12 +10,15 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 
 use crate::platform::{
-    build_http_client, compute_percent, create_buffered_writer, sha256_file_hex_with_progress,
+    build_http_client, compute_percent, create_buffered_writer, replace_file_atomic,
+    sha256_file_hex_with_progress,
 };
 use crate::system_inspector::query_disk_space;
+
+const HF_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub const EVENT_HF_PROGRESS: &str = "basalt://hf-progress";
 
@@ -62,11 +65,45 @@ pub struct HfDownloadProgress {
     pub error: Option<String>,
 }
 
+struct ActiveDownload {
+    cancel_tx: watch::Sender<bool>,
+    cancel: Arc<AtomicBool>,
+    done: watch::Receiver<bool>,
+    dest_path: PathBuf,
+    dest_key: String,
+}
+
+struct ActiveDownloadGuard {
+    active: Arc<Mutex<HashMap<String, ActiveDownload>>>,
+    download_id: String,
+    cancel: Arc<AtomicBool>,
+    done_tx: watch::Sender<bool>,
+}
+
+impl Drop for ActiveDownloadGuard {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        let _ = self.done_tx.send(true);
+        if let Ok(mut guard) = self.active.try_lock() {
+            guard.remove(&self.download_id);
+        } else {
+            let active = Arc::clone(&self.active);
+            let id = self.download_id.clone();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    active.lock().await.remove(&id);
+                });
+            }
+        }
+    }
+}
+
 /// Gestor de descargas Hugging Face con cliente HTTP compartido, reanudación y cancelación.
 #[derive(Clone)]
 pub struct HfManager {
     client: Client,
-    active: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    active: Arc<Mutex<HashMap<String, ActiveDownload>>>,
+    known_dirs: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl Default for HfManager {
@@ -80,6 +117,7 @@ impl HfManager {
         Self {
             client: build_http_client(None),
             active: Arc::new(Mutex::new(HashMap::new())),
+            known_dirs: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -87,37 +125,60 @@ impl HfManager {
         &self.client
     }
 
+    pub async fn known_download_dirs(&self) -> Vec<PathBuf> {
+        self.known_dirs.lock().await.iter().cloned().collect()
+    }
+
     pub async fn cancel(&self, download_id: &str) -> bool {
         let guard = self.active.lock().await;
-        if let Some(flag) = guard.get(download_id) {
-            flag.store(true, Ordering::SeqCst);
+        if let Some(entry) = guard.get(download_id) {
+            entry.cancel.store(true, Ordering::SeqCst);
+            let _ = entry.cancel_tx.send(true);
             true
         } else {
             false
         }
     }
 
-    /// Cancela cualquier descarga activa cuyo destino `.basalt` o `.part` coincida con `target_path`.
+    /// Cancela cualquier descarga activa cuyo destino `.basalt` o `.part` coincida exactamente con `target_path`
+    /// y espera a que la tarea suelte el archivo (con timeout acotado).
     pub async fn cancel_matching_path(&self, target_path: &Path) -> bool {
-        let Some(raw_target_name) = target_path.file_name().and_then(|s| s.to_str()) else {
-            return false;
+        let normalized =
+            std::fs::canonicalize(target_path).unwrap_or_else(|_| target_path.to_path_buf());
+        let target_str = normalized.to_string_lossy();
+        let lower = target_str.to_ascii_lowercase();
+        let target_base_str = if lower.ends_with(".part") || lower.ends_with(".tmp") {
+            let cut = target_str
+                .len()
+                .saturating_sub(if lower.ends_with(".part") { 5 } else { 4 });
+            &target_str[..cut]
+        } else {
+            &target_str
         };
-        let target_norm = crate::config_manager::path_dedup_key(raw_target_name);
-        let target_base = target_norm.strip_suffix(".part").unwrap_or(&target_norm);
-        let guard = self.active.lock().await;
-        let mut matched = false;
-        for (id, flag) in guard.iter() {
-            if let Some((_, file_path)) = id.split_once("::") {
-                let Some(raw_name) = Path::new(file_path).file_name().and_then(|s| s.to_str())
-                else {
-                    continue;
-                };
-                let name = crate::config_manager::path_dedup_key(raw_name);
-                if !name.is_empty() && name == target_base {
-                    flag.store(true, Ordering::SeqCst);
-                    matched = true;
+        let target_key = crate::config_manager::path_dedup_key(target_base_str);
+        let waiters: Vec<watch::Receiver<bool>> = {
+            let guard = self.active.lock().await;
+            let mut matched = Vec::new();
+            for entry in guard.values() {
+                let canon_entry = std::fs::canonicalize(&entry.dest_path)
+                    .unwrap_or_else(|_| entry.dest_path.clone());
+                let entry_key =
+                    crate::config_manager::path_dedup_key(&canon_entry.to_string_lossy());
+                if !entry_key.is_empty() && entry_key == target_key {
+                    entry.cancel.store(true, Ordering::SeqCst);
+                    let _ = entry.cancel_tx.send(true);
+                    matched.push(entry.done.clone());
                 }
             }
+            matched
+        };
+        let matched = !waiters.is_empty();
+        for mut done_rx in waiters {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(5),
+                done_rx.wait_for(|&finished| finished),
+            )
+            .await;
         }
         matched
     }
@@ -150,21 +211,44 @@ impl HfManager {
         tokio::fs::create_dir_all(&dest_dir)
             .await
             .map_err(|e| format!("no se pudo crear '{}': {e}", dest_dir.display()))?;
+        let canon_dir = std::fs::canonicalize(&dest_dir).unwrap_or_else(|_| dest_dir.clone());
+        self.known_dirs.lock().await.insert(canon_dir.clone());
 
-        let final_path = dest_dir.join(&file_name);
-        let part_path = dest_dir.join(format!("{file_name}.part"));
+        let final_path = canon_dir.join(&file_name);
+        let part_path = canon_dir.join(format!("{file_name}.part"));
+        let dest_key = crate::config_manager::path_dedup_key(&final_path.to_string_lossy());
         let download_id = format!("{repo_id}::{file_path}");
         let cancel_flag = Arc::new(AtomicBool::new(false));
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let (done_tx, done_rx) = watch::channel(false);
 
         {
             let mut guard = self.active.lock().await;
-            if guard.contains_key(&download_id) {
+            if guard.contains_key(&download_id)
+                || guard.values().any(|entry| entry.dest_key == dest_key)
+            {
                 return Err(format!("ya hay una descarga en curso para '{file_name}'"));
             }
-            guard.insert(download_id.clone(), Arc::clone(&cancel_flag));
+            guard.insert(
+                download_id.clone(),
+                ActiveDownload {
+                    cancel_tx,
+                    cancel: Arc::clone(&cancel_flag),
+                    done: done_rx,
+                    dest_path: final_path.clone(),
+                    dest_key,
+                },
+            );
         }
 
-        let result = run_streaming_download(
+        let _cleanup_guard = ActiveDownloadGuard {
+            active: Arc::clone(&self.active),
+            download_id: download_id.clone(),
+            cancel: Arc::clone(&cancel_flag),
+            done_tx,
+        };
+
+        run_streaming_download(
             &self.client,
             &app,
             &download_id,
@@ -176,12 +260,18 @@ impl HfManager {
             token.as_deref(),
             expected_sha256.as_deref(),
             &cancel_flag,
+            cancel_rx,
         )
-        .await;
-
-        self.active.lock().await.remove(&download_id);
-        result
+        .await
     }
+}
+
+fn emit_hf_error(app: &AppHandle, progress: &mut HfDownloadProgress, msg: String) -> String {
+    progress.status = "error".to_string();
+    progress.speed_bytes_per_sec = 0.0;
+    progress.error = Some(msg.clone());
+    let _ = app.emit(EVENT_HF_PROGRESS, &*progress);
+    msg
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -197,11 +287,14 @@ async fn run_streaming_download(
     token: Option<&str>,
     expected_sha256: Option<&str>,
     cancel_flag: &Arc<AtomicBool>,
+    mut cancel_rx: watch::Receiver<bool>,
 ) -> Result<HfDownloadProgress, String> {
     let url = build_hf_download_url(repo_id, file_path);
 
     let existing_bytes = tokio::fs::metadata(part_path)
         .await
+        .ok()
+        .filter(|m| m.is_file())
         .map(|m| m.len())
         .unwrap_or(0);
 
@@ -227,10 +320,33 @@ async fn run_streaming_download(
         req = req.header(RANGE, format!("bytes={existing_bytes}-"));
     }
 
-    let response = req
-        .send()
-        .await
-        .map_err(|e| format!("error de red al conectar con Hugging Face: {e}"))?;
+    let response = match crate::platform::race_cancel(
+        &mut cancel_rx,
+        tokio::time::timeout(HF_IDLE_TIMEOUT, req.send()),
+    )
+    .await
+    {
+        None => {
+            progress.status = "cancelled".to_string();
+            let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+            return Ok(progress);
+        }
+        Some(Ok(Ok(r))) => r,
+        Some(Ok(Err(e))) => {
+            return Err(emit_hf_error(
+                app,
+                &mut progress,
+                format!("error de red al conectar con Hugging Face: {e}"),
+            ));
+        }
+        Some(Err(_)) => {
+            return Err(emit_hf_error(
+                app,
+                &mut progress,
+                "tiempo de espera agotado conectando con Hugging Face".to_string(),
+            ));
+        }
+    };
 
     let status = response.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
@@ -350,7 +466,10 @@ async fn run_streaming_download(
             }
         }
 
-        let mut file = create_buffered_writer(part_path, resumed).await?;
+        let mut file = match create_buffered_writer(part_path, resumed).await {
+            Ok(f) => f,
+            Err(e) => return Err(emit_hf_error(app, &mut progress, e)),
+        };
 
         downloaded = start_offset;
         let mut last_emit = Instant::now();
@@ -362,7 +481,7 @@ async fn run_streaming_download(
         progress.percent = compute_percent(downloaded, total_bytes);
         let _ = app.emit(EVENT_HF_PROGRESS, &progress);
 
-        while let Some(chunk_res) = stream.next().await {
+        loop {
             if cancel_flag.load(Ordering::SeqCst) {
                 let _ = file.flush().await;
                 progress.status = "cancelled".to_string();
@@ -373,23 +492,59 @@ async fn run_streaming_download(
                 return Ok(progress);
             }
 
+            let next_item = match crate::platform::race_cancel(
+                &mut cancel_rx,
+                tokio::time::timeout(HF_IDLE_TIMEOUT, stream.next()),
+            )
+            .await
+            {
+                None => {
+                    let _ = file.flush().await;
+                    progress.status = "cancelled".to_string();
+                    progress.downloaded_bytes = downloaded;
+                    progress.percent = compute_percent(downloaded, total_bytes);
+                    progress.speed_bytes_per_sec = 0.0;
+                    let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                    return Ok(progress);
+                }
+                Some(item) => item,
+            };
+
+            let chunk_res = match next_item {
+                Ok(Some(res)) => res,
+                Ok(None) => break,
+                Err(_) => {
+                    let _ = file.flush().await;
+                    return Err(emit_hf_error(
+                        app,
+                        &mut progress,
+                        "descarga estancada (sin datos durante 60 s)".to_string(),
+                    ));
+                }
+            };
+
             let chunk = match chunk_res {
                 Ok(c) => c,
                 Err(e) => {
                     let _ = file.flush().await;
-                    let msg = format!("conexión interrumpida durante la descarga: {e}");
-                    progress.status = "error".to_string();
                     progress.downloaded_bytes = downloaded;
-                    progress.error = Some(msg.clone());
-                    let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-                    return Err(msg);
+                    return Err(emit_hf_error(
+                        app,
+                        &mut progress,
+                        format!("conexión interrumpida durante la descarga: {e}"),
+                    ));
                 }
             };
 
-            file.write_all(&chunk)
-                .await
-                .map_err(|e| format!("error al escribir en disco: {e}"))?;
-            downloaded += chunk.len() as u64;
+            if let Err(e) = file.write_all(&chunk).await {
+                progress.downloaded_bytes = downloaded;
+                return Err(emit_hf_error(
+                    app,
+                    &mut progress,
+                    format!("error al escribir en disco: {e}"),
+                ));
+            }
+            downloaded = downloaded.saturating_add(chunk.len() as u64);
 
             if last_emit.elapsed() >= Duration::from_millis(200) {
                 let elapsed = started_at.elapsed().as_secs_f64().max(0.001);
@@ -403,9 +558,14 @@ async fn run_streaming_download(
             }
         }
 
-        file.flush()
-            .await
-            .map_err(|e| format!("error al volcar datos a disco: {e}"))?;
+        if let Err(e) = file.flush().await {
+            progress.downloaded_bytes = downloaded;
+            return Err(emit_hf_error(
+                app,
+                &mut progress,
+                format!("error al volcar datos a disco: {e}"),
+            ));
+        }
         drop(file);
     }
 
@@ -477,7 +637,9 @@ async fn run_streaming_download(
         }
     }
 
-    replace_file_atomic(part_path, final_path)?;
+    if let Err(e) = replace_file_atomic(part_path, final_path) {
+        return Err(emit_hf_error(app, &mut progress, e));
+    }
 
     let elapsed = started_at.elapsed().as_secs_f64().max(0.001);
     let session_bytes = downloaded.saturating_sub(start_offset) as f64;
@@ -670,55 +832,25 @@ pub async fn list_basalt_files(
     Ok(basalt_files)
 }
 
-fn replace_file_atomic(src: &Path, dst: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-        };
-        let src_w: Vec<u16> = src
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let dst_w: Vec<u16> = dst
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        // SAFETY: ambos buffers UTF-16 terminan en cero y MoveFileExW reemplaza sin borrar antes el destino.
-        let ok = unsafe {
-            MoveFileExW(
-                src_w.as_ptr(),
-                dst_w.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
-        if ok == 0 {
-            return Err(format!(
-                "no se pudo finalizar '{}' (comprueba si el modelo está en uso)",
-                dst.display()
-            ));
-        }
-        Ok(())
-    }
-
-    #[cfg(not(windows))]
-    {
-        std::fs::rename(src, dst)
-            .map_err(|e| format!("no se pudo finalizar '{}': {e}", dst.display()))
-    }
-}
-
 /// Normaliza un `owner/repo` o URL `https://huggingface.co/owner/repo` validando caracteres seguros.
 pub fn normalize_repo_id(input: &str) -> Result<String, String> {
     let mut trimmed = input.trim().trim_end_matches('/');
-    if let Some(rest) = trimmed
-        .strip_prefix("https://huggingface.co/")
-        .or_else(|| trimmed.strip_prefix("http://huggingface.co/"))
-    {
-        trimmed = rest;
+    for prefix in [
+        "https://huggingface.co/",
+        "http://huggingface.co/",
+        "https://www.huggingface.co/",
+        "http://www.huggingface.co/",
+    ] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            trimmed = rest;
+            break;
+        }
+    }
+    if let Some((before_q, _)) = trimmed.split_once('?') {
+        trimmed = before_q;
+    }
+    if let Some((before_h, _)) = trimmed.split_once('#') {
+        trimmed = before_h;
     }
     let parts: Vec<&str> = trimmed.split('/').collect();
     if parts.len() < 2 {
@@ -787,7 +919,7 @@ fn parse_total_size(headers: &reqwest::header::HeaderMap, start_offset: u64) -> 
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u64>().ok())
-        .map(|len| len + start_offset)
+        .map(|len| len.saturating_add(start_offset))
 }
 
 #[cfg(test)]

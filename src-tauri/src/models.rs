@@ -140,6 +140,8 @@ pub struct LogEntry {
     pub stream: LogStream,
     pub level: LogLevel,
     pub message: String,
+    #[serde(default)]
+    pub launch_id: Option<u64>,
 }
 
 /// Snapshot instantáneo del estado del servidor Basalt.

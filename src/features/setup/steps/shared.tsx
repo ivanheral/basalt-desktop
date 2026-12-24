@@ -1,4 +1,5 @@
 import { AlertTriangle, Check, CheckCircle2, Copy, Terminal, XCircle } from "lucide-react";
+import { useI18n } from "@/i18n/useI18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 
 export interface WizardFormState {
@@ -20,6 +21,7 @@ export function StatusIcon({ status }: { status: string }) {
 }
 
 export function CommandChip({ command, onCopied }: { command: string; onCopied: () => void }) {
+  const { t } = useI18n();
   const { copied, copy } = useCopyFeedback();
   return (
     <div className="flex items-center gap-2 rounded-md bg-background px-2.5 py-1.5 ring-1 ring-border/70">
@@ -35,10 +37,10 @@ export function CommandChip({ command, onCopied }: { command: string; onCopied: 
           });
         }}
         className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-        aria-label="Copiar comando"
+        aria-label={t.wizardUi.copyCmd}
       >
         {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
-        {copied ? "Copiado" : "Copiar"}
+        {copied ? t.wizardUi.copiedCmd : t.wizardUi.copyCmd}
       </button>
     </div>
   );

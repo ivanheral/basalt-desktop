@@ -23,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 import { useI18n } from "@/i18n/useI18n";
+import { readStorage, writeStorage } from "@/lib/storage";
 import { openExternalUrl, pickFile } from "@/lib/tauri";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { modKeyLabel } from "@/lib/utils";
@@ -36,11 +37,7 @@ interface AppShellProps {
 const SIDEBAR_STORAGE_KEY = "basalt-desktop-sidebar-collapsed";
 
 function readSidebarCollapsed(): boolean {
-  try {
-    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readStorage(SIDEBAR_STORAGE_KEY) === "1";
 }
 
 /** Shell principal con barra lateral colapsable, lista de perfiles y barra superior minimalista. */
@@ -77,11 +74,7 @@ export function AppShell({ children }: AppShellProps) {
   const toggleSidebar = () => {
     setCollapsed((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // Ignorar errores de localStorage en modo restringido.
-      }
+      writeStorage(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
       return next;
     });
   };
@@ -284,7 +277,7 @@ export function AppShell({ children }: AppShellProps) {
                     <ConfirmButton
                       size="icon"
                       variant="ghost"
-                      className="h-6 w-6 shrink-0 text-muted-foreground/70 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
+                      className="h-6 w-6 shrink-0 text-muted-foreground/70 opacity-60 transition-opacity hover:text-destructive sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100"
                       aria-label={`${t.extra.profilesDeleteAria} ${profile.name}`}
                       title={t.extra.profilesDeleteAria}
                       confirmLabel={t.extra.profileConfirmDelete}

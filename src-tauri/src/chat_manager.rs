@@ -9,12 +9,15 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 
 use crate::platform::{format_host_port, normalize_connect_host, APP_USER_AGENT};
 
 pub const EVENT_CHAT: &str = "basalt://chat-event";
 const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TOOL_CALLS: usize = 64;
+const CHAT_SEND_TIMEOUT: Duration = Duration::from_secs(300);
+const CHAT_CHUNK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Llamada a herramienta emitida por el modelo (formato OpenAI `tool_calls`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -91,6 +94,8 @@ pub struct ChatMetrics {
     pub estimated_tokens: u64,
     pub from_server_timings: bool,
     pub finish_reason: Option<String>,
+    #[serde(default)]
+    pub tool_calls: Vec<ChatToolCall>,
 }
 
 /// Evento incremental emitido por streaming hacia la interfaz.
@@ -116,6 +121,7 @@ pub struct SseParsedChunk {
     pub reasoning_delta: Option<String>,
     pub tool_call_deltas: Vec<ChatToolCallDelta>,
     pub finish_reason: Option<String>,
+    pub error_message: Option<String>,
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
@@ -125,11 +131,39 @@ pub struct SseParsedChunk {
     pub predicted_per_second: Option<f64>,
 }
 
+struct ActiveChatEntry {
+    flag: Arc<AtomicBool>,
+    cancel_tx: watch::Sender<bool>,
+}
+
+struct ActiveChatGuard {
+    active: Arc<Mutex<HashMap<String, ActiveChatEntry>>>,
+    request_id: String,
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for ActiveChatGuard {
+    fn drop(&mut self) {
+        self.flag.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.active.try_lock() {
+            guard.remove(&self.request_id);
+        } else {
+            let active = Arc::clone(&self.active);
+            let id = self.request_id.clone();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    active.lock().await.remove(&id);
+                });
+            }
+        }
+    }
+}
+
 /// Gestor compartido de peticiones de chat en streaming con cancelación inmediata.
 #[derive(Clone)]
 pub struct ChatManager {
     client: Client,
-    active: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    active: Arc<Mutex<HashMap<String, ActiveChatEntry>>>,
 }
 
 impl Default for ChatManager {
@@ -153,8 +187,9 @@ impl ChatManager {
 
     pub async fn cancel(&self, request_id: &str) -> bool {
         let guard = self.active.lock().await;
-        if let Some(flag) = guard.get(request_id) {
-            flag.store(true, Ordering::SeqCst);
+        if let Some(entry) = guard.get(request_id) {
+            entry.flag.store(true, Ordering::SeqCst);
+            let _ = entry.cancel_tx.send(true);
             true
         } else {
             false
@@ -175,17 +210,36 @@ impl ChatManager {
         }
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
+        let (cancel_tx, cancel_rx) = watch::channel(false);
         {
             let mut guard = self.active.lock().await;
             if guard.contains_key(&request_id) {
                 return Err("ya existe una petición activa con ese identificador".to_string());
             }
-            guard.insert(request_id.clone(), Arc::clone(&cancel_flag));
+            guard.insert(
+                request_id.clone(),
+                ActiveChatEntry {
+                    flag: Arc::clone(&cancel_flag),
+                    cancel_tx,
+                },
+            );
         }
 
-        let result = run_chat_stream(&self.client, &app, &request_id, &req, &cancel_flag).await;
-        self.active.lock().await.remove(&request_id);
-        result
+        let _cleanup_guard = ActiveChatGuard {
+            active: Arc::clone(&self.active),
+            request_id: request_id.clone(),
+            flag: Arc::clone(&cancel_flag),
+        };
+
+        run_chat_stream(
+            &self.client,
+            &app,
+            &request_id,
+            &req,
+            &cancel_flag,
+            cancel_rx,
+        )
+        .await
     }
 }
 
@@ -304,6 +358,7 @@ async fn run_chat_stream(
     request_id: &str,
     req: &ChatStreamRequest,
     cancel_flag: &AtomicBool,
+    mut cancel_rx: watch::Receiver<bool>,
 ) -> Result<ChatMetrics, String> {
     let url = build_chat_url(&req.host, req.port);
     let body = build_request_body(req);
@@ -336,11 +391,45 @@ async fn run_chat_stream(
         http_req = http_req.header(AUTHORIZATION, format!("Bearer {key}"));
     }
 
-    let response = match http_req.send().await {
-        Ok(r) => r,
-        Err(e) => {
+    let response = match crate::platform::race_cancel(
+        &mut cancel_rx,
+        tokio::time::timeout(CHAT_SEND_TIMEOUT, http_req.send()),
+    )
+    .await
+    {
+        None => {
+            finalize_metrics(&mut metrics, started_at, None);
+            emit_event(
+                app,
+                request_id,
+                "cancelled",
+                None,
+                None,
+                Vec::new(),
+                &metrics,
+                None,
+            );
+            return Ok(metrics);
+        }
+        Some(Ok(Ok(r))) => r,
+        Some(Ok(Err(e))) => {
             metrics.total_ms = started_at.elapsed().as_secs_f64() * 1000.0;
             let msg = format!("No se pudo conectar con Basalt ({url}): {e}");
+            emit_event(
+                app,
+                request_id,
+                "error",
+                None,
+                None,
+                Vec::new(),
+                &metrics,
+                Some(msg.clone()),
+            );
+            return Err(msg);
+        }
+        Some(Err(_)) => {
+            metrics.total_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+            let msg = format!("Tiempo de espera agotado esperando respuesta de Basalt ({url})");
             emit_event(
                 app,
                 request_id,
@@ -384,10 +473,12 @@ async fn run_chat_stream(
     let mut byte_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut stream = response.bytes_stream();
     let mut server_saw_done = false;
+    let mut accumulated_tools: Vec<ChatToolCall> = Vec::new();
 
-    while let Some(chunk_res) = stream.next().await {
+    loop {
         if cancel_flag.load(Ordering::SeqCst) {
             finalize_metrics(&mut metrics, started_at, first_token_at);
+            metrics.tool_calls = accumulated_tools;
             emit_event(
                 app,
                 request_id,
@@ -400,6 +491,50 @@ async fn run_chat_stream(
             );
             return Ok(metrics);
         }
+
+        let next_item = match crate::platform::race_cancel(
+            &mut cancel_rx,
+            tokio::time::timeout(CHAT_CHUNK_TIMEOUT, stream.next()),
+        )
+        .await
+        {
+            None => {
+                finalize_metrics(&mut metrics, started_at, first_token_at);
+                metrics.tool_calls = accumulated_tools;
+                emit_event(
+                    app,
+                    request_id,
+                    "cancelled",
+                    None,
+                    None,
+                    Vec::new(),
+                    &metrics,
+                    None,
+                );
+                return Ok(metrics);
+            }
+            Some(item) => item,
+        };
+
+        let chunk_res = match next_item {
+            Ok(Some(res)) => res,
+            Ok(None) => break,
+            Err(_) => {
+                finalize_metrics(&mut metrics, started_at, first_token_at);
+                let msg = "Conexión SSE estancada (sin datos durante 120 s)".to_string();
+                emit_event(
+                    app,
+                    request_id,
+                    "error",
+                    None,
+                    None,
+                    Vec::new(),
+                    &metrics,
+                    Some(msg.clone()),
+                );
+                return Err(msg);
+            }
+        };
 
         let chunk = match chunk_res {
             Ok(c) => c,
@@ -442,6 +577,20 @@ async fn run_chat_stream(
             let line = String::from_utf8_lossy(&line_bytes);
             let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
             if let Some(parsed) = parse_sse_line(trimmed) {
+                if let Some(err_msg) = parsed.error_message {
+                    finalize_metrics(&mut metrics, started_at, first_token_at);
+                    emit_event(
+                        app,
+                        request_id,
+                        "error",
+                        None,
+                        None,
+                        Vec::new(),
+                        &metrics,
+                        Some(err_msg.clone()),
+                    );
+                    return Err(err_msg);
+                }
                 if parsed.is_done {
                     server_saw_done = true;
                     break;
@@ -466,6 +615,7 @@ async fn run_chat_stream(
                     metrics.estimated_tokens = metrics.estimated_tokens.saturating_add(1);
                 }
 
+                merge_tool_call_deltas(&mut accumulated_tools, &parsed.tool_call_deltas);
                 apply_parsed_stats(&mut metrics, &parsed);
                 update_derived_rates(&mut metrics, started_at, first_token_at);
 
@@ -498,6 +648,7 @@ async fn run_chat_stream(
         let line = String::from_utf8_lossy(&byte_buf);
         if let Some(parsed) = parse_sse_line(line.trim()) {
             if !parsed.is_done {
+                merge_tool_call_deltas(&mut accumulated_tools, &parsed.tool_call_deltas);
                 apply_parsed_stats(&mut metrics, &parsed);
                 if parsed
                     .content_delta
@@ -529,6 +680,7 @@ async fn run_chat_stream(
     }
 
     finalize_metrics(&mut metrics, started_at, first_token_at);
+    metrics.tool_calls = accumulated_tools;
     emit_event(
         app,
         request_id,
@@ -540,6 +692,31 @@ async fn run_chat_stream(
         None,
     );
     Ok(metrics)
+}
+
+fn merge_tool_call_deltas(target: &mut Vec<ChatToolCall>, deltas: &[ChatToolCallDelta]) {
+    for d in deltas {
+        if d.index >= MAX_TOOL_CALLS {
+            continue;
+        }
+        while target.len() <= d.index {
+            target.push(ChatToolCall {
+                id: format!("call_{}", target.len() + 1),
+                name: String::new(),
+                arguments: String::new(),
+            });
+        }
+        let slot = &mut target[d.index];
+        if let Some(ref id) = d.id {
+            slot.id = id.clone();
+        }
+        if let Some(ref name) = d.name {
+            slot.name.push_str(name);
+        }
+        if let Some(ref args) = d.arguments_delta {
+            slot.arguments.push_str(args);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -672,6 +849,19 @@ pub fn parse_sse_line(line: &str) -> Option<SseParsedChunk> {
     let val: Value = serde_json::from_str(payload).ok()?;
     let mut chunk = SseParsedChunk::default();
 
+    if let Some(err_val) = val.get("error") {
+        let msg = err_val
+            .get("message")
+            .or(Some(err_val))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| err_val.to_string());
+        if !msg.trim().is_empty() {
+            chunk.error_message = Some(msg);
+            return Some(chunk);
+        }
+    }
+
     if let Some(choice) = val
         .get("choices")
         .and_then(Value::as_array)
@@ -694,8 +884,11 @@ pub fn parse_sse_line(line: &str) -> Option<SseParsedChunk> {
                     let index = tc
                         .get("index")
                         .and_then(Value::as_u64)
-                        .map(|n| n as usize)
+                        .and_then(|n| usize::try_from(n).ok())
                         .unwrap_or(pos);
+                    if index >= MAX_TOOL_CALLS {
+                        continue;
+                    }
                     let id = tc
                         .get("id")
                         .and_then(Value::as_str)

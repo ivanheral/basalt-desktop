@@ -19,7 +19,10 @@ use crate::platform::{
 };
 use crate::process_manager::{read_normalized_lock, ProcessManager};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 pub const EVENT_UPDATE_PROGRESS: &str = "basalt://update-progress";
+static UPDATE_ACTIVE: AtomicBool = AtomicBool::new(false);
 const RELEASES_LATEST_URL: &str = "https://api.github.com/repos/jesdga95/basalt/releases/latest";
 const DESKTOP_RELEASES_LATEST_URL: &str =
     "https://api.github.com/repos/ivanheral/basalt-desktop/releases/latest";
@@ -118,7 +121,7 @@ pub async fn check_basalt_update(executable: &str) -> Result<BasaltUpdateInfo, S
             (None, None)
         };
 
-    let client = build_http_client(Some(Duration::from_secs(300)));
+    let client = build_http_client(Some(Duration::from_secs(15)));
     let release = fetch_latest_release(&client).await?;
     let latest_version = normalize_version_str(&release.tag_name);
     let selected_asset = select_release_asset(
@@ -169,6 +172,20 @@ pub async fn update_basalt_engine(
     pm: &ProcessManager,
     req: UpdateBasaltRequest,
 ) -> Result<BasaltUpdateProgress, String> {
+    if UPDATE_ACTIVE
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("ya hay una actualización de Basalt en curso".to_string());
+    }
+    struct ResetUpdate;
+    impl Drop for ResetUpdate {
+        fn drop(&mut self) {
+            UPDATE_ACTIVE.store(false, Ordering::SeqCst);
+        }
+    }
+    let _update_guard = ResetUpdate;
+
     let exec_trimmed = req.current_executable.trim();
     if exec_trimmed.is_empty() {
         return Err("debes seleccionar primero el ejecutable basalt".to_string());
@@ -221,7 +238,12 @@ pub async fn update_basalt_engine(
     let temp_dir = std::env::temp_dir().join(format!("basalt-update-{}", Uuid::new_v4().simple()));
     fs::create_dir_all(&temp_dir)
         .map_err(|e| format!("no se pudo crear directorio temporal: {e}"))?;
-    let archive_path = temp_dir.join(&asset.name);
+    let mut comps = Path::new(&asset.name).components();
+    let safe_asset_name = match (comps.next(), comps.next()) {
+        (Some(Component::Normal(name)), None) => name.to_os_string(),
+        _ => return Err("nombre de archivo de la release inválido".to_string()),
+    };
+    let archive_path = temp_dir.join(safe_asset_name);
     let extract_dir = temp_dir.join("extracted");
 
     let update_result = run_update_pipeline(
@@ -321,15 +343,20 @@ async fn run_update_pipeline(
         let _ = pm.stop_all(app).await?;
         tokio::time::sleep(Duration::from_millis(600)).await;
     } else {
-        // Cierra también procesos `basalt` externos que puedan bloquear el ejecutable en Windows.
-        let root_lower = install_root.to_string_lossy().to_lowercase();
+        // Cierra solo procesos `basalt` cuya línea de comandos coincida exactamente con esta raíz
+        // (evita matar instalaciones ajenas o procesos cuyo command_line no sea legible).
+        let root_norm = install_root
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase();
         let blocking_pids: Vec<u32> = tokio::task::spawn_blocking(move || {
             crate::process_manager::list_basalt_processes(None)
                 .into_iter()
                 .filter(|p| {
                     p.command_line
                         .as_deref()
-                        .is_none_or(|c| c.to_lowercase().contains(&root_lower))
+                        .is_some_and(|c| cmdline_matches_install_root(c, &root_norm))
                 })
                 .map(|p| p.pid)
                 .collect()
@@ -374,7 +401,22 @@ async fn run_update_pipeline(
     let prev_uv_lock = read_normalized_lock(install_root);
     if let Err(err) = install_from_staged(&staged_root, install_root) {
         if had_backup {
-            let _ = copy_dir_recursive(&backup_bin_dir, &current_bin_dir, false);
+            let failed_dir = install_root.join(format!(".basalt-failed-{safe_tag}"));
+            let moved_old = if current_bin_dir.exists() {
+                if failed_dir.exists() {
+                    let _ = fs::remove_dir_all(&failed_dir);
+                }
+                fs::rename(&current_bin_dir, &failed_dir).is_ok()
+            } else {
+                true
+            };
+            if moved_old {
+                if let Err(rb_err) = copy_dir_recursive(&backup_bin_dir, &current_bin_dir, false) {
+                    let _ = fs::rename(&failed_dir, &current_bin_dir);
+                    return Err(format!("{err} (y falló el rollback de bin/: {rb_err})"));
+                }
+                let _ = fs::remove_dir_all(&failed_dir);
+            }
         }
         return Err(err);
     }
@@ -412,6 +454,7 @@ async fn run_update_pipeline(
     };
     let (new_version, new_raw) = detect_local_basalt_version(&new_exe_path).await;
     if had_backup && new_version.is_none() && new_raw.is_none() {
+        let _ = fs::remove_dir_all(&current_bin_dir);
         let _ = copy_dir_recursive(&backup_bin_dir, &current_bin_dir, false);
         return Err(
             "el nuevo binario no respondió a --version; se restauró la versión anterior"
@@ -469,6 +512,27 @@ async fn fetch_latest_release(client: &Client) -> Result<GithubRelease, String> 
     fetch_release_from(client, RELEASES_LATEST_URL).await
 }
 
+fn cmdline_matches_install_root(cmdline: &str, root_norm_lower: &str) -> bool {
+    if root_norm_lower.is_empty() {
+        return false;
+    }
+    let hay = cmdline.replace('/', "\\").to_lowercase();
+    let mut start = 0;
+    while let Some(pos) = hay[start..].find(root_norm_lower) {
+        let abs = start + pos;
+        let before_ok =
+            abs == 0 || matches!(hay.as_bytes()[abs - 1], b' ' | b'\t' | b'"' | b'\'' | b'=');
+        let end = abs + root_norm_lower.len();
+        let after_ok =
+            end == hay.len() || matches!(hay.as_bytes()[end], b'\\' | b' ' | b'\t' | b'"' | b'\'');
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + root_norm_lower.len();
+    }
+    false
+}
+
 async fn fetch_release_from(client: &Client, url: &str) -> Result<GithubRelease, String> {
     let resp = client
         .get(url)
@@ -479,6 +543,19 @@ async fn fetch_release_from(client: &Client, url: &str) -> Result<GithubRelease,
         .map_err(|e| format!("no se pudo consultar GitHub Releases: {e}"))?;
 
     if !resp.status().is_success() {
+        let rate_limited = (resp.status() == reqwest::StatusCode::FORBIDDEN
+            || resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS)
+            && resp
+                .headers()
+                .get("x-ratelimit-remaining")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.trim() == "0");
+        if rate_limited {
+            return Err(
+                "límite de peticiones anónimas de GitHub API alcanzado; inténtalo de nuevo en unos minutos."
+                    .to_string(),
+            );
+        }
         return Err(format!(
             "GitHub API respondió HTTP {} al comprobar actualizaciones",
             resp.status()
@@ -656,6 +733,68 @@ fn prune_old_backups(install_root: &Path, keep_dir: &Path) {
     }
 }
 
+fn validate_archive_listing(entries_text: &str) -> Result<(), String> {
+    for raw_line in entries_text.lines() {
+        let entry = raw_line.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let normalized = entry.replace('\\', "/");
+        if normalized.starts_with('/')
+            || normalized.contains(':')
+            || normalized.split('/').any(|seg| seg == "..")
+        {
+            return Err(format!(
+                "el paquete contiene una ruta no segura y se canceló la extracción: '{entry}'"
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn validate_tar_entries(archive_path: &Path, gzipped: bool) -> Result<(), String> {
+    let flag = if gzipped { "-tzf" } else { "-tf" };
+    let mut list_cmd = Command::new("tar");
+    list_cmd
+        .args([flag, &archive_path.to_string_lossy()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    apply_no_window(&mut list_cmd);
+    let list_out = tokio::time::timeout(EXTRACT_TIMEOUT, list_cmd.output())
+        .await
+        .map_err(|_| "la inspección del paquete tardó demasiado".to_string())?
+        .map_err(|e| format!("error al inspeccionar paquete con tar: {e}"))?;
+    if !list_out.status.success() {
+        return Err(format!(
+            "tar no pudo listar el paquete: {}",
+            String::from_utf8_lossy(&list_out.stderr).trim()
+        ));
+    }
+    validate_archive_listing(&String::from_utf8_lossy(&list_out.stdout))?;
+
+    let v_flag = if gzipped { "-tvzf" } else { "-tvf" };
+    let mut v_cmd = Command::new("tar");
+    v_cmd
+        .args([v_flag, &archive_path.to_string_lossy()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    apply_no_window(&mut v_cmd);
+    if let Ok(Ok(v_out)) = tokio::time::timeout(EXTRACT_TIMEOUT, v_cmd.output()).await {
+        if v_out.status.success() {
+            for line in String::from_utf8_lossy(&v_out.stdout).lines() {
+                if line.starts_with('l') || line.starts_with('h') {
+                    return Err(
+                        "el paquete contiene enlaces simbólicos o duros no permitidos".to_string(),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), String> {
     let lower = archive_path
         .file_name()
@@ -664,6 +803,7 @@ async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), 
         .to_lowercase();
 
     if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        validate_tar_entries(archive_path, true).await?;
         let mut cmd = Command::new("tar");
         cmd.args([
             "-xzf",
@@ -672,7 +812,8 @@ async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), 
             &extract_dir.to_string_lossy(),
         ])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
         apply_no_window(&mut cmd);
         let output = tokio::time::timeout(EXTRACT_TIMEOUT, cmd.output())
             .await
@@ -688,22 +829,25 @@ async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), 
     }
 
     if lower.ends_with(".zip") {
-        // Intenta primero `tar` (bsdtar nativo en Windows 10/11); si falla, usa Expand-Archive.
-        let mut tar_cmd = Command::new("tar");
-        tar_cmd
-            .args([
-                "-xf",
-                &archive_path.to_string_lossy(),
-                "-C",
-                &extract_dir.to_string_lossy(),
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        apply_no_window(&mut tar_cmd);
+        // Valida primero entradas para bloquear zip-slip y symlinks antes de extraer.
+        if validate_tar_entries(archive_path, false).await.is_ok() {
+            let mut tar_cmd = Command::new("tar");
+            tar_cmd
+                .args([
+                    "-xf",
+                    &archive_path.to_string_lossy(),
+                    "-C",
+                    &extract_dir.to_string_lossy(),
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            apply_no_window(&mut tar_cmd);
 
-        if let Ok(Ok(output)) = tokio::time::timeout(EXTRACT_TIMEOUT, tar_cmd.output()).await {
-            if output.status.success() {
-                return Ok(());
+            if let Ok(Ok(output)) = tokio::time::timeout(EXTRACT_TIMEOUT, tar_cmd.output()).await {
+                if output.status.success() {
+                    return Ok(());
+                }
             }
         }
 
@@ -711,12 +855,14 @@ async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), 
         {
             let arc = archive_path.to_string_lossy().replace('\'', "''");
             let dst = extract_dir.to_string_lossy().replace('\'', "''");
-            let ps_script =
-                format!("Expand-Archive -LiteralPath '{arc}' -DestinationPath '{dst}' -Force");
+            let ps_script = format!(
+                "Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::OpenRead('{arc}'); try {{ foreach ($e in $z.Entries) {{ $n = $e.FullName -replace '\\\\','/'; if ($n.StartsWith('/') -or $n.Contains(':') -or ($n -split '/' -contains '..')) {{ throw \"unsafe zip entry: $n\" }} }} }} finally {{ $z.Dispose() }}; Expand-Archive -LiteralPath '{arc}' -DestinationPath '{dst}' -Force"
+            );
             let mut ps = Command::new("powershell.exe");
             ps.args(["-NoProfile", "-Command", &ps_script])
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
             apply_no_window(&mut ps);
             let output = tokio::time::timeout(EXTRACT_TIMEOUT, ps.output())
                 .await
@@ -733,6 +879,23 @@ async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), 
 
         #[cfg(not(windows))]
         {
+            let mut list_zip = Command::new("unzip");
+            list_zip
+                .args(["-Z1", &archive_path.to_string_lossy()])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            let list_out = tokio::time::timeout(EXTRACT_TIMEOUT, list_zip.output())
+                .await
+                .map_err(|_| "la inspección del .zip tardó demasiado".to_string())?
+                .map_err(|_| {
+                    "no se pudo extraer el archivo .zip (instala unzip o usa .tar.gz)".to_string()
+                })?;
+            if !list_out.status.success() {
+                return Err("no se pudo listar el contenido del archivo .zip".to_string());
+            }
+            validate_archive_listing(&String::from_utf8_lossy(&list_out.stdout))?;
+
             let mut unzip = Command::new("unzip");
             unzip
                 .args([
@@ -743,7 +906,8 @@ async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), 
                     &extract_dir.to_string_lossy(),
                 ])
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
             match tokio::time::timeout(EXTRACT_TIMEOUT, unzip.output()).await {
                 Ok(Ok(output)) if output.status.success() => return Ok(()),
                 Ok(Ok(output)) => {
@@ -963,9 +1127,32 @@ pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
+fn parse_semver_full(raw: &str) -> Option<(u64, u64, u64, Option<String>)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let without_build = trimmed.split('+').next()?;
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) => (c, Some(p.to_string())),
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    Some((major, minor, patch, pre))
+}
+
 pub fn is_newer_version(current: &str, latest: &str) -> bool {
-    match (parse_semver(current), parse_semver(latest)) {
-        (Some(cur), Some(lat)) => lat > cur,
+    match (parse_semver_full(current), parse_semver_full(latest)) {
+        (Some((c1, c2, c3, c_pre)), Some((l1, l2, l3, l_pre))) => {
+            if (l1, l2, l3) != (c1, c2, c3) {
+                return (l1, l2, l3) > (c1, c2, c3);
+            }
+            match (c_pre, l_pre) {
+                (Some(_), None) => true,
+                (Some(cp), Some(lp)) => lp > cp,
+                _ => false,
+            }
+        }
         _ => false,
     }
 }

@@ -1,9 +1,9 @@
 import type { StateCreator } from "zustand";
 import { api, isTauriRuntime } from "@/lib/tauri";
-import { splitCliArgs, validateBasaltConfig } from "@/schemas/basaltConfig";
+import { quoteCliArg, splitCliArgs, validateBasaltConfig } from "@/schemas/basaltConfig";
 import {
+  configSnapshotKey,
   getErrorMessage,
-  prettyJson,
   type BasaltStore,
   type ProfileSlice,
 } from "./storeTypes";
@@ -32,7 +32,7 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
 
     applyProfile: (profile) => {
       const validation = validateBasaltConfig(profile.config);
-      const extraRaw = profile.extraArgs.join(" ");
+      const extraRaw = profile.extraArgs.map(quoteCliArg).join(" ");
       const prevSettings = get().settings;
       const nextExecutable =
         profile.executable && profile.executable.trim()
@@ -45,16 +45,17 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
       const cacheKey = nextExecutable.toLowerCase();
       const cachedFlags = get().flagsByExecutable[cacheKey];
       const running = get().serverSnapshot.pid !== null;
+      const nextKey = configSnapshotKey(profile.config, extraRaw);
+      const runningKey = get().runningConfigKey;
       set({
         config: profile.config,
-        jsonText: prettyJson(profile.config),
-        jsonError: null,
         validationIssues: validation.ok ? [] : validation.issues,
         extraArgsRaw: extraRaw,
         extraArgsError: splitCliArgs(extraRaw).error,
         selectedModelIndex: 0,
+        savedConfigKey: nextKey,
         configDirty: false,
-        needsRestart: running,
+        needsRestart: running && runningKey !== null && nextKey !== runningKey,
         preferredModel: "",
         // Limpia flags cacheados del binario anterior para no ocultar incompatibilidades al cambiar de perfil.
         supportedFlags: cachedFlags ?? [],
@@ -66,15 +67,23 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
           activeProfileId: profile.id,
         },
       });
-      if (isTauriRuntime() && nextExecutable && !cachedFlags) {
-        void get().fetchSupportedFlags(true);
+      if (isTauriRuntime()) {
+        const nextSettings = get().settings;
+        void api.saveSettings(nextSettings).catch(() => {});
+        if (nextExecutable && !cachedFlags) {
+          void get().fetchSupportedFlags(true);
+        }
       }
     },
 
     createProfile: async (name, description = "", favorite = false) => {
       const { config, extraArgsRaw, settings, notify } = get();
       const { args, error } = splitCliArgs(extraArgsRaw);
-      if (error) return notify("error", error);
+      if (error) {
+        notify("error", error);
+        return false;
+      }
+      let ok = false;
       await runAction("Error al crear perfil", async () => {
         const saved = await api.saveProfile({
           id: "",
@@ -90,16 +99,17 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         });
         await get().loadProfiles();
         await get().persistSettings({ activeProfileId: saved.id });
-        set({ configDirty: false });
+        get().markConfigSaved();
         notify("success", `Perfil '${saved.name}' creado.`);
+        ok = true;
       });
+      return ok;
     },
 
     saveCurrentToActiveProfile: async () => {
-      const { profiles, settings, config, extraArgsRaw, jsonError, validationIssues, notify } =
-        get();
-      if (jsonError || validationIssues.length > 0) {
-        return notify("error", "Corrige los errores del JSON antes de guardar en el perfil.");
+      const { profiles, settings, config, extraArgsRaw, validationIssues, notify } = get();
+      if (validationIssues.length > 0) {
+        return notify("error", "Corrige los errores de configuración antes de guardar en el perfil.");
       }
       const active = profiles.find((p) => p.id === settings.activeProfileId);
       if (!active) return notify("warn", "Selecciona o crea un perfil primero.");
@@ -115,7 +125,7 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
           updatedAtMs: Date.now(),
         });
         await get().loadProfiles();
-        set({ configDirty: false });
+        get().markConfigSaved();
         notify("success", `Cambios guardados en '${active.name}'.`);
       });
     },
@@ -140,7 +150,11 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         await api.deleteProfile(id);
         const { settings } = get();
         if (settings.activeProfileId === id) {
-          set({ settings: { ...settings, activeProfileId: null } });
+          const nextSettings = { ...settings, activeProfileId: null };
+          set({ settings: nextSettings });
+          if (isTauriRuntime()) {
+            void api.saveSettings(nextSettings).catch(() => {});
+          }
         }
         await get().loadProfiles();
         get().notify("info", "Perfil eliminado.");

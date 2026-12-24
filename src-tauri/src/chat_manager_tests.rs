@@ -120,3 +120,58 @@ fn parse_sse_line_extracts_tool_calls_deltas() {
     );
     assert_eq!(args.finish_reason.as_deref(), Some("tool_calls"));
 }
+
+#[test]
+fn merge_tool_call_deltas_accumulates_split_arguments() {
+    let mut acc = Vec::new();
+    merge_tool_call_deltas(
+        &mut acc,
+        &[ChatToolCallDelta {
+            index: 0,
+            id: Some("call_9".into()),
+            name: Some("write_file".into()),
+            arguments_delta: Some("{\"path\":".into()),
+        }],
+    );
+    merge_tool_call_deltas(
+        &mut acc,
+        &[ChatToolCallDelta {
+            index: 0,
+            id: None,
+            name: None,
+            arguments_delta: Some("\"a.txt\"}".into()),
+        }],
+    );
+    assert_eq!(acc.len(), 1);
+    assert_eq!(acc[0].id, "call_9");
+    assert_eq!(acc[0].name, "write_file");
+    assert_eq!(acc[0].arguments, "{\"path\":\"a.txt\"}");
+}
+
+#[test]
+fn sse_caps_tool_call_index_and_surfaces_mid_stream_error() {
+    let huge_idx = parse_sse_line(
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":99999999,"id":"c1","function":{"name":"x","arguments":"{}"}}]}}]}"#,
+    )
+    .expect("chunk");
+    assert!(huge_idx.tool_call_deltas.is_empty());
+
+    let mut acc = Vec::new();
+    merge_tool_call_deltas(
+        &mut acc,
+        &[ChatToolCallDelta {
+            index: 10_000,
+            id: Some("bad".into()),
+            name: Some("boom".into()),
+            arguments_delta: None,
+        }],
+    );
+    assert!(acc.is_empty());
+
+    let err_chunk =
+        parse_sse_line(r#"data: {"error":{"message":"context length exceeded"}}"#).expect("err");
+    assert_eq!(
+        err_chunk.error_message.as_deref(),
+        Some("context length exceeded")
+    );
+}

@@ -5,7 +5,6 @@ import {
   Copy,
   FileJson,
   FolderOpen,
-  Loader2,
   Play,
   RefreshCw,
   ShieldCheck,
@@ -23,7 +22,8 @@ import {
 import { PathField } from "@/components/ui/path-field";
 import { Select } from "@/components/ui/select";
 import { useI18n } from "@/i18n/useI18n";
-import { resolveActiveServer } from "@/lib/status";
+import { collectModelOptions, resolveActiveServer } from "@/lib/status";
+import { readStorage, writeStorage } from "@/lib/storage";
 import { api, isTauriRuntime, pickDirectory, revealPathInFolder } from "@/lib/tauri";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { extractCliApiKey } from "@/schemas/basaltConfig";
@@ -45,8 +45,15 @@ const WORKDIRS_STORAGE_KEY = "basalt-desktop-agent-workdirs";
 
 function readWorkdirs(): Record<string, string> {
   try {
-    const raw = window.localStorage.getItem(WORKDIRS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    const raw = readStorage(WORKDIRS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string") clean[k] = v;
+    }
+    return clean;
   } catch {
     return {};
   }
@@ -78,11 +85,7 @@ export function AgentsView() {
   const setDefaultWorkdir = (dir: string) => {
     setWorkdirs((prev) => {
       const next = { ...prev, __default__: dir };
-      try {
-        window.localStorage.setItem(WORKDIRS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignorar errores de almacenamiento.
-      }
+      writeStorage(WORKDIRS_STORAGE_KEY, JSON.stringify(next));
       return next;
     });
   };
@@ -97,15 +100,7 @@ export function AgentsView() {
   } = resolveActiveServer(config, snapshot, health);
 
   const modelOptions = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          defaultModel,
-          ...config.models
-            .map((m) => (m.alias || m.model.split(/[\\/]/).pop() || "").trim())
-            .filter(Boolean),
-        ]),
-      ),
+    () => collectModelOptions(defaultModel, config.models),
     [config.models, defaultModel],
   );
   const activeModel =
@@ -155,11 +150,7 @@ export function AgentsView() {
       if (chosenDir) {
         setWorkdirs((prev) => {
           const next = { ...prev, [agent.id]: chosenDir };
-          try {
-            window.localStorage.setItem(WORKDIRS_STORAGE_KEY, JSON.stringify(next));
-          } catch {
-            // Ignorar errores de almacenamiento.
-          }
+          writeStorage(WORKDIRS_STORAGE_KEY, JSON.stringify(next));
           return next;
         });
       }
@@ -287,28 +278,6 @@ export function AgentsView() {
         </div>
       </div>
 
-      {!serverOnline && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/[0.08] px-4 py-2.5 text-xs">
-          <span className="text-foreground/90">
-            {t.extra.agentsOfflineWarn}{" "}
-            <span className="font-mono text-muted-foreground">:{targetPort}</span>
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busyAction !== null}
-            onClick={() => void startServer()}
-          >
-            {busyAction === "start" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Play className="h-3 w-3 fill-current" />
-            )}
-            {t.extra.chatLaunchBtn}
-          </Button>
-        </div>
-      )}
-
       {pendingOfflineAgent && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs">
           <span className="text-foreground">
@@ -318,10 +287,12 @@ export function AgentsView() {
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
               size="sm"
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || launchingId !== null}
               onClick={() => {
                 const target = pendingOfflineAgent;
-                void startServer().then(() => executeLaunch(target));
+                void startServer().then((ok) => {
+                  if (ok) void executeLaunch(target);
+                });
               }}
             >
               <Play className="h-3 w-3 fill-current" />
@@ -330,6 +301,7 @@ export function AgentsView() {
             <Button
               size="sm"
               variant="secondary"
+              disabled={launchingId !== null}
               onClick={() => void executeLaunch(pendingOfflineAgent)}
             >
               {t.extra.agentsLaunchAnyway}

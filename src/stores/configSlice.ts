@@ -3,14 +3,12 @@ import { modelAliasFromPath } from "@/lib/status";
 import {
   DEFAULT_BASALT_CONFIG,
   splitCliArgs,
-  stripJsonLineComments,
   validateBasaltConfig,
 } from "@/schemas/basaltConfig";
 import type { BasaltConfigV2, BasaltModelConfig } from "@/types/config";
 import {
   cleanRecord,
-  getErrorMessage,
-  prettyJson,
+  configSnapshotKey,
   type BasaltStore,
   type ConfigSlice,
 } from "./storeTypes";
@@ -34,14 +32,16 @@ function patchConfigSection(
   return next;
 }
 
+const INITIAL_CONFIG_KEY = configSnapshotKey(DEFAULT_BASALT_CONFIG, "");
+
 export const createConfigSlice: StateCreator<BasaltStore, [], [], ConfigSlice> = (set, get) => ({
   config: DEFAULT_BASALT_CONFIG,
   selectedModelIndex: 0,
-  jsonText: prettyJson(DEFAULT_BASALT_CONFIG),
-  jsonError: null,
   validationIssues: [],
   extraArgsRaw: "",
   extraArgsError: null,
+  savedConfigKey: INITIAL_CONFIG_KEY,
+  runningConfigKey: null,
   configDirty: false,
   needsRestart: false,
 
@@ -49,68 +49,40 @@ export const createConfigSlice: StateCreator<BasaltStore, [], [], ConfigSlice> =
 
   updateConfig: (next) => {
     const validation = validateBasaltConfig(next);
-    const running = get().serverSnapshot.pid !== null;
+    const { savedConfigKey, runningConfigKey, extraArgsRaw, serverSnapshot } = get();
+    const currentKey = configSnapshotKey(next, extraArgsRaw);
+    const dirty = currentKey !== savedConfigKey;
+    const needsRestart =
+      serverSnapshot.pid !== null && runningConfigKey !== null && currentKey !== runningConfigKey;
     set({
       config: next,
-      jsonText: prettyJson(next),
-      jsonError: null,
       validationIssues: validation.ok ? [] : validation.issues,
-      configDirty: true,
-      needsRestart: running ? true : get().needsRestart,
+      configDirty: dirty,
+      needsRestart,
     });
   },
 
-  updateFromJsonText: (text) => {
-    set({ jsonText: text });
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(stripJsonLineComments(text));
-    } catch (err) {
-      set({
-        jsonError: `Error de sintaxis JSON: ${getErrorMessage(err)}`,
-        validationIssues: [],
-      });
-      return;
-    }
-
-    const validation = validateBasaltConfig(parsed);
-    if (!validation.ok) {
-      set({ jsonError: null, validationIssues: validation.issues });
-      return;
-    }
-
-    const running = get().serverSnapshot.pid !== null;
+  markConfigSaved: () => {
+    const { config, extraArgsRaw } = get();
     set({
-      config: validation.data,
-      jsonError: null,
-      validationIssues: [],
-      configDirty: true,
-      needsRestart: running ? true : get().needsRestart,
-      selectedModelIndex: Math.min(
-        get().selectedModelIndex,
-        Math.max(0, validation.data.models.length - 1),
-      ),
+      savedConfigKey: configSnapshotKey(config, extraArgsRaw),
+      configDirty: false,
     });
   },
 
-  formatJsonText: () => {
-    const { jsonText, notify } = get();
-    try {
-      const parsed = JSON.parse(stripJsonLineComments(jsonText));
-      set({ jsonText: JSON.stringify(parsed, null, 2), jsonError: null });
-      notify("success", "JSON formateado.");
-    } catch (err) {
-      notify("error", `No se pudo formatear: ${getErrorMessage(err)}`);
-    }
-  },
-
-  setExtraArgsRaw: (raw) =>
+  setExtraArgsRaw: (raw) => {
+    const { savedConfigKey, runningConfigKey, config, serverSnapshot } = get();
+    const currentKey = configSnapshotKey(config, raw);
+    const dirty = currentKey !== savedConfigKey;
+    const needsRestart =
+      serverSnapshot.pid !== null && runningConfigKey !== null && currentKey !== runningConfigKey;
     set({
       extraArgsRaw: raw,
       extraArgsError: splitCliArgs(raw).error,
-      configDirty: true,
-      needsRestart: get().serverSnapshot.pid !== null ? true : get().needsRestart,
-    }),
+      configDirty: dirty,
+      needsRestart,
+    });
+  },
 
   setModelField: (index, key, value) => {
     const { config, updateConfig } = get();
@@ -173,6 +145,12 @@ export const createConfigSlice: StateCreator<BasaltStore, [], [], ConfigSlice> =
     const trimmed = key.trim();
     if (!trimmed) return;
     const { config, updateConfig, setEngineField, setServerField, setModelField } = get();
+    if (scope === "root" && (trimmed === "version" || trimmed === "models" || trimmed === "engine" || trimmed === "server")) {
+      return;
+    }
+    if (scope === "model" && trimmed === "model" && typeof value !== "string") {
+      return;
+    }
     if (scope === "engine") return setEngineField(trimmed, value);
     if (scope === "server") return setServerField(trimmed, value);
     if (scope === "model") return setModelField(modelIndex, trimmed, value);

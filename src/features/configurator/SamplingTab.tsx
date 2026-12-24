@@ -1,3 +1,4 @@
+import { useI18n } from "@/i18n/useI18n";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import {
   NumberField,
@@ -19,16 +20,16 @@ interface SamplingFieldDef {
 }
 
 const DEFAULT_SAMPLING_FIELDS: SamplingFieldDef[] = [
-  { scope: "engine", key: "temperature", label: "Temperature", placeholder: "modelo", min: 0, step: 0.05, integer: false },
-  { scope: "server", key: "thinking-temperature", label: "Thinking temp", placeholder: "modelo", min: 0, step: 0.05, integer: false },
-  { scope: "engine", key: "top-p", label: "Top-P", placeholder: "modelo", min: 0, max: 1, step: 0.01, integer: false },
-  { scope: "engine", key: "top-k", label: "Top-K", placeholder: "modelo", min: 0 },
-  { scope: "engine", key: "min-p", label: "Min-P", placeholder: "modelo", min: 0, max: 1, step: 0.01, integer: false },
+  { scope: "engine", key: "temperature", label: "Temperature", placeholder: "auto", min: 0, step: 0.05, integer: false },
+  { scope: "server", key: "thinking-temperature", label: "Thinking temp", placeholder: "auto", min: 0, step: 0.05, integer: false },
+  { scope: "engine", key: "top-p", label: "Top-P", placeholder: "auto", min: 0, max: 1, step: 0.01, integer: false },
+  { scope: "engine", key: "top-k", label: "Top-K", placeholder: "auto", min: 0 },
+  { scope: "engine", key: "min-p", label: "Min-P", placeholder: "auto", min: 0, max: 1, step: 0.01, integer: false },
   { scope: "engine", key: "presence-penalty", label: "Presence", placeholder: "0", step: 0.05, integer: false },
   { scope: "engine", key: "frequency-penalty", label: "Frequency", placeholder: "0", step: 0.05, integer: false },
   { scope: "engine", key: "repetition-penalty", label: "Repetition", placeholder: "1", step: 0.05, integer: false },
   { scope: "engine", key: "penalty-last-n", label: "Penalty last N", placeholder: "64", min: 0 },
-  { scope: "engine", key: "seed", label: "Seed", placeholder: "aleatoria" },
+  { scope: "engine", key: "seed", label: "Seed", placeholder: "random" },
 ];
 
 const OPTIONAL_SAMPLERS: Array<readonly [string, string]> = [
@@ -45,6 +46,8 @@ const OPTIONAL_SAMPLERS: Array<readonly [string, string]> = [
 ];
 
 export function SamplingTab() {
+  const { t } = useI18n();
+  const c = t.configTabs;
   const engine = useBasaltStore((s) => s.config.engine ?? {});
   const server = useBasaltStore((s) => s.config.server ?? {});
   const setEngineField = useBasaltStore((s) => s.setEngineField);
@@ -54,14 +57,14 @@ export function SamplingTab() {
     <div className="space-y-6">
       <div className="space-y-4">
         <SectionTitle
-          title="Razonamiento y thinking"
-          description="Valores por defecto cuando la petición no especifica esfuerzo ni presupuesto."
+          title={c.sampReasonTitle}
+          description={c.sampReasonDesc}
         />
 
         <div className="grid gap-x-5 gap-y-4 md:grid-cols-3">
           <SelectField
             id="eng-reasoning-effort"
-            label="Esfuerzo"
+            label={c.sampEffort}
             keyName="reasoning-effort"
             value={engine["reasoning-effort"]}
             options={["none", "low", "medium", "high", "xhigh", "max"].map((v) => ({ value: v, label: v }))}
@@ -69,9 +72,9 @@ export function SamplingTab() {
           />
           <NumberField
             id="eng-reasoning-budget"
-            label="Presupuesto"
+            label={c.sampBudget}
             keyName="reasoning-budget-tokens"
-            hint="0 = sin límite explícito."
+            hint={c.sampBudgetHint}
             value={engine["reasoning-budget-tokens"]}
             min={0}
             placeholder="0"
@@ -79,20 +82,20 @@ export function SamplingTab() {
           />
           <SelectField
             id="eng-reasoning-wrap"
-            label="Cierre al agotar"
+            label={c.sampWrapUp}
             keyName="reasoning-wrap-up"
             value={engine["reasoning-wrap-up"]}
             options={[
-              { value: "model", label: "model (frase del modelo)" },
-              { value: "bare", label: "bare (solo marcador)" },
+              { value: "model", label: "model" },
+              { value: "bare", label: "bare" },
             ]}
             onChange={(v) => setEngineField("reasoning-wrap-up", v)}
           />
           <NumberField
             id="eng-thinking-loop"
-            label="Corte por bucle"
+            label={c.sampLoop}
             keyName="thinking-loop-tokens"
-            hint="Detiene tras N repeticiones (0 = off)."
+            hint={c.sampLoopHint}
             value={engine["thinking-loop-tokens"]}
             min={0}
             placeholder="256"
@@ -100,9 +103,9 @@ export function SamplingTab() {
           />
           <NumberField
             id="eng-thinking-codeblocks"
-            label="Máx. bloques código"
+            label={c.sampCodeblocks}
             keyName="thinking-max-codeblocks"
-            hint="0 = off (ej. 6 a 8)."
+            hint={c.sampCodeblocksHint}
             value={engine["thinking-max-codeblocks"]}
             min={0}
             placeholder="0"
@@ -110,15 +113,16 @@ export function SamplingTab() {
           />
           <TextField
             id="eng-answer-room"
-            label="Reserva respuesta"
+            label={c.sampAnswerRoom}
             keyName="answer-room"
-            hint='"auto" o tokens reservados.'
+            hint={c.sampAnswerRoomHint}
             value={engine["answer-room"]}
             placeholder="auto"
             mono
             onChange={(v) => {
               if (v === undefined) return setEngineField("answer-room", undefined);
-              setEngineField("answer-room", /^\d+$/.test(v) ? parseInt(v, 10) : v);
+              const trimmed = v.trim();
+              setEngineField("answer-room", /^\d+$/.test(trimmed) ? parseInt(trimmed, 10) : trimmed);
             }}
           />
         </div>
@@ -126,23 +130,23 @@ export function SamplingTab() {
         <div className="grid gap-x-5 gap-y-3 md:grid-cols-2 md:items-center">
           <SelectField
             id="eng-script-filter"
-            label="Filtro de alfabeto"
+            label={c.sampScriptFilter}
             keyName="script-filter"
-            hint="Evita fugas CJK/Cirílico no presentes en el prompt."
+            hint={c.sampScriptFilterHint}
             value={engine["script-filter"]}
             options={[
               { value: "off", label: "off" },
-              { value: "auto", label: "auto (penalización adaptativa)" },
-              { value: "ban-cjk", label: "ban-cjk (bloqueo estricto)" },
+              { value: "auto", label: "auto" },
+              { value: "ban-cjk", label: "ban-cjk" },
               { value: "ban-latin", label: "ban-latin" },
             ]}
             onChange={(v) => setEngineField("script-filter", v)}
           />
           <SwitchField
             id="srv-force-call"
-            label="Forzar tool call al reabrir"
+            label={c.sampForceCall}
             keyName="force-call-on-reopen"
-            hint="Cuando hay herramientas disponibles."
+            hint={c.sampForceCallHint}
             checked={server["force-call-on-reopen"] === true}
             onChange={(v) => setServerField("force-call-on-reopen", v)}
           />
@@ -151,8 +155,8 @@ export function SamplingTab() {
 
       <div className="space-y-4">
         <SectionTitle
-          title="Muestreo por defecto"
-          description="Se aplica si la petición no incluye estos campos (vacío = valor del .basalt)."
+          title={c.sampDefaultTitle}
+          description={c.sampDefaultDesc}
         />
 
         <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2 md:grid-cols-4">
@@ -178,8 +182,8 @@ export function SamplingTab() {
 
       <div className="space-y-4">
         <SectionTitle
-          title="Samplers opcionales"
-          description="Requieren more-samplers: on. Se guardan en server."
+          title={c.sampOptionalTitle}
+          description={c.sampOptionalDesc}
         />
 
         <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2 md:grid-cols-5">

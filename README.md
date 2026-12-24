@@ -78,7 +78,7 @@ Its minimalist interface is designed exclusively around the **official Basalt lo
 
 ## Screenshots
 
-> Captured directly from the `v0.6.0` production frontend build (`vite preview`, English UI at `1440×900`) using the official Basalt logo palette (`#0E1114` / `#222A31` / `#2C353E` / `#F2662B` / `#FFC566`). Views that inspect local binaries, Hugging Face APIs, or saved profiles populate automatically inside the Tauri desktop runtime.
+> Captured directly from the `v0.6.1` production frontend build (`vite preview`, English UI at `1440×900`) using the official Basalt logo palette (`#0E1114` / `#222A31` / `#2C353E` / `#F2662B` / `#FFC566`). Views that inspect local binaries, Hugging Face APIs, or saved profiles populate automatically inside the Tauri desktop runtime.
 
 | Configurator (Form-only, Tooltips & Save As) | 6-Step Cross-Platform Setup Wizard |
 | --- | --- |
@@ -105,7 +105,7 @@ Opens automatically on first launch (`!setupCompleted`) across **Windows, Linux,
 1. **Welcome:** language selector, detected OS/architecture, CPU thread count, and runtime mode.
 2. **Paths & Workspace:** choose the base workspace directory (creates `models/` and `configs/` safely without overwriting existing files), inspect live free disk space, pick `.basalt` models folder, `basalt` binary, Python `.venv`, and optional `basalt-probe`.
 3. **GPU & Hardware Detector:** real `nvidia-smi` inspection (GPU model, VRAM, driver, compute capability, **Blackwell `sm_100`/`sm_120`** compatibility, plus Apple Silicon / Metal info on macOS), system RAM (`vm_stat` on macOS), free disk space, and automatic profile recommendation.
-4. **Python & CUDA 13 Check:** verifies Python 3.10+ (skipping Windows Store stubs), NVIDIA driver CUDA level, `cublas64_13.dll` / `libcublas.so.13`, and `nvcc`; displays copyable OS-specific install commands, download links, and one-click `basalt doctor`. *(Never installs privileged software silently.)*
+4. **Python & CUDA 13 Check:** verifies Python 3.10+ (skipping Windows Store stubs), NVIDIA driver CUDA level, `cublas64_13.dll` / `libcublas.so.13`, and `nvcc`; displays copyable OS-specific install commands, download links, opt-in **Install** buttons with live output (when `winget`, `brew`, or Linux `pip` is available, always requiring explicit confirmation), and one-click `basalt doctor`. *(Never installs privileged software silently.)*
 5. **Preferences & Starter Profile:** recommended starter preset, default host/port (warns on `0.0.0.0` without `--api-key`), minimize-to-tray toggle, and preview of detected coding agents.
 6. **Summary:** saves `installRoot` and `setupCompleted: true`, with a shortcut straight to **Models**.
 
@@ -124,7 +124,7 @@ Streamlined, full-width form experience with **Save**, inline **Save as…** (ne
 - **Native image drag & drop (`dragDropEnabled: false`):** drags directly from Windows Explorer, macOS Finder, Linux file managers, or a browser onto the chat area with a dashed drop overlay and extension fallback (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.avif`). A global `window` drag/drop guard prevents stray drops outside the chat from navigating the WebView to `file:///`.
 - **Agent mode (local tool calling):** exposes `get_system_status`, `list_files`, `read_file`, `search_text`, `write_file`, and `run_command`. Read/search tools run automatically; **`write_file` and `run_command` always require explicit user approval (`Allow` / `Deny`)** and show exact target paths and execution results. Supports inline rendering & download of valid ```` ```svg ```` blocks (since Basalt does not expose `/v1/images`).
 - **CORS-free Rust SSE streaming:** routes `/v1/chat/completions` through `reqwest` (`rustls-tls`), attaches `--api-key`, supports instant cancellation, measures high-resolution `std::time::Instant` timings, renders collapsible `reasoning_content` blocks, and shows the compact telemetry strip (**Decode `tok/s`**, **Prefill `tok/s`**, **TTFT**, **Tokens + cache hits**).
-- **Resilient persistence:** conversations persist in background (`basalt-desktop-chat-v2`) without storing base64 images; oversized tool outputs/arguments/reasoning are truncated on save (kept full in memory) with progressive quota recovery if `localStorage` fills up.
+- **Session privacy & param persistence:** chat messages live strictly in memory (always starting empty on restart), while chat parameters persist in `basalt-desktop-chat-params-v1` (legacy `basalt-desktop-chat-v2` / `v1` keys are automatically cleaned up).
 
 ### 4. Models Manager & Universal Hugging Face Downloader (`Models`)
 - **Local models manager:** lists both complete `.basalt` packs and incomplete downloads (`.part` / `.tmp`) with filter pills (`All`, `Complete`, `Incomplete`), one-click **Use** in Configurator, folder reveal, and confirmed permanent disk deletion.
@@ -194,7 +194,7 @@ Native installers are published automatically to GitHub Releases on every `v*.*.
 
 | Operating System | Formats | Notes |
 | --- | --- | --- |
-| **Windows (x64)** | `.msi` & `.exe` (NSIS) | NSIS uses `installMode: "both"` (choose current user / all users, install directory, and language selector across all 7 languages) |
+| **Windows (x64)** | `.msi` & `.exe` (NSIS) | NSIS uses `installMode: "both"` (choose current user / all users, install directory, and language selector across all 7 languages) and prompts interactively on uninstall whether to also delete configurations/profiles and `.basalt`/`.part`/`.tmp` model files (defaulting to **No** for both). |
 | **Linux (x64)** | `.AppImage` & `.deb` | Declares WebKitGTK 4.1 & AppIndicator3 dependencies. On Wayland + NVIDIA, launch with `WEBKIT_DISABLE_DMABUF_RENDERER=1` if you see a blank or flickering window |
 | **macOS (arm64)** | `.dmg` | macOS 11.0+ (remote Basalt / CUDA client mode; not code-signed/notarized yet — if Gatekeeper blocks first open, run `xattr -cr "/Applications/Basalt Desktop.app"`) |
 

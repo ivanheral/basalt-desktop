@@ -57,8 +57,8 @@ export const DEFAULT_SERVER_SNAPSHOT: ServerSnapshot = {
   lazyReady: false,
 };
 
-export function prettyJson(config: BasaltConfigV2): string {
-  return JSON.stringify(config, null, 2);
+export function configSnapshotKey(config: BasaltConfigV2, extraArgsRaw: string): string {
+  return JSON.stringify({ config, extraArgsRaw });
 }
 
 export function cleanRecord(obj: Record<string, unknown>): Record<string, unknown> {
@@ -90,18 +90,17 @@ export function buildStartOptions(state: BasaltStore, args: string[]) {
 export interface ConfigSlice {
   config: BasaltConfigV2;
   selectedModelIndex: number;
-  jsonText: string;
-  jsonError: string | null;
   validationIssues: ConfigValidationIssue[];
   extraArgsRaw: string;
   extraArgsError: string | null;
+  savedConfigKey: string;
+  runningConfigKey: string | null;
   configDirty: boolean;
   needsRestart: boolean;
 
   setSelectedModelIndex: (index: number) => void;
   updateConfig: (next: BasaltConfigV2) => void;
-  updateFromJsonText: (text: string) => void;
-  formatJsonText: () => void;
+  markConfigSaved: () => void;
   setExtraArgsRaw: (raw: string) => void;
   setModelField: (index: number, key: string, value: unknown) => void;
   addModel: (modelPath?: string) => void;
@@ -127,7 +126,7 @@ export interface ProfileSlice {
 
   loadProfiles: () => Promise<void>;
   applyProfile: (profile: ProfileRecord) => void;
-  createProfile: (name: string, description?: string, favorite?: boolean) => Promise<void>;
+  createProfile: (name: string, description?: string, favorite?: boolean) => Promise<boolean>;
   saveCurrentToActiveProfile: () => Promise<void>;
   duplicateProfile: (sourceId: string, newName?: string) => Promise<void>;
   renameProfile: (id: string, newName: string) => Promise<void>;
@@ -198,7 +197,6 @@ export interface ServerSlice {
   flagsByExecutable: Record<string, string[]>;
   hfDownloads: Record<string, HfDownloadProgress>;
   busyAction: string | null;
-  toast: ToastMessage | null;
   toasts: ToastMessage[];
   settingsOpen: boolean;
   commandPaletteOpen: boolean;
@@ -214,6 +212,7 @@ export interface ServerSlice {
   appendLogs: (entries: LogEntry[]) => void;
   setServerSnapshot: (snapshot: ServerSnapshot) => void;
   upsertHfDownload: (progress: HfDownloadProgress) => void;
+  removeHfDownloadByPath: (filePath: string) => void;
 
   bootstrap: () => Promise<void>;
   updateSettingsLocal: (patch: Partial<AppSettings>) => void;
@@ -224,13 +223,13 @@ export interface ServerSlice {
   openConfigFile: (path: string) => Promise<void>;
   saveConfigFile: (path: string) => Promise<void>;
 
-  startServer: () => Promise<void>;
+  startServer: () => Promise<boolean>;
   stopServer: () => Promise<void>;
-  stopAllModels: () => Promise<void>;
+  stopAllModels: () => Promise<boolean>;
   refreshLoadedModels: () => Promise<void>;
   unloadLoadedModel: (modelId: string) => Promise<void>;
   stopBasaltProcess: (pid: number) => Promise<void>;
-  restartServer: () => Promise<void>;
+  restartServer: () => Promise<boolean>;
   pollHealth: () => Promise<void>;
   clearLogs: () => Promise<void>;
   exportLogs: (path: string, contentOverride?: string) => Promise<void>;

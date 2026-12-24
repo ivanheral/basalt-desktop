@@ -75,6 +75,7 @@ export const createWizardSlice: StateCreator<BasaltStore, [], [], WizardSlice> =
 
     get().setServerField("host", options.host.trim() || "127.0.0.1");
     get().setServerField("port", options.port || 8080);
+    get().markConfigSaved();
 
     const nextSettings: AppSettings = {
       ...prev,
@@ -89,12 +90,6 @@ export const createWizardSlice: StateCreator<BasaltStore, [], [], WizardSlice> =
       activeProfileId: profile?.id ?? prev.activeProfileId,
     };
 
-    set({
-      settings: nextSettings,
-      wizardOpen: false,
-      ...(options.navigateTo ? { activeSection: options.navigateTo } : {}),
-    });
-
     if (isTauriRuntime()) {
       try {
         await api.saveSettings(nextSettings);
@@ -105,6 +100,12 @@ export const createWizardSlice: StateCreator<BasaltStore, [], [], WizardSlice> =
         return;
       }
     }
+
+    set({
+      settings: nextSettings,
+      wizardOpen: false,
+      ...(options.navigateTo ? { activeSection: options.navigateTo } : {}),
+    });
 
     get().notify("success", "Basalt Desktop configurado y listo para usar.");
   },
