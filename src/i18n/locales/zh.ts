@@ -8,7 +8,7 @@ const zh: TranslationDict = {
     agents: "智能体",
     profiles: "配置文件",
     diagnostics: "环境与诊断",
-    monitor: "监控与环境",
+    monitor: "监控",
   },
   status: {
     stopped: "已停止",
@@ -389,6 +389,7 @@ const zh: TranslationDict = {
     oomTitle: "当前上下文所需显存不足",
     oomLowerBtn: "降低上下文至",
     oomDisableVisionBtn: "关闭视觉并重试",
+    oomDisableSpecBtn: "禁用草稿模型 (--spec 0) 并重试",
     modelsMissingWarn: "此路径看起来是示例模板或未在已检测模型中找到。",
     cmdPalettePlaceholder: "跳转到页面、配置或操作…",
     cmdPaletteEmpty: "无匹配项。",

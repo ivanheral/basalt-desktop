@@ -4,6 +4,21 @@ Todos los cambios notables de **Basalt Desktop** se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.6.1] - 2026-12-24
+
+### Añadido
+
+- **Recuperación OOM para drafting especulativo (`--spec 0`):** el banner de falta de VRAM en **Monitor** detecta si el drafter está activo (CLI `--spec`, `models[0].spec`, `engine.spec` o `verify-window=N` en logs) y añade el botón **«Desactivar drafter (`--spec 0`) y reintentar»**, que fija `models[0].spec = 0`, limpia `engine.spec` y retira `--spec` de CLI antes de reiniciar.
+
+### Cambiado
+
+- **Sección renombrada a `Monitor`:** actualizado `nav.monitor` en los 7 idiomas (`es`/`en`/`de`/`pt`: `Monitor`, `fr`: `Moniteur`, `ja`: `モニター`, `zh`: `监控`), tests y `README.md`.
+- **Chat siempre vacío al iniciar:** las sesiones y mensajes pasan a vivir solo en memoria (al abrir o recargar la app siempre empieza vacío, igual que el gráfico `tok/s`). Solo se persisten los parámetros del chat (`basalt-desktop-chat-params-v1`) y se migran/limpian las claves heredadas (`basalt-desktop-chat-v2`/`v1`).
+
+### Corregido
+
+- **Caja de texto del Chat:** alineación vertical exacta con los botones `h-8 w-8` (`block min-h-[32px] min-w-0 py-1.5 leading-5`), auto-ajuste progresivo de altura entre `32px` y `160px` (`overflow-y` dinámico sin scrollbar innecesario), borde de foco `focus-within` en el contenedor y área de mensajes `min-h-[260px] max-h-[calc(100vh-14rem)]` para mantener el input visible en ventanas cortas.
+
 ## [0.6.0] - 2026-12-24
 
 ### Añadido

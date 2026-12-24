@@ -402,6 +402,7 @@ export interface TranslationDict {
     oomTitle: string;
     oomLowerBtn: string;
     oomDisableVisionBtn: string;
+    oomDisableSpecBtn: string;
     modelsMissingWarn: string;
     cmdPalettePlaceholder: string;
     cmdPaletteEmpty: string;
@@ -473,7 +474,7 @@ const es: TranslationDict = {
     agents: "Agentes",
     profiles: "Perfiles",
     diagnostics: "Entorno y Doctor",
-    monitor: "Monitor y Entorno",
+    monitor: "Monitor",
   },
   status: {
     stopped: "Detenido",
@@ -855,6 +856,7 @@ const es: TranslationDict = {
     oomTitle: "Sin VRAM suficiente para este contexto",
     oomLowerBtn: "Bajar contexto a",
     oomDisableVisionBtn: "Quitar visión y reintentar",
+    oomDisableSpecBtn: "Desactivar drafter (--spec 0) y reintentar",
     modelsMissingWarn: "Esta ruta parece una plantilla o no existe entre tus modelos detectados.",
     cmdPalettePlaceholder: "Ir a sección, perfil o acción…",
     cmdPaletteEmpty: "Sin coincidencias.",

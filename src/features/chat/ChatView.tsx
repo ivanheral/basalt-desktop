@@ -602,6 +602,7 @@ export function ChatView() {
   const [agentEnv, setAgentEnv] = useState<AgentEnvironmentInfo | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const dragCounterRef = useRef(0);
   const stickToBottomRef = useRef(true);
   const agentIterRef = useRef(0);
@@ -652,6 +653,17 @@ export function ChatView() {
     if (!stickToBottomRef.current || !scrollRef.current) return;
     scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [messages]);
+
+  // Ajusta la altura de la caja de texto entre 1 línea (32px, alineada con botones h-8) y 160px.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const maxHeight = 160;
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 32), maxHeight);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [input]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -1213,7 +1225,7 @@ export function ChatView() {
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex min-h-[400px] max-h-[64vh] flex-1 flex-col gap-5 overflow-y-auto rounded-xl border border-border/60 bg-background p-5"
+        className="flex min-h-[260px] max-h-[calc(100vh-14rem)] flex-1 flex-col gap-5 overflow-y-auto rounded-xl border border-border/60 bg-background p-5"
       >
         {messages.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-1.5 text-center">
@@ -1314,7 +1326,7 @@ export function ChatView() {
           e.preventDefault();
           void handleSend();
         }}
-        className="flex items-end gap-2 rounded-xl border border-border/80 bg-card px-2.5 py-2"
+        className="flex items-end gap-2 rounded-xl border border-border/80 bg-card px-2.5 py-2 transition-colors focus-within:border-ring/60 focus-within:ring-1 focus-within:ring-ring/30"
       >
         <input
           ref={fileInputRef}
@@ -1339,9 +1351,10 @@ export function ChatView() {
           <ImagePlus className="h-4 w-4" />
         </Button>
         <Textarea
+          ref={textareaRef}
           aria-label="Mensaje para el modelo"
           rows={1}
-          className="min-h-[36px] max-h-36 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-xs focus-visible:ring-0"
+          className="block min-h-[32px] max-h-40 min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent px-2 py-1.5 text-xs leading-5 focus-visible:ring-0"
           placeholder={activeModel}
           value={input}
           onChange={(e) => setInput(e.target.value)}

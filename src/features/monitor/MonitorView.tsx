@@ -19,6 +19,7 @@ import {
   extractStartupDiagnostics,
   extractUnknownArguments,
   extractVramOomContextError,
+  hasActiveDrafterSpec,
   stepDownContext,
 } from "@/lib/modelSwitch";
 import { SERVER_STATUS_META } from "@/lib/status";
@@ -62,6 +63,7 @@ export function MonitorView() {
   const removeFlagsAndRestart = useBasaltStore((s) => s.removeFlagsAndRestart);
   const lowerContextAndRestart = useBasaltStore((s) => s.lowerContextAndRestart);
   const config = useBasaltStore((s) => s.config);
+  const extraArgsRaw = useBasaltStore((s) => s.extraArgsRaw);
   const logs = useBasaltStore((s) => s.logs);
   const setActiveSection = useBasaltStore((s) => s.setActiveSection);
   const setSettingsOpen = useBasaltStore((s) => s.setSettingsOpen);
@@ -95,6 +97,10 @@ export function MonitorView() {
   const oomError = useMemo(() => extractVramOomContextError(logs), [logs]);
   const nextContextStep = oomError ? stepDownContext(oomError.context) : null;
   const hasVisionEnabled = Boolean(config.models[0]?.vision);
+  const hasSpecEnabled = useMemo(
+    () => hasActiveDrafterSpec(config, extraArgsRaw, logs),
+    [config, extraArgsRaw, logs],
+  );
 
   const handleRunUvSync = async (projectDir: string) => {
     setSyncingUv(true);
@@ -295,6 +301,16 @@ export function MonitorView() {
                 onClick={() => void lowerContextAndRestart(oomError.context, true)}
               >
                 {t.extra.oomDisableVisionBtn}
+              </Button>
+            )}
+            {hasSpecEnabled && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busyAction !== null}
+                onClick={() => void lowerContextAndRestart(oomError.context, false, true)}
+              >
+                {t.extra.oomDisableSpecBtn}
               </Button>
             )}
           </div>

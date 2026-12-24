@@ -88,9 +88,9 @@ Its minimalist interface is designed exclusively around the **official Basalt lo
 | --- | --- |
 | ![Basalt Desktop Chat](docs/screenshots/chat.png) | ![Basalt Desktop Settings](docs/screenshots/settings.png) |
 
-| Monitor & System (Area `tok/s` Chart & Live Log) | Environment & Doctor (`basalt doctor` & Auto-Tuning) |
+| Monitor (Area `tok/s` Chart & Live Log) | Environment & Doctor (`basalt doctor` & Auto-Tuning) |
 | --- | --- |
-| ![Basalt Desktop Monitor and System](docs/screenshots/monitor.png) | ![Basalt Desktop Environment and Doctor](docs/screenshots/diagnostics.png) |
+| ![Basalt Desktop Monitor](docs/screenshots/monitor.png) | ![Basalt Desktop Environment and Doctor](docs/screenshots/diagnostics.png) |
 
 | Models (Local `.basalt`/`.part` Manager & HF Search) |
 | :---: |
@@ -136,7 +136,7 @@ Streamlined, full-width form experience with **Save**, inline **Save as…** (ne
 - **Isolated JSON configs without touching global settings:** generates dedicated config files under `runtime/agents/<id>/` with **zero raw secrets on disk** (env-var references + `Command::env`). On Linux, `.sh` wrapper scripts (`0o700`) never embed `KEY`/`TOKEN` values; on macOS, `0o700` self-deleting scripts hand off cleanly to `Terminal.app`.
 - **Offline-aware launching & inspection:** inline warning with **Start & launch** vs. **Launch only**, **View JSON** preview, **Open folder**, per-agent remembered `workingDir`, and copyable masked command preview.
 
-### 6. Monitor & System, Actionable Diagnostics & System Tray
+### 6. Monitor, Actionable Diagnostics & System Tray
 - **Minimalist Live Throughput (`tok/s`) Area Chart:** strictly **in-memory** (resets cleanly on every app restart), renders **area-only** using the official Basalt ember gradient (`#C9461C` → `#F2662B` → `#FFC566`) and slate (`#8E9AA5`), stays **visible at zero** after clicking the 1-click trash button, supports per-model filtering, and exports **CSV/JSON**.
 - **Compact Live Telemetry:** single sleek card displaying `Driver`/`CUDA`, live generation state (`tok/s`), GPU rows (`%`, VRAM bar, `°C`, `W`, SM/Mem clocks, PCIe link, RX/TX, H2D, throttle), RAM, CPU, disk read, slots (`running/queued`), and uptime.
 - **Log-Only Live Console:** distraction-free terminal output with automatic scroll (pauses when scrolling up and resumes at bottom) — no filter toolbar clutter.
@@ -207,7 +207,7 @@ Every release includes `SHA256SUMS.txt` for artifact integrity verification.
 1. Launch **Basalt Desktop** and complete the **6-step Setup Wizard** (pick workspace directory, inspect GPU/VRAM, check Python & CUDA 13, choose a starter profile).
 2. If you do not have a `.basalt` pack yet, open **Models**, search a repository, and download it into your models folder.
 3. Adjust context length, KV cache, MoE offload, or custom flags in **Configurator** (hover or focus any `i` icon for tooltips), then use **Save** or **Save as…** to manage profiles right in the left sidebar.
-4. Click **Launch** — Basalt Desktop monitors `/health`, live throughput (`tok/s`), compact GPU telemetry, and logs under **Monitor & System**.
+4. Click **Launch** — Basalt Desktop monitors `/health`, live throughput (`tok/s`), compact GPU telemetry, and logs under **Monitor**.
 5. Once status hits **Ready**, chat with **Vision** (drag & drop images directly) or **Agent** mode in **Chat**, or launch coding CLIs from **Agents**.
 
 ---
@@ -221,7 +221,7 @@ flowchart LR
         Chat["Chat\nAgent · Vision · Drag & Drop"]
         Models["Models\nLocal + HF Downloader"]
         Agents["Agents"]
-        Monitor["Monitor & System\nArea Chart · Telemetry · Log"]
+        Monitor["Monitor\nArea Chart · Telemetry · Log"]
         Diag["Environment & Doctor"]
         Wizard["6-Step Setup Wizard"]
         I18n["i18n (7 locales, lazy)"]
@@ -348,7 +348,7 @@ npm run tauri build -- --bundles msi,nsis
 
 ## CI/CD & Releases
 
-- **`ci.yml`:** runs on every `push` to `main` and `pull_request` (Node 24 actions) — frontend lint, typecheck, Vitest (`31` tests), Vite production build (`~465 kB` main bundle), plus `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (`58` tests) on `ubuntu-latest`, `windows-latest`, and `macos-latest`.
+- **`ci.yml`:** runs on every `push` to `main` and `pull_request` (Node 24 actions) — frontend lint, typecheck, Vitest (`35` tests), Vite production build (`~464 kB` main bundle), plus `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (`58` tests) on `ubuntu-latest`, `windows-latest`, and `macos-latest`.
 - **`release.yml`:** on `v*.*.*` tags (or manual dispatch), creates a release, builds native installers via `tauri-apps/tauri-action@v0` across **Windows**, **Ubuntu 22.04**, and **macOS**, uploads **`SHA256SUMS.txt`**, and automatically publishes the release (`gh release edit "$TAG" --draft=false --latest`).
 
 ---
@@ -396,7 +396,7 @@ Routing SSE streams through Rust avoids CORS errors, attaches `--api-key` safely
 - **Perfiles en la barra lateral:** sin sección separada ni Favoritos; carga en 1 clic, importación JSON y borrado confirmado en disco.
 - **Chat agéntico y Vision:** solo **Agente** y **Parámetros** en la barra superior, **drag & drop nativo de imágenes** (`dragDropEnabled: false`), herramientas locales con confirmación obligatoria para `write_file` / `run_command`, renderizado inline de ```` ```svg ```` y persistencia segura en `localStorage`.
 - **Modelos:** descarga nativa en Rust con progreso **SHA-256 en vivo** (`%`, `MB/s`), protección frente a falsos `HTTP 416` y gestión/borrado de `.basalt` completos e incompletos (`.part`/`.tmp`).
-- **Monitor y Entorno:** gráfico `tok/s` solo de **área** y en memoria (visible vacío al limpiarlo), **Telemetría en vivo** compacta, **Consola de logs** sin filtros ni botones sobrantes, avisos accionables de arranque (`--vision`, arquitectura, `uv.lock`, puerto ocupado, OOM) y sub-pestaña *Entorno y Doctor*.
+- **Monitor:** gráfico `tok/s` solo de **área** y en memoria (visible vacío al limpiarlo), **Telemetría en vivo** compacta, **Consola de logs** sin filtros ni botones sobrantes, avisos accionables de arranque (`--vision`, arquitectura, `uv.lock`, puerto ocupado, OOM) y sub-pestaña *Entorno y Doctor*.
 - **Actualizador inteligente y multiplataforma:** protege checkouts `.git`, empareja `.venv` según `uv.lock`, ejecuta `uv sync` cuando corresponde y mejora el soporte de macOS y Linux.
 - **7 idiomas** (`es`, `en`, `fr`, `de`, `pt-BR`, `ja`, `zh-CN`) en UI, bandeja del sistema e instaladores Windows.
 

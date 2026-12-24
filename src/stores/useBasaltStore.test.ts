@@ -70,4 +70,22 @@ describe("useBasaltStore (sincronización GUI ↔ JSON ↔ CLI)", () => {
     expect(settings.lastConfigPath).toBe("");
     expect(settings.activeProfileId).toBe("muse-fav");
   });
+
+  it("lowerContextAndRestart con disableSpec fija models[0].spec = 0 y limpia engine/CLI", async () => {
+    useBasaltStore.getState().updateConfig({
+      ...DEFAULT_BASALT_CONFIG,
+      models: [{ ...DEFAULT_BASALT_CONFIG.models[0], "max-context": 65536, spec: 16 }],
+      engine: { spec: 16, "vram-reserve-mib": 256 },
+    });
+    useBasaltStore.getState().setExtraArgsRaw("--spec 16 --debug");
+
+    await useBasaltStore.getState().lowerContextAndRestart(65536, false, true);
+
+    const { config, extraArgsRaw } = useBasaltStore.getState();
+    expect(config.models[0].spec).toBe(0);
+    expect(config.models[0]["max-context"]).toBe(65536);
+    expect(config.engine?.spec).toBeUndefined();
+    expect(config.engine?.["vram-reserve-mib"]).toBe(256);
+    expect(extraArgsRaw).toBe("--debug");
+  });
 });

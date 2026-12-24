@@ -230,4 +230,45 @@ describe("MonitorView (unificado)", () => {
     expect(screen.getByText("Entorno Python incompatible con uv.lock")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ejecutar uv sync y reintentar" })).toBeInTheDocument();
   });
+
+  it("muestra el botón para desactivar el drafter (--spec 0) ante error OOM con verify-window activo", () => {
+    const prevConfig = useBasaltStore.getState().config;
+    const prevExtra = useBasaltStore.getState().extraArgsRaw;
+    useBasaltStore.setState({
+      extraArgsRaw: "",
+      config: {
+        ...prevConfig,
+        models: [
+          {
+            ...prevConfig.models[0],
+            "max-context": 65536,
+            spec: 16,
+            vision: "dynamic",
+          },
+        ],
+      },
+      logs: [
+        { id: 1, timestampMs: 1, stream: "system", level: "info", message: "Lanzando (PID 900): basalt.exe" },
+        {
+          id: 2,
+          timestampMs: 2,
+          stream: "stderr",
+          level: "error",
+          message:
+            "[server] error: muse-glimmer did not load: --max-context 65536 needs 1789 MiB, 1761 MiB available; lower --max-context",
+        },
+      ],
+    });
+    const { unmount } = render(<MonitorView />);
+    try {
+      expect(screen.getByRole("button", { name: /Bajar contexto a 32.?768/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Quitar visión y reintentar" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Desactivar drafter (--spec 0) y reintentar" }),
+      ).toBeInTheDocument();
+    } finally {
+      unmount();
+      useBasaltStore.setState({ config: prevConfig, extraArgsRaw: prevExtra });
+    }
+  });
 });

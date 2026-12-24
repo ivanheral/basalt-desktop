@@ -571,15 +571,33 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     await get().restartServer();
   },
 
-  lowerContextAndRestart: async (nextContext, disableVision = false) => {
+  lowerContextAndRestart: async (nextContext, disableVision = false, disableSpec = false) => {
     const cfg = get().config;
     const models = cfg.models.map((entry, idx) => {
       if (idx !== 0) return entry;
       const updated = { ...entry, "max-context": nextContext };
       if (disableVision) delete updated.vision;
+      if (disableSpec) updated.spec = 0;
       return updated;
     });
-    get().updateConfig({ ...cfg, models });
+    let nextConfig = { ...cfg, models };
+    if (disableSpec) {
+      if (nextConfig.engine && "spec" in nextConfig.engine) {
+        const nextEngine = { ...nextConfig.engine };
+        delete nextEngine.spec;
+        if (Object.keys(nextEngine).length > 0) {
+          nextConfig = { ...nextConfig, engine: nextEngine };
+        } else {
+          const rest = { ...nextConfig };
+          delete rest.engine;
+          nextConfig = rest;
+        }
+      }
+      const prevArgs = get().extraArgsRaw;
+      const nextArgs = removeFlagFromCliArgs(prevArgs, "spec");
+      if (nextArgs !== prevArgs) get().setExtraArgsRaw(nextArgs);
+    }
+    get().updateConfig(nextConfig);
     await get().restartServer();
   },
 

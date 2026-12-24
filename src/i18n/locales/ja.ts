@@ -8,7 +8,7 @@ const ja: TranslationDict = {
     agents: "エージェント",
     profiles: "プロファイル",
     diagnostics: "環境と診断",
-    monitor: "モニターと環境",
+    monitor: "モニター",
   },
   status: {
     stopped: "停止中",
@@ -389,6 +389,7 @@ const ja: TranslationDict = {
     oomTitle: "このコンテキストには VRAM が不足しています",
     oomLowerBtn: "コンテキストを下げる:",
     oomDisableVisionBtn: "ビジョン無効で再試行",
+    oomDisableSpecBtn: "ドラフター無効 (--spec 0) で再試行",
     modelsMissingWarn: "このパスはテンプレートか、検出済みモデルに見つかりません。",
     cmdPalettePlaceholder: "画面・プロファイル・操作へ移動…",
     cmdPaletteEmpty: "一致なし。",

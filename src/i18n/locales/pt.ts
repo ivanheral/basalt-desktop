@@ -8,7 +8,7 @@ const pt: TranslationDict = {
     agents: "Agentes",
     profiles: "Perfis",
     diagnostics: "Ambiente e Doctor",
-    monitor: "Monitor e Sistema",
+    monitor: "Monitor",
   },
   status: {
     stopped: "Parado",
@@ -390,6 +390,7 @@ const pt: TranslationDict = {
     oomTitle: "VRAM insuficiente para este contexto",
     oomLowerBtn: "Reduzir contexto para",
     oomDisableVisionBtn: "Desativar visão e tentar",
+    oomDisableSpecBtn: "Desativar drafter (--spec 0) e tentar novamente",
     modelsMissingWarn: "Este caminho parece modelo de exemplo ou não foi encontrado.",
     cmdPalettePlaceholder: "Ir para seção, perfil ou ação…",
     cmdPaletteEmpty: "Sem resultados.",

@@ -62,7 +62,7 @@ describe("App (Fase 3)", () => {
       await screen.findByText("Agentes de programación conectados a Basalt", {}, { timeout: 5000 }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Monitor y Entorno" }));
+    fireEvent.click(screen.getByRole("button", { name: "Monitor" }));
     expect(
       await screen.findByText("Rendimiento en tiempo real (tok/s)", {}, { timeout: 5000 }),
     ).toBeInTheDocument();

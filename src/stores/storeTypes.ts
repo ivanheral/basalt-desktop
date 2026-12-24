@@ -238,7 +238,11 @@ export interface ServerSlice {
   runProbe: (applyWorkers?: boolean) => Promise<void>;
   fetchSupportedFlags: (silent?: boolean) => Promise<void>;
   removeFlagsAndRestart: (flags: string[]) => Promise<void>;
-  lowerContextAndRestart: (nextContext: number, disableVision?: boolean) => Promise<void>;
+  lowerContextAndRestart: (
+    nextContext: number,
+    disableVision?: boolean,
+    disableSpec?: boolean,
+  ) => Promise<void>;
   runConfigCheck: () => Promise<void>;
 }
 

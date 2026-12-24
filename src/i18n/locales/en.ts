@@ -8,7 +8,7 @@ const en: TranslationDict = {
     agents: "Agents",
     profiles: "Profiles",
     diagnostics: "Environment & Doctor",
-    monitor: "Monitor & System",
+    monitor: "Monitor",
   },
   status: {
     stopped: "Stopped",
@@ -390,6 +390,7 @@ const en: TranslationDict = {
     oomTitle: "Not enough VRAM for this context",
     oomLowerBtn: "Lower context to",
     oomDisableVisionBtn: "Disable vision & retry",
+    oomDisableSpecBtn: "Disable drafter (--spec 0) & retry",
     modelsMissingWarn: "This path looks like a placeholder or was not found among detected models.",
     cmdPalettePlaceholder: "Jump to section, profile, or action…",
     cmdPaletteEmpty: "No matches.",

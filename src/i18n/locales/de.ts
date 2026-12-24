@@ -8,7 +8,7 @@ const de: TranslationDict = {
     agents: "Agenten",
     profiles: "Profile",
     diagnostics: "Umgebung & Doctor",
-    monitor: "Monitor & System",
+    monitor: "Monitor",
   },
   status: {
     stopped: "Gestoppt",
@@ -390,6 +390,7 @@ const de: TranslationDict = {
     oomTitle: "Nicht genug VRAM für diesen Kontext",
     oomLowerBtn: "Kontext senken auf",
     oomDisableVisionBtn: "Vision deaktivieren & neu starten",
+    oomDisableSpecBtn: "Drafter deaktivieren (--spec 0) & neu starten",
     modelsMissingWarn: "Dieser Pfad wirkt wie ein Platzhalter oder wurde nicht gefunden.",
     cmdPalettePlaceholder: "Zu Bereich, Profil oder Aktion springen…",
     cmdPaletteEmpty: "Keine Treffer.",

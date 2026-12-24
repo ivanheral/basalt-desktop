@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatStore } from "@/stores/useChatStore";
 import { ChatView } from "./ChatView";
 
@@ -173,19 +173,46 @@ describe("ChatView (streaming + métricas)", () => {
     expect(screen.queryByText("Suelta las imágenes para adjuntarlas")).not.toBeInTheDocument();
   });
 
-  it("trunca salidas de herramientas grandes al persistir en localStorage y tolera errores de cuota", () => {
-    const store = new Map<string, string>();
-    let failNext = false;
-    let attempts = 0;
+  it("no persiste mensajes al recargar, conserva solo parámetros y limpia claves antiguas", async () => {
+    const store = new Map<string, string>([
+      [
+        "basalt-desktop-chat-v2",
+        JSON.stringify({
+          activeConversationId: "old",
+          conversations: [
+            {
+              id: "old",
+              title: "Vieja",
+              messages: [
+                {
+                  id: "u-old",
+                  role: "user",
+                  content: "Mensaje viejo",
+                  reasoning: "",
+                  metrics: null,
+                  status: "done",
+                  error: null,
+                  createdAtMs: 1,
+                },
+              ],
+              updatedAtMs: 1,
+            },
+          ],
+          systemPrompt: "sys heredado",
+          temperature: "0.7",
+          topP: "",
+          maxTokens: "",
+          reasoningEffort: "high",
+          agentMode: true,
+          agentWorkspaceDir: "",
+        }),
+      ],
+      ["basalt-desktop-chat-v1", "{}"],
+    ]);
     const origDesc = Object.getOwnPropertyDescriptor(window, "localStorage");
     const mockStorage = {
       getItem: (key: string) => store.get(key) ?? null,
       setItem: (key: string, value: string) => {
-        if (key === "basalt-desktop-chat-v2" && failNext) {
-          failNext = false;
-          attempts += 1;
-          throw new Error("QuotaExceededError");
-        }
         store.set(key, value);
       },
       removeItem: (key: string) => {
@@ -204,28 +231,44 @@ describe("ChatView (streaming + métricas)", () => {
     });
 
     try {
-      const hugeTool = "x".repeat(5000);
-      useChatStore.getState().newConversation();
-      useChatStore.getState().startTurn("req-old", "Vieja");
-      useChatStore.getState().failTurn("req-old", "cancelado");
-      useChatStore.getState().newConversation();
-      useChatStore.getState().startTurn("req-big", "Activa");
-      useChatStore.getState().appendToolMessage("call-big", "read_file", hugeTool, true);
+      vi.resetModules();
+      const freshMod = await import("@/stores/useChatStore");
+      const state = freshMod.useChatStore.getState();
 
-      const raw = store.get("basalt-desktop-chat-v2") ?? "";
-      expect(raw).toContain("truncado en historial");
-      expect(useChatStore.getState().messages.at(-1)?.content).toHaveLength(5000);
+      // Siempre arranca vacío, sin mensajes heredados, pero conserva los parámetros del chat.
+      expect(state.messages).toHaveLength(0);
+      expect(state.conversations).toHaveLength(1);
+      expect(state.conversations[0].messages).toHaveLength(0);
+      expect(state.systemPrompt).toBe("sys heredado");
+      expect(state.temperature).toBe("0.7");
+      expect(state.reasoningEffort).toBe("high");
+      expect(state.agentMode).toBe(true);
+      expect(store.get("basalt-desktop-chat-v2")).toBeUndefined();
+      expect(store.get("basalt-desktop-chat-v1")).toBeUndefined();
 
-      // Simula QuotaExceededError en el primer intento (múltiples conversaciones) y éxito al recortar.
-      failNext = true;
-      useChatStore.getState().setParams({ temperature: "0.7" });
-      expect(attempts).toBe(1);
-      const saved = JSON.parse(store.get("basalt-desktop-chat-v2") ?? "{}");
-      expect(saved.activeConversationId).toBe(useChatStore.getState().activeConversationId);
-      expect(saved.conversations.length).toBeGreaterThanOrEqual(1);
+      state.startTurn("req-mem", "Solo en memoria");
+      expect(store.get("basalt-desktop-chat-v2")).toBeUndefined();
+      expect(store.get("basalt-desktop-chat-params-v1") ?? "").not.toContain("Solo en memoria");
     } finally {
       if (origDesc) Object.defineProperty(window, "localStorage", origDesc);
       else Reflect.deleteProperty(window, "localStorage");
     }
+  });
+
+  it("ajusta dinámicamente la altura de la caja de texto del chat", () => {
+    render(<ChatView />);
+    const textbox = screen.getByRole("textbox", { name: "Mensaje para el modelo" }) as HTMLTextAreaElement;
+    expect(textbox.style.height).toBe("32px");
+    expect(textbox.style.overflowY).toBe("hidden");
+
+    Object.defineProperty(textbox, "scrollHeight", { value: 120, configurable: true });
+    fireEvent.change(textbox, { target: { value: "línea 1\nlínea 2\nlínea 3\nlínea 4" } });
+    expect(textbox.style.height).toBe("120px");
+    expect(textbox.style.overflowY).toBe("hidden");
+
+    Object.defineProperty(textbox, "scrollHeight", { value: 260, configurable: true });
+    fireEvent.change(textbox, { target: { value: "texto muy largo" } });
+    expect(textbox.style.height).toBe("160px");
+    expect(textbox.style.overflowY).toBe("auto");
   });
 });

@@ -5,6 +5,7 @@ import {
   extractVramOomContextError,
   findMatchingProfileForModel,
   getUnsupportedConfigFlags,
+  hasActiveDrafterSpec,
   removeFlagFromCliArgs,
   removeFlagFromConfig,
   stepDownContext,
@@ -162,5 +163,21 @@ describe("modelSwitch", () => {
     });
     expect(diag.portInUse).toBe(true);
     expect(diag.portNumber).toBe(8080);
+  });
+
+  it("detecta drafter especulativo activo por CLI, config o logs de verify-window", () => {
+    const baseCfg: BasaltConfigV2 = {
+      version: 2,
+      models: [{ model: "C:\\models\\Muse.basalt" }],
+    };
+    const logWithVerify: LogEntry[] = [
+      { id: 1, timestampMs: 1, stream: "system", level: "info", message: "Lanzando (PID 1): basalt.exe" },
+      { id: 2, timestampMs: 2, stream: "stderr", level: "info", message: "muse kv=nvfp4 ctx=65536 verify-window=16 vision=gpu0" },
+    ];
+    expect(hasActiveDrafterSpec(baseCfg, "", logWithVerify)).toBe(true);
+    expect(hasActiveDrafterSpec({ ...baseCfg, models: [{ ...baseCfg.models[0], spec: 0 }] }, "", logWithVerify)).toBe(false);
+    expect(hasActiveDrafterSpec({ ...baseCfg, engine: { spec: 16 } }, "", [])).toBe(true);
+    expect(hasActiveDrafterSpec(baseCfg, "--spec 16", [])).toBe(true);
+    expect(hasActiveDrafterSpec({ ...baseCfg, models: [{ ...baseCfg.models[0], spec: 16 }] }, "--spec=0", [])).toBe(false);
   });
 });

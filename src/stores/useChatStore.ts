@@ -50,45 +50,19 @@ interface ChatParams {
   agentWorkspaceDir: string;
 }
 
-const STORAGE_KEY = "basalt-desktop-chat-v2";
-const LEGACY_STORAGE_KEY = "basalt-desktop-chat-v1";
-const MAX_PERSISTED_MESSAGES = 40;
+const PARAMS_STORAGE_KEY = "basalt-desktop-chat-params-v1";
+const LEGACY_STORAGE_KEYS = ["basalt-desktop-chat-v2", "basalt-desktop-chat-v1"];
 const MAX_CONVERSATIONS = 15;
-const MAX_PERSISTED_TOOL_CHARS = 2000;
-const MAX_PERSISTED_TOOL_ARGS_CHARS = 2000;
-const MAX_PERSISTED_TOOL_RESULT_CHARS = 1000;
-const MAX_PERSISTED_REASONING_CHARS = 4000;
-const TRUNCATED_SUFFIX = "\n… [truncado en historial]";
 
-function truncateForStorage(value: string, maxChars: number): string {
-  if (value.length <= maxChars) return value;
-  return `${value.slice(0, maxChars)}${TRUNCATED_SUFFIX}`;
-}
-
-function compactMessageForStorage(msg: ChatMessage): ChatMessage {
-  return {
-    ...msg,
-    images: undefined,
-    content:
-      msg.role === "tool"
-        ? truncateForStorage(msg.content, MAX_PERSISTED_TOOL_CHARS)
-        : msg.content,
-    reasoning: truncateForStorage(msg.reasoning, MAX_PERSISTED_REASONING_CHARS),
-    toolCalls: msg.toolCalls?.map((tc) => ({
-      ...tc,
-      arguments: truncateForStorage(tc.arguments, MAX_PERSISTED_TOOL_ARGS_CHARS),
-      result:
-        typeof tc.result === "string"
-          ? truncateForStorage(tc.result, MAX_PERSISTED_TOOL_RESULT_CHARS)
-          : tc.result,
-    })),
-  };
-}
-
-interface PersistedChatState extends ChatParams {
-  activeConversationId: string;
-  conversations: ChatConversation[];
-}
+const EMPTY_PARAMS: ChatParams = {
+  systemPrompt: "",
+  temperature: "",
+  topP: "",
+  maxTokens: "",
+  reasoningEffort: "",
+  agentMode: false,
+  agentWorkspaceDir: "",
+};
 
 function makeConversationId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -105,144 +79,56 @@ function createEmptyConversation(title = "Chat 1"): ChatConversation {
   };
 }
 
-function sanitizeMessages(raw: unknown): ChatMessage[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter(
-      (m): m is ChatMessage =>
-        Boolean(m) &&
-        typeof m.content === "string" &&
-        (m.role === "user" || m.role === "assistant" || m.role === "tool"),
-    )
-    .map((m) => (m.status === "streaming" ? { ...m, status: "cancelled" as const } : m))
-    .slice(-MAX_PERSISTED_MESSAGES);
+function pickChatParams(raw: unknown): ChatParams {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...EMPTY_PARAMS };
+  const parsed = raw as Partial<ChatParams>;
+  return {
+    systemPrompt: typeof parsed.systemPrompt === "string" ? parsed.systemPrompt : "",
+    temperature: typeof parsed.temperature === "string" ? parsed.temperature : "",
+    topP: typeof parsed.topP === "string" ? parsed.topP : "",
+    maxTokens: typeof parsed.maxTokens === "string" ? parsed.maxTokens : "",
+    reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : "",
+    agentMode: Boolean(parsed.agentMode),
+    agentWorkspaceDir:
+      typeof parsed.agentWorkspaceDir === "string" ? parsed.agentWorkspaceDir : "",
+  };
 }
 
-function loadPersistedChat(): PersistedChatState {
-  const initialConv = createEmptyConversation("Chat 1");
-  const empty: PersistedChatState = {
-    activeConversationId: initialConv.id,
-    conversations: [initialConv],
-    systemPrompt: "",
-    temperature: "",
-    topP: "",
-    maxTokens: "",
-    reasoningEffort: "",
-    agentMode: false,
-    agentWorkspaceDir: "",
-  };
-  if (typeof window === "undefined") return empty;
+function loadChatParams(): ChatParams {
+  if (typeof window === "undefined") return { ...EMPTY_PARAMS };
   try {
-    const rawV2 = window.localStorage.getItem(STORAGE_KEY);
-    if (rawV2) {
-      const parsed = JSON.parse(rawV2) as Partial<PersistedChatState>;
-      const conversations = Array.isArray(parsed.conversations)
-        ? parsed.conversations
-            .filter((c) => c && typeof c.id === "string")
-            .map((c) => ({
-              id: c.id,
-              title: typeof c.title === "string" && c.title.trim() ? c.title : "Chat",
-              messages: sanitizeMessages(c.messages),
-              updatedAtMs: typeof c.updatedAtMs === "number" ? c.updatedAtMs : Date.now(),
-            }))
-            .slice(0, MAX_CONVERSATIONS)
-        : [];
-      const activeList = conversations.length > 0 ? conversations : [initialConv];
-      const activeId =
-        parsed.activeConversationId &&
-        activeList.some((c) => c.id === parsed.activeConversationId)
-          ? parsed.activeConversationId
-          : activeList[0].id;
-      return {
-        activeConversationId: activeId,
-        conversations: activeList,
-        systemPrompt: typeof parsed.systemPrompt === "string" ? parsed.systemPrompt : "",
-        temperature: typeof parsed.temperature === "string" ? parsed.temperature : "",
-        topP: typeof parsed.topP === "string" ? parsed.topP : "",
-        maxTokens: typeof parsed.maxTokens === "string" ? parsed.maxTokens : "",
-        reasoningEffort: typeof parsed.reasoningEffort === "string" ? parsed.reasoningEffort : "",
-        agentMode: Boolean(parsed.agentMode),
-        agentWorkspaceDir:
-          typeof parsed.agentWorkspaceDir === "string" ? parsed.agentWorkspaceDir : "",
-      };
+    const rawParams = window.localStorage.getItem(PARAMS_STORAGE_KEY);
+    if (rawParams) {
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        window.localStorage.removeItem(legacyKey);
+      }
+      return pickChatParams(JSON.parse(rawParams));
     }
 
-    const rawV1 = window.localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (rawV1) {
-      const legacy = JSON.parse(rawV1) as Partial<ChatParams & { messages: ChatMessage[] }>;
-      const messages = sanitizeMessages(legacy.messages);
-      const conv: ChatConversation = {
-        ...initialConv,
-        title: messages[0]?.content.slice(0, 36) || "Chat 1",
-        messages,
-      };
-      return {
-        activeConversationId: conv.id,
-        conversations: [conv],
-        systemPrompt: typeof legacy.systemPrompt === "string" ? legacy.systemPrompt : "",
-        temperature: typeof legacy.temperature === "string" ? legacy.temperature : "",
-        topP: typeof legacy.topP === "string" ? legacy.topP : "",
-        maxTokens: typeof legacy.maxTokens === "string" ? legacy.maxTokens : "",
-        reasoningEffort: typeof legacy.reasoningEffort === "string" ? legacy.reasoningEffort : "",
-        agentMode: false,
-        agentWorkspaceDir: "",
-      };
+    let migrated: ChatParams | null = null;
+    for (const legacyKey of LEGACY_STORAGE_KEYS) {
+      const rawLegacy = window.localStorage.getItem(legacyKey);
+      if (rawLegacy && !migrated) {
+        migrated = pickChatParams(JSON.parse(rawLegacy));
+      }
+      window.localStorage.removeItem(legacyKey);
+    }
+    if (migrated) {
+      saveChatParams(migrated);
+      return migrated;
     }
   } catch {
-    return empty;
+    return { ...EMPTY_PARAMS };
   }
-  return empty;
+  return { ...EMPTY_PARAMS };
 }
 
-function savePersistedChat(state: ChatStore): void {
+function saveChatParams(params: ChatParams): void {
   if (typeof window === "undefined") return;
-  const baseParams: ChatParams = {
-    systemPrompt: state.systemPrompt,
-    temperature: state.temperature,
-    topP: state.topP,
-    maxTokens: state.maxTokens,
-    reasoningEffort: state.reasoningEffort,
-    agentMode: state.agentMode,
-    agentWorkspaceDir: state.agentWorkspaceDir,
-  };
-  const compacted = state.conversations.slice(0, MAX_CONVERSATIONS).map((c) => ({
-    ...c,
-    messages: c.messages.slice(-MAX_PERSISTED_MESSAGES).map(compactMessageForStorage),
-  }));
-  const activeId = state.activeConversationId;
-  const ordered = [
-    ...compacted.filter((c) => c.id === activeId),
-    ...compacted.filter((c) => c.id !== activeId),
-  ];
-
-  // Si localStorage alcanza la cuota, descarta primero las conversaciones más antiguas y luego mensajes antiguos.
-  const tryPersist = (conversations: ChatConversation[]): boolean => {
-    const payload: PersistedChatState = {
-      activeConversationId: activeId,
-      conversations,
-      ...baseParams,
-    };
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  for (let count = ordered.length; count >= 1; count--) {
-    const candidate = ordered.slice(0, count);
-    if (tryPersist(candidate)) return;
-  }
-
-  const activeOnly = ordered[0];
-  if (!activeOnly) return;
-  for (const limit of [20, 10, 4, 2, 0]) {
-    const trimmed: ChatConversation = {
-      ...activeOnly,
-      messages: limit === 0 ? [] : activeOnly.messages.slice(-limit),
-    };
-    if (tryPersist([trimmed])) return;
+  try {
+    window.localStorage.setItem(PARAMS_STORAGE_KEY, JSON.stringify(params));
+  } catch {
+    // Ignorar errores de cuota en modo restringido.
   }
 }
 
@@ -312,20 +198,29 @@ interface ChatStore extends ChatParams {
   clearMessages: () => void;
 }
 
-const initial = loadPersistedChat();
-const initialActive =
-  initial.conversations.find((c) => c.id === initial.activeConversationId) ??
-  initial.conversations[0];
+const initialConv = createEmptyConversation("Chat 1");
+const initialParams = loadChatParams();
 
-/** Store persistente multi-sesión con Vision, telemetría real y modo agéntico (`tool_calls`). */
+/** Store de chat con sesiones en memoria (siempre arranca vacío) y parámetros persistentes. */
 export const useChatStore = create<ChatStore>()((set, get) => ({
-  ...initial,
-  messages: initialActive?.messages ?? [],
+  ...initialParams,
+  activeConversationId: initialConv.id,
+  conversations: [initialConv],
+  messages: [],
   activeRequestId: null,
 
   setParams: (patch) => {
     set((state) => ({ ...state, ...patch }));
-    savePersistedChat(get());
+    const s = get();
+    saveChatParams({
+      systemPrompt: s.systemPrompt,
+      temperature: s.temperature,
+      topP: s.topP,
+      maxTokens: s.maxTokens,
+      reasoningEffort: s.reasoningEffort,
+      agentMode: s.agentMode,
+      agentWorkspaceDir: s.agentWorkspaceDir,
+    });
   },
 
   newConversation: () => {
@@ -336,7 +231,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       conversations: [conv, ...state.conversations].slice(0, MAX_CONVERSATIONS),
       messages: [],
     }));
-    savePersistedChat(get());
   },
 
   selectConversation: (id) => {
@@ -344,7 +238,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     const target = get().conversations.find((c) => c.id === id);
     if (!target) return;
     set({ activeConversationId: target.id, messages: target.messages });
-    savePersistedChat(get());
   },
 
   deleteConversation: (id) => {
@@ -368,7 +261,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         messages: nextActive.messages,
       });
     }
-    savePersistedChat(get());
   },
 
   startTurn: (requestId, userText, images, model) => {
@@ -413,7 +305,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         activeRequestId: requestId,
       };
     });
-    savePersistedChat(get());
   },
 
   startAssistantContinuation: (requestId, model) => {
@@ -442,7 +333,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         activeRequestId: requestId,
       };
     });
-    savePersistedChat(get());
   },
 
   updateToolCallStatus: (assistantMsgId, toolCallId, status, result) => {
@@ -466,7 +356,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         ),
       };
     });
-    savePersistedChat(get());
   },
 
   appendToolMessage: (toolCallId, toolName, content, ok) => {
@@ -494,7 +383,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         ),
       };
     });
-    savePersistedChat(get());
   },
 
   dropLastTurn: () => {
@@ -512,7 +400,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         nextMessages,
       ),
     }));
-    savePersistedChat(get());
     return { text: prev.content, images: prev.images };
   },
 
@@ -559,7 +446,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       };
     });
     if (finished) {
-      savePersistedChat(get());
       const m = event.metrics;
       if ((m.decodeTokPerSec ?? 0) > 0 || (m.prefillTokPerSec ?? 0) > 0) {
         useThroughputStore.getState().recordSample({
@@ -597,7 +483,6 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
           state.activeRequestId === requestId ? null : state.activeRequestId,
       };
     });
-    savePersistedChat(get());
   },
 
   clearMessages: () => {
@@ -610,6 +495,5 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       ),
       activeRequestId: null,
     }));
-    savePersistedChat(get());
   },
 }));

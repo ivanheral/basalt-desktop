@@ -360,3 +360,41 @@ export function extractVramOomContextError(logs: LogEntry[]): VramOomError | nul
   }
   return null;
 }
+
+/**
+ * Comprueba si el drafter especulativo está activo por CLI, configuración o
+ * en los logs del último arranque (`verify-window=N`).
+ */
+export function hasActiveDrafterSpec(
+  config: BasaltConfigV2,
+  extraArgsRaw: string,
+  logs: LogEntry[],
+): boolean {
+  const { args } = splitCliArgs(extraArgsRaw);
+  for (let i = args.length - 1; i >= 0; i--) {
+    const arg = args[i];
+    if (arg.toLowerCase() === "--spec" && i + 1 < args.length) {
+      const n = Number(args[i + 1]);
+      if (Number.isFinite(n)) return n > 1;
+    }
+    if (arg.toLowerCase().startsWith("--spec=")) {
+      const n = Number(arg.slice("--spec=".length));
+      if (Number.isFinite(n)) return n > 1;
+    }
+  }
+  const modelSpec = config.models[0]?.spec;
+  if (typeof modelSpec === "number" && Number.isFinite(modelSpec)) {
+    return modelSpec > 1;
+  }
+  const engineSpec = config.engine?.spec;
+  if (typeof engineSpec === "number" && Number.isFinite(engineSpec)) {
+    return engineSpec > 1;
+  }
+  const recent = getLatestLaunchLogs(logs);
+  const re = /\bverify-window=(\d+)\b/i;
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const m = re.exec(recent[i].message);
+    if (m) return Number(m[1]) > 1;
+  }
+  return false;
+}
