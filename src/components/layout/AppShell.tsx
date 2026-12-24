@@ -333,12 +333,6 @@ export function AppShell({ children }: AppShellProps) {
                 )}
               </button>
             )}
-
-            {needsRestart && (
-              <span className="hidden truncate font-mono text-[10px] text-warning sm:inline">
-                {t.extra.monitorRestartNeeded}
-              </span>
-            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">

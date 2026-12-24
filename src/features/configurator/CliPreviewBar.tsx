@@ -45,7 +45,7 @@ export function CliPreviewBar() {
           ) : (
             <Copy className="h-3.5 w-3.5" />
           )}
-          {copied ? t.extra.copiedLabel : t.extra.copyLabel}
+          {copied ? t.extra.copiedLabel : t.chat.copy}
         </Button>
       </div>
       {preview.error && (

@@ -403,7 +403,7 @@ export function MonitorView() {
               }}
             >
               <Copy className="h-3.5 w-3.5" />
-              {t.extra.agentsCopyCmd}
+              {t.chat.copy}
             </Button>
           </div>
         </div>

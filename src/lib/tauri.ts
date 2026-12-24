@@ -68,17 +68,10 @@ export const api = {
     call<void>("write_config_file", { path, config }),
   listProfiles: () => call<ProfileRecord[]>("list_profiles"),
   saveProfile: (profile: ProfileRecord) => call<ProfileRecord>("save_profile", { profile }),
-  duplicateProfile: (sourceId: string, newName?: string) =>
-    call<ProfileRecord>("duplicate_profile", { sourceId, newName: newName ?? null }),
-  renameProfile: (id: string, newName: string) =>
-    call<ProfileRecord>("rename_profile", { id, newName }),
   deleteProfile: (id: string) => call<void>("delete_profile", { id }),
   importProfile: (path: string) => call<ProfileRecord>("import_profile", { path }),
-  exportProfile: (profile: ProfileRecord, path: string) =>
-    call<void>("export_profile", { profile, path }),
   startServer: (options: StartServerOptions) =>
     call<ServerSnapshot>("start_server", { options }),
-  stopServer: () => call<ServerSnapshot>("stop_server"),
   listLoadedModels: (
     host: string,
     port: number,
@@ -91,21 +84,11 @@ export const api = {
       apiKey: apiKey || null,
       includeProcesses,
     }),
-  unloadModel: (host: string, port: number, modelId: string, apiKey?: string) =>
-    call<string>("unload_model", {
-      host,
-      port,
-      modelId,
-      apiKey: apiKey || null,
-    }),
-  stopBasaltProcess: (pid: number) =>
-    call<boolean>("stop_basalt_process", { pid }),
   stopAllModels: () => call<number>("stop_all_models"),
   restartServer: (options: StartServerOptions) =>
     call<ServerSnapshot>("restart_server", { options }),
   getServerStatus: () => call<ServerSnapshot>("get_server_status"),
   getRecentLogs: (limit?: number) => call<LogEntry[]>("get_recent_logs", { limit: limit ?? 1000 }),
-  clearLogs: () => call<void>("clear_logs"),
   exportLogs: (path: string, contentOverride?: string) =>
     call<void>("export_logs", { path, contentOverride: contentOverride ?? null }),
   checkHealth: (host: string, port: number) =>

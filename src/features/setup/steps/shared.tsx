@@ -37,10 +37,10 @@ export function CommandChip({ command, onCopied }: { command: string; onCopied: 
           });
         }}
         className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-        aria-label={t.wizardUi.copyCmd}
+        aria-label={t.chat.copy}
       >
         {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
-        {copied ? t.wizardUi.copiedCmd : t.wizardUi.copyCmd}
+        {copied ? t.extra.copiedLabel : t.chat.copy}
       </button>
     </div>
   );

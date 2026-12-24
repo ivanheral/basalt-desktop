@@ -255,7 +255,7 @@ export function RuntimeStep({
                       <Download className="h-3.5 w-3.5" />
                     )}
                     {installingId === "python"
-                      ? t.extra.wizardInstalling
+                      ? t.header.installing
                       : `${t.extra.wizardInstallBtn} Python`}
                   </ConfirmButton>
                 </div>
@@ -317,7 +317,7 @@ export function RuntimeStep({
                       <Download className="h-3.5 w-3.5" />
                     )}
                     {installingId === "cuda"
-                      ? t.extra.wizardInstalling
+                      ? t.header.installing
                       : `${t.extra.wizardInstallBtn} CUDA`}
                   </ConfirmButton>
                 </div>

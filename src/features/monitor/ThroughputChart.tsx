@@ -671,7 +671,7 @@ export function ThroughputChart() {
               Decode (tok/s · {t.extra.chartLeftAxis})
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-stone-300" />
+              <span className="h-2 w-2 rounded-full bg-muted-foreground" />
               Prefill (tok/s · {t.extra.chartRightAxis})
             </span>
           </div>

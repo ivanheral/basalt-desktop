@@ -303,16 +303,9 @@ fn expand_tilde(input: &str) -> PathBuf {
 }
 
 async fn run_probe_cmd(program: &Path, args: &[&str]) -> Option<(String, String, bool)> {
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_no_window(&mut cmd);
-
-    let output = tokio::time::timeout(CMD_TIMEOUT, cmd.output())
+    let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let output = crate::platform::run_cmd_capture(program, &owned, None, CMD_TIMEOUT)
         .await
-        .ok()?
         .ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();

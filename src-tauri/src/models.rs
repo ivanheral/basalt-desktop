@@ -277,17 +277,29 @@ pub struct DoctorDisk {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DoctorReport {
+    #[serde(default)]
     pub schema: Option<u32>,
+    #[serde(default)]
     pub ok: bool,
+    #[serde(default)]
     pub used_json: bool,
+    #[serde(default)]
     pub exit_code: Option<i32>,
+    #[serde(default)]
     pub python: Option<DoctorPython>,
+    #[serde(default)]
     pub driver: Option<DoctorDriver>,
+    #[serde(default)]
     pub gpus: Vec<DoctorGpu>,
+    #[serde(default)]
     pub cuda: Option<DoctorCuda>,
+    #[serde(default)]
     pub ram: Option<DoctorRam>,
+    #[serde(default)]
     pub disk: Option<DoctorDisk>,
+    #[serde(default)]
     pub checks: Vec<DoctorCheck>,
+    #[serde(default)]
     pub raw_output: String,
 }
 

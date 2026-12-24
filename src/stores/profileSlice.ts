@@ -130,21 +130,6 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
       });
     },
 
-    duplicateProfile: async (sourceId, newName) =>
-      runAction("Error al duplicar perfil", async () => {
-        const copy = await api.duplicateProfile(sourceId, newName);
-        await get().loadProfiles();
-        get().applyProfile(copy);
-        get().notify("success", `Perfil duplicado como '${copy.name}'.`);
-      }),
-
-    renameProfile: async (id, newName) =>
-      runAction("Error al renombrar perfil", async () => {
-        await api.renameProfile(id, newName);
-        await get().loadProfiles();
-        get().notify("success", `Perfil renombrado a '${newName}'.`);
-      }),
-
     deleteProfile: async (id) =>
       runAction("Error al eliminar perfil", async () => {
         await api.deleteProfile(id);
@@ -166,12 +151,6 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         await get().loadProfiles();
         get().applyProfile(imported);
         get().notify("success", `Perfil '${imported.name}' importado.`);
-      }),
-
-    exportProfile: async (profile, path) =>
-      runAction("Error al exportar perfil", async () => {
-        await api.exportProfile(profile, path);
-        get().notify("success", `Perfil exportado a ${path}`);
       }),
   };
 };

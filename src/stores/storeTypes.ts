@@ -128,11 +128,8 @@ export interface ProfileSlice {
   applyProfile: (profile: ProfileRecord) => void;
   createProfile: (name: string, description?: string, favorite?: boolean) => Promise<boolean>;
   saveCurrentToActiveProfile: () => Promise<void>;
-  duplicateProfile: (sourceId: string, newName?: string) => Promise<void>;
-  renameProfile: (id: string, newName: string) => Promise<void>;
   deleteProfile: (id: string) => Promise<void>;
   importProfile: (path: string) => Promise<void>;
-  exportProfile: (profile: ProfileRecord, path: string) => Promise<void>;
 }
 
 export interface WizardSlice {
@@ -177,7 +174,6 @@ export interface UpdaterSlice {
 }
 
 export interface ServerSlice {
-  initialized: boolean;
   tauriAvailable: boolean;
   activeSection: AppSection;
   settings: AppSettings;
@@ -187,7 +183,6 @@ export interface ServerSlice {
   serverSnapshot: ServerSnapshot;
   health: HealthStatus | null;
   loadedModels: LoadedModelsSnapshot | null;
-  loadedModelsBusy: boolean;
   logs: LogEntry[];
   doctorReport: DoctorReport | null;
   doctorRunning: boolean;
@@ -208,7 +203,6 @@ export interface ServerSlice {
   setPreferredModel: (model: string) => void;
   notify: (kind: ToastMessage["kind"], text: string) => void;
   dismissToast: (id?: number) => void;
-  appendLog: (entry: LogEntry) => void;
   appendLogs: (entries: LogEntry[]) => void;
   setServerSnapshot: (snapshot: ServerSnapshot) => void;
   upsertHfDownload: (progress: HfDownloadProgress) => void;
@@ -220,19 +214,12 @@ export interface ServerSlice {
   setMinimizeToTray: (enabled: boolean) => Promise<void>;
   detectEnvironment: () => Promise<void>;
   refreshModels: (dir?: string) => Promise<void>;
-  openConfigFile: (path: string) => Promise<void>;
-  saveConfigFile: (path: string) => Promise<void>;
 
   startServer: () => Promise<boolean>;
-  stopServer: () => Promise<void>;
   stopAllModels: () => Promise<boolean>;
   refreshLoadedModels: () => Promise<void>;
-  unloadLoadedModel: (modelId: string) => Promise<void>;
-  stopBasaltProcess: (pid: number) => Promise<void>;
   restartServer: () => Promise<boolean>;
   pollHealth: () => Promise<void>;
-  clearLogs: () => Promise<void>;
-  exportLogs: (path: string, contentOverride?: string) => Promise<void>;
   runDoctor: () => Promise<void>;
   runProbe: (applyWorkers?: boolean) => Promise<void>;
   fetchSupportedFlags: (silent?: boolean) => Promise<void>;

@@ -100,6 +100,30 @@ pub fn redact_cli_secrets(args: &[String]) -> Vec<String> {
     out
 }
 
+/// Ejecuta un subproceso con pipes, `kill_on_drop(true)`, sin ventana en Windows y timeout acotado.
+pub async fn run_cmd_capture(
+    program: &Path,
+    args: &[String],
+    cwd: Option<&Path>,
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    use std::process::Stdio;
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    apply_no_window(&mut cmd);
+    tokio::time::timeout(timeout, cmd.output())
+        .await
+        .map_err(|_| format!("tiempo de espera agotado ({} s)", timeout.as_secs()))?
+        .map_err(|e| format!("error al ejecutar '{}': {e}", program.display()))
+}
+
 /// Evita destellos de ventana de consola en Windows al lanzar subprocesos desde la GUI.
 pub fn apply_no_window(cmd: &mut Command) {
     #[cfg(windows)]

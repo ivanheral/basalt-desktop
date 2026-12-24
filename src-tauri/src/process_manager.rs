@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::Deserialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -17,9 +16,8 @@ use crate::config_manager::{
     ConfigManager,
 };
 use crate::models::{
-    now_epoch_ms, BasaltProcessInfo, DoctorCheck, DoctorCuda, DoctorDisk, DoctorDriver, DoctorGpu,
-    DoctorPython, DoctorRam, DoctorReport, LogEntry, LogLevel, LogStream, ProbeResult,
-    ServerSnapshot, ServerStatus, StartServerOptions,
+    now_epoch_ms, BasaltProcessInfo, DoctorCheck, DoctorReport, LogEntry, LogLevel, LogStream,
+    ProbeResult, ServerSnapshot, ServerStatus, StartServerOptions,
 };
 use crate::tray;
 
@@ -964,18 +962,10 @@ async fn run_captured_command(
     timeout_secs: u64,
     label: &str,
 ) -> Result<(String, String, Option<i32>), String> {
-    let mut cmd = Command::new(executable);
-    cmd.args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    configure_command_isolation(&mut cmd);
-
-    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
-        .await
-        .map_err(|_| format!("{label} superó el tiempo máximo de {timeout_secs} segundos"))?
-        .map_err(|e| format!("error al ejecutar {label}: {e}"))?;
-
+    let output =
+        crate::platform::run_cmd_capture(executable, args, None, Duration::from_secs(timeout_secs))
+            .await
+            .map_err(|e| format!("{label}: {e}"))?;
     let stdout = strip_ansi_codes(&String::from_utf8_lossy(&output.stdout));
     let stderr = strip_ansi_codes(&String::from_utf8_lossy(&output.stderr));
     Ok((stdout, stderr, output.status.code()))
@@ -1019,22 +1009,6 @@ pub async fn run_doctor(
     Ok(parse_doctor_output(&stdout, &stderr, &combined, exit_code))
 }
 
-#[derive(Debug, Deserialize)]
-struct RawDoctorJson {
-    schema: Option<u32>,
-    #[serde(default)]
-    ok: bool,
-    python: Option<DoctorPython>,
-    driver: Option<DoctorDriver>,
-    #[serde(default)]
-    gpus: Vec<DoctorGpu>,
-    cuda: Option<DoctorCuda>,
-    ram: Option<DoctorRam>,
-    disk: Option<DoctorDisk>,
-    #[serde(default)]
-    checks: Vec<DoctorCheck>,
-}
-
 pub fn parse_doctor_output(
     stdout: &str,
     stderr: &str,
@@ -1042,21 +1016,11 @@ pub fn parse_doctor_output(
     exit_code: Option<i32>,
 ) -> DoctorReport {
     if let Some(json_slice) = extract_json_object(stdout) {
-        if let Ok(parsed) = serde_json::from_str::<RawDoctorJson>(json_slice) {
-            return DoctorReport {
-                schema: parsed.schema,
-                ok: parsed.ok,
-                used_json: true,
-                exit_code,
-                python: parsed.python,
-                driver: parsed.driver,
-                gpus: parsed.gpus,
-                cuda: parsed.cuda,
-                ram: parsed.ram,
-                disk: parsed.disk,
-                checks: parsed.checks,
-                raw_output: combined.to_string(),
-            };
+        if let Ok(mut parsed) = serde_json::from_str::<DoctorReport>(json_slice) {
+            parsed.used_json = true;
+            parsed.exit_code = exit_code;
+            parsed.raw_output = combined.to_string();
+            return parsed;
         }
     }
 

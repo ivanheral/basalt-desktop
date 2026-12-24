@@ -61,7 +61,6 @@ async function runServerLifecycle(
 }
 
 export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> = (set, get) => ({
-  initialized: false,
   tauriAvailable: isTauriRuntime(),
   activeSection: "configurator",
   settings: DEFAULT_SETTINGS,
@@ -71,7 +70,6 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   serverSnapshot: DEFAULT_SERVER_SNAPSHOT,
   health: null,
   loadedModels: null,
-  loadedModelsBusy: false,
   logs: [],
   doctorReport: null,
   doctorRunning: false,
@@ -99,8 +97,6 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     set((state) => ({
       toasts: id === undefined ? [] : state.toasts.filter((item) => item.id !== id),
     })),
-
-  appendLog: (entry) => get().appendLogs([entry]),
 
   appendLogs: (entries) => {
     if (entries.length === 0) return;
@@ -166,7 +162,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
 
   bootstrap: async () => {
     if (!isTauriRuntime()) {
-      set({ initialized: true, tauriAvailable: false });
+      set({ tauriAvailable: false });
       return;
     }
     try {
@@ -202,7 +198,6 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
       }
 
       set({
-        initialized: true,
         tauriAvailable: true,
         settings: mergedSettings,
         runtimeConfigPath,
@@ -245,7 +240,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
         void get().checkForBasaltUpdate(true);
       }
     } catch (err) {
-      set({ initialized: true, tauriAvailable: isTauriRuntime() });
+      set({ tauriAvailable: isTauriRuntime() });
       get().notify("error", `Error al inicializar Basalt Desktop: ${getErrorMessage(err)}`);
     }
   },
@@ -320,51 +315,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     }
   },
 
-  openConfigFile: async (path) => {
-    try {
-      const cfg = await api.readConfigFile(path);
-      get().updateConfig(cfg);
-      get().markConfigSaved();
-      await get().persistSettings({ lastConfigPath: path });
-      get().notify("success", `Configuración cargada desde ${path}`);
-    } catch (err) {
-      get().notify("error", `No se pudo abrir el archivo: ${getErrorMessage(err)}`);
-    }
-  },
-
-  saveConfigFile: async (path) => {
-    const { config, validationIssues } = get();
-    if (validationIssues.length > 0) {
-      return get().notify("error", "Corrige los errores de validación antes de guardar.");
-    }
-    try {
-      await api.writeConfigFile(path, config);
-      get().markConfigSaved();
-      await get().persistSettings({ lastConfigPath: path });
-      get().notify("success", `Configuración guardada en ${path}`);
-    } catch (err) {
-      get().notify("error", `Error al guardar el archivo: ${getErrorMessage(err)}`);
-    }
-  },
-
   startServer: () => runServerLifecycle("start", get, set),
-
-  stopServer: async () => {
-    set({ busyAction: "stop" });
-    try {
-      set({
-        serverSnapshot: await api.stopServer(),
-        health: null,
-        runningConfigKey: null,
-        needsRestart: false,
-      });
-      void get().refreshLoadedModels();
-    } catch (err) {
-      get().notify("error", `Error al detener Basalt: ${getErrorMessage(err)}`);
-    } finally {
-      set({ busyAction: null });
-    }
-  },
 
   stopAllModels: async () => {
     set({ busyAction: "stop" });
@@ -402,7 +353,6 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
         ? { host: serverSnapshot.host, port: serverSnapshot.port }
         : extractServerEndpoint(config);
     const apiKey = extractCliApiKey(extraArgsRaw);
-    set({ loadedModelsBusy: true });
     try {
       const snap = await api.listLoadedModels(host, port, apiKey, false);
       if (seq !== loadedModelsSeq) return;
@@ -451,47 +401,6 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
       }
     } catch {
       // Silencioso para no inundar con toasts durante refrescos.
-    } finally {
-      if (seq === loadedModelsSeq) set({ loadedModelsBusy: false });
-    }
-  },
-
-  unloadLoadedModel: async (modelId) => {
-    const { config, serverSnapshot, extraArgsRaw, notify } = get();
-    const { host, port } =
-      serverSnapshot.pid !== null
-        ? { host: serverSnapshot.host, port: serverSnapshot.port }
-        : extractServerEndpoint(config);
-    const apiKey = extractCliApiKey(extraArgsRaw);
-    set({ busyAction: "stop" });
-    try {
-      await api.unloadModel(host, port, modelId, apiKey);
-      notify("success", `Modelo '${modelId}' descargado de memoria.`);
-      await Promise.all([get().pollHealth(), get().refreshLoadedModels()]);
-    } catch (err) {
-      notify("error", getErrorMessage(err));
-    } finally {
-      set({ busyAction: null });
-    }
-  },
-
-  stopBasaltProcess: async (pid) => {
-    const { notify } = get();
-    set({ busyAction: "stop" });
-    try {
-      const stopped = await api.stopBasaltProcess(pid);
-      set({ serverSnapshot: await api.getServerStatus() });
-      await Promise.all([get().pollHealth(), get().refreshLoadedModels()]);
-      notify(
-        stopped ? "success" : "info",
-        stopped
-          ? `Proceso Basalt (PID ${pid}) detenido.`
-          : `El proceso PID ${pid} ya no estaba activo.`,
-      );
-    } catch (err) {
-      notify("error", `No se pudo detener PID ${pid}: ${getErrorMessage(err)}`);
-    } finally {
-      set({ busyAction: null });
     }
   },
 
@@ -510,25 +419,6 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
       if (seq === healthSeq) set({ health: res });
     } catch {
       // Silencioso en polling periódico para no inundar la UI.
-    }
-  },
-
-  clearLogs: async () => {
-    set({ logs: [] });
-    if (!isTauriRuntime()) return;
-    try {
-      await api.clearLogs();
-    } catch (err) {
-      get().notify("error", `No se pudieron limpiar los logs: ${getErrorMessage(err)}`);
-    }
-  },
-
-  exportLogs: async (path, contentOverride) => {
-    try {
-      await api.exportLogs(path, contentOverride);
-      get().notify("success", `Logs exportados a ${path}`);
-    } catch (err) {
-      get().notify("error", `Error al exportar logs: ${getErrorMessage(err)}`);
     }
   },
 

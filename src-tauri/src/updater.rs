@@ -699,17 +699,11 @@ fn find_uv_binary() -> Option<PathBuf> {
 
 pub(crate) async fn run_uv_sync(install_root: &Path) -> Result<(), String> {
     let uv = find_uv_binary().ok_or_else(|| "no se encontró 'uv' en el sistema".to_string())?;
-    let mut cmd = Command::new(uv);
-    cmd.arg("sync")
-        .current_dir(install_root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_no_window(&mut cmd);
-    let output = tokio::time::timeout(Duration::from_secs(180), cmd.output())
-        .await
-        .map_err(|_| "uv sync superó el tiempo máximo (180 s)".to_string())?
-        .map_err(|e| format!("no se pudo ejecutar uv sync: {e}"))?;
+    let args = vec!["sync".to_string()];
+    let output =
+        crate::platform::run_cmd_capture(&uv, &args, Some(install_root), Duration::from_secs(180))
+            .await
+            .map_err(|e| format!("uv sync falló: {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(stderr.trim().chars().take(200).collect());
@@ -1043,14 +1037,10 @@ fn resolve_install_root(exec_path: &Path) -> Result<PathBuf, String> {
 }
 
 async fn detect_local_basalt_version(executable: &Path) -> (Option<String>, Option<String>) {
-    let mut cmd = Command::new(executable);
-    cmd.arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_no_window(&mut cmd);
-
-    let Ok(Ok(output)) = tokio::time::timeout(VERSION_TIMEOUT, cmd.output()).await else {
+    let args = vec!["--version".to_string()];
+    let Ok(output) =
+        crate::platform::run_cmd_capture(executable, &args, None, VERSION_TIMEOUT).await
+    else {
         return (None, None);
     };
     let combined = format!(
@@ -1115,16 +1105,7 @@ pub fn extract_version_string(text: &str) -> Option<String> {
 }
 
 pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
-    let clean = raw
-        .trim()
-        .trim_start_matches(['v', 'V'])
-        .split(['-', '+'])
-        .next()?;
-    let mut parts = clean.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
-    Some((major, minor, patch))
+    parse_semver_full(raw).map(|(maj, min, pat, _)| (maj, min, pat))
 }
 
 fn parse_semver_full(raw: &str) -> Option<(u64, u64, u64, Option<String>)> {

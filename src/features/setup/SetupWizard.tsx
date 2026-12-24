@@ -17,15 +17,10 @@ import {
 } from "@/lib/tauri";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { DetectedAgent } from "@/types/config";
-import {
-  GpuStep,
-  PathsStep,
-  PreferencesStep,
-  RuntimeStep,
-  SummaryStep,
-  WelcomeStep,
-  type WizardFormState,
-} from "./SetupWizardSteps";
+import { GpuStep, RuntimeStep } from "./steps/GpuAndRuntimeSteps";
+import { PreferencesStep, SummaryStep } from "./steps/PrefsAndSummarySteps";
+import { PathsStep, WelcomeStep } from "./steps/WelcomeAndPathsSteps";
+import type { WizardFormState } from "./steps/shared";
 
 const STEPS = [
   { id: "welcome", label: "Bienvenida" },
@@ -59,7 +54,7 @@ export function SetupWizard() {
 
   const [stepIndex, setStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.7.1");
+  const [appVersion, setAppVersion] = useState("0.7.2");
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installLog, setInstallLog] = useState<Record<string, string[]>>({});
