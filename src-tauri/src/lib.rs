@@ -131,6 +131,7 @@ pub fn run() {
             commands::inspect_system,
             commands::prepare_install_workspace,
             commands::install_prerequisite,
+            commands::cancel_prerequisite_install,
             commands::chat_stream,
             commands::cancel_chat_stream,
             commands::execute_chat_tool,

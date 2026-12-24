@@ -110,50 +110,50 @@ pub fn get_agent_environment() -> AgentEnvironmentInfo {
         fs::read_to_string(cfg_home.join("user-dirs.dirs")).ok()
     });
     let desktop_dir = home.as_deref().and_then(|h| {
-        let mut candidates = Vec::new();
+        let mut candidates = vec![h.join("Escritorio"), h.join("Desktop")];
+        #[cfg(windows)]
+        {
+            let mut win_dirs = Vec::new();
+            if let Some(onedrive) = std::env::var_os("OneDrive") {
+                let od = PathBuf::from(onedrive);
+                win_dirs.push(od.join("Escritorio"));
+                win_dirs.push(od.join("Desktop"));
+            }
+            win_dirs.push(h.join("OneDrive").join("Escritorio"));
+            win_dirs.push(h.join("OneDrive").join("Desktop"));
+            candidates.splice(0..0, win_dirs);
+        }
         #[cfg(target_os = "linux")]
         if let Some(ref content) = xdg_dirs_content {
             if let Some(p) = parse_xdg_user_dir(content, "XDG_DESKTOP_DIR", h) {
-                candidates.push(p);
+                candidates.insert(0, p);
             }
         }
-        #[cfg(windows)]
-        {
-            if let Some(onedrive) = std::env::var_os("OneDrive") {
-                let od = PathBuf::from(onedrive);
-                candidates.push(od.join("Escritorio"));
-                candidates.push(od.join("Desktop"));
-            }
-            candidates.push(h.join("OneDrive").join("Escritorio"));
-            candidates.push(h.join("OneDrive").join("Desktop"));
-        }
-        candidates.push(h.join("Escritorio"));
-        candidates.push(h.join("Desktop"));
         candidates
             .into_iter()
             .find(|p| p.is_dir())
             .map(|p| p.to_string_lossy().into_owned())
     });
     let documents_dir = home.as_deref().and_then(|h| {
-        let mut candidates = Vec::new();
+        let mut candidates = vec![h.join("Documentos"), h.join("Documents")];
+        #[cfg(windows)]
+        {
+            let mut win_dirs = Vec::new();
+            if let Some(onedrive) = std::env::var_os("OneDrive") {
+                let od = PathBuf::from(onedrive);
+                win_dirs.push(od.join("Documentos"));
+                win_dirs.push(od.join("Documents"));
+            }
+            win_dirs.push(h.join("OneDrive").join("Documentos"));
+            win_dirs.push(h.join("OneDrive").join("Documents"));
+            candidates.splice(0..0, win_dirs);
+        }
         #[cfg(target_os = "linux")]
         if let Some(ref content) = xdg_dirs_content {
             if let Some(p) = parse_xdg_user_dir(content, "XDG_DOCUMENTS_DIR", h) {
-                candidates.push(p);
+                candidates.insert(0, p);
             }
         }
-        #[cfg(windows)]
-        {
-            if let Some(onedrive) = std::env::var_os("OneDrive") {
-                let od = PathBuf::from(onedrive);
-                candidates.push(od.join("Documentos"));
-                candidates.push(od.join("Documents"));
-            }
-            candidates.push(h.join("OneDrive").join("Documentos"));
-            candidates.push(h.join("OneDrive").join("Documents"));
-        }
-        candidates.push(h.join("Documentos"));
-        candidates.push(h.join("Documents"));
         candidates
             .into_iter()
             .find(|p| p.is_dir())

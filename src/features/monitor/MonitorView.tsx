@@ -70,6 +70,8 @@ export function MonitorView() {
   const notify = useBasaltStore((s) => s.notify);
 
   const [subTab, setSubTab] = useState<"logs" | "environment">("logs");
+  const [logLevelFilter, setLogLevelFilter] = useState<"all" | "warn" | "error">("all");
+  const [logQuery, setLogQuery] = useState("");
   const [syncingUv, setSyncingUv] = useState(false);
   const { copied: copiedUrl, copy } = useCopyFeedback();
 
@@ -78,10 +80,18 @@ export function MonitorView() {
   const endpoint = extractServerEndpoint(config);
   const meta = SERVER_STATUS_META[snapshot.status];
 
-  const renderedLogs = useMemo(
-    () => (logs.length > MAX_RENDERED_LOGS ? logs.slice(-MAX_RENDERED_LOGS) : logs),
-    [logs],
-  );
+  const renderedLogs = useMemo(() => {
+    const q = logQuery.trim().toLowerCase();
+    const filtered = logs.filter((entry) => {
+      if (logLevelFilter === "error" && entry.level !== "error") return false;
+      if (logLevelFilter === "warn" && entry.level !== "warn" && entry.level !== "error") {
+        return false;
+      }
+      if (q && !entry.message.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    return filtered.length > MAX_RENDERED_LOGS ? filtered.slice(-MAX_RENDERED_LOGS) : filtered;
+  }, [logLevelFilter, logQuery, logs]);
 
   useEffect(() => {
     void refreshLoadedModels();
@@ -110,7 +120,7 @@ export function MonitorView() {
     setSyncingUv(true);
     try {
       await api.syncPythonEnv(projectDir);
-      notify("success", `uv sync completado en ${projectDir}`);
+      notify("success", `${t.extra.uvSyncDonePrefix} ${projectDir}`);
       await startServer();
     } catch (err) {
       notify("error", String(err));
@@ -127,7 +137,7 @@ export function MonitorView() {
 
   const handleCopyApiUrl = async () => {
     if (await copy(endpoint.apiBaseUrl)) {
-      notify("success", `URL copiada: ${endpoint.apiBaseUrl}`);
+      notify("success", `${t.extra.urlCopiedPrefix}: ${endpoint.apiBaseUrl}`);
     }
   };
 
@@ -610,39 +620,71 @@ export function MonitorView() {
         );
       })()}
 
-      <div
-        role="tablist"
-        aria-label={t.nav.monitor}
-        className="flex items-center gap-1 border-b border-border/60 pb-2"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "logs"}
-          onClick={() => setSubTab("logs")}
-          className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
-            subTab === "logs"
-              ? "bg-secondary text-foreground ring-1 ring-border"
-              : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
-          }`}
-        >
-          <Terminal className="h-3.5 w-3.5" />
-          {t.monitor.logsTitle}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "environment"}
-          onClick={() => setSubTab("environment")}
-          className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
-            subTab === "environment"
-              ? "bg-secondary text-foreground ring-1 ring-border"
-              : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
-          }`}
-        >
-          <Stethoscope className="h-3.5 w-3.5" />
-          {t.nav.diagnostics}
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
+        <div role="tablist" aria-label={t.nav.monitor} className="flex items-center gap-1">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "logs"}
+            onClick={() => setSubTab("logs")}
+            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
+              subTab === "logs"
+                ? "bg-secondary text-foreground ring-1 ring-border"
+                : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
+            }`}
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            {t.monitor.logsTitle}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "environment"}
+            onClick={() => setSubTab("environment")}
+            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
+              subTab === "environment"
+                ? "bg-secondary text-foreground ring-1 ring-border"
+                : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
+            }`}
+          >
+            <Stethoscope className="h-3.5 w-3.5" />
+            {t.nav.diagnostics}
+          </button>
+        </div>
+
+        {subTab === "logs" && (
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                ["all", t.extra.logFilterAll],
+                ["warn", t.extra.logFilterWarn],
+                ["error", t.extra.logFilterError],
+              ] as const
+            ).map(([level, label]) => (
+              <button
+                key={level}
+                type="button"
+                aria-pressed={logLevelFilter === level}
+                onClick={() => setLogLevelFilter(level)}
+                className={`h-7 cursor-pointer rounded-md px-2 text-[11px] font-medium transition-colors ${
+                  logLevelFilter === level
+                    ? "bg-secondary text-foreground ring-1 ring-border"
+                    : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <input
+              type="search"
+              value={logQuery}
+              onChange={(e) => setLogQuery(e.target.value)}
+              placeholder={t.extra.logSearchPh}
+              aria-label={t.extra.logSearchPh}
+              className="h-7 w-40 rounded-md border border-border/70 bg-background px-2 text-[11px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-brand/60"
+            />
+          </div>
+        )}
       </div>
 
       {subTab === "environment" ? (

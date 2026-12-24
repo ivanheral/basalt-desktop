@@ -590,6 +590,11 @@ pub async fn install_prerequisite(
 }
 
 #[tauri::command]
+pub fn cancel_prerequisite_install() -> bool {
+    system_inspector::cancel_prerequisite_install()
+}
+
+#[tauri::command]
 pub async fn chat_stream(
     app: AppHandle,
     chat: State<'_, ChatManager>,

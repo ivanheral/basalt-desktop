@@ -1,5 +1,5 @@
 import type { StateCreator } from "zustand";
-import { detectBrowserLocale } from "@/i18n/translations";
+import { detectBrowserLocale, getLocaleDict, normalizeLocale } from "@/i18n/translations";
 import { removeFlagFromCliArgs, removeFlagFromConfig } from "@/lib/modelSwitch";
 import { api, isTauriRuntime } from "@/lib/tauri";
 import { pathKey } from "@/lib/utils";
@@ -258,7 +258,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     if (!isTauriRuntime()) return;
     try {
       await api.saveSettings(next);
-      get().notify("success", "Ajustes del entorno guardados.");
+      get().notify("success", getLocaleDict(normalizeLocale(next.language)).extra.noticeSettingsSaved);
     } catch (err) {
       get().notify("error", `No se pudieron guardar los ajustes: ${getErrorMessage(err)}`);
     }
@@ -337,7 +337,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
         "success",
         count > 0
           ? `Se detuvo ${count} proceso(s) de Basalt.`
-          : "No había modelos ni procesos de Basalt activos.",
+          : getLocaleDict(normalizeLocale(get().settings.language)).extra.noticeNoModelsStopped,
       );
       return true;
     } catch (err) {
@@ -428,8 +428,9 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
 
   runDoctor: async () => {
     const { settings, extraArgsRaw, notify } = get();
+    const extra = getLocaleDict(normalizeLocale(settings.language)).extra;
     if (!settings.basaltExecutable.trim()) {
-      return notify("warn", "Selecciona primero la ruta del ejecutable basalt.");
+      return notify("warn", extra.noticeNoExe);
     }
     const { args } = splitCliArgs(extraArgsRaw);
     set({ doctorRunning: true });
@@ -442,12 +443,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
         extraArgs: args,
       });
       set({ doctorReport: report });
-      notify(
-        report.ok ? "success" : "warn",
-        report.ok
-          ? "basalt doctor completado sin errores."
-          : "basalt doctor detectó advertencias o errores.",
-      );
+      notify(report.ok ? "success" : "warn", report.ok ? extra.noticeDoctorOk : extra.noticeDoctorWarn);
     } catch (err) {
       notify("error", `Error al ejecutar basalt doctor: ${getErrorMessage(err)}`);
     } finally {
@@ -548,8 +544,9 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
 
   runConfigCheck: async () => {
     const { settings, config, runtimeConfigPath, notify } = get();
+    const extra = getLocaleDict(normalizeLocale(settings.language)).extra;
     if (!settings.basaltExecutable.trim()) {
-      return notify("warn", "Selecciona primero el ejecutable basalt.");
+      return notify("warn", extra.noticeNoExe);
     }
     // Escribe siempre en runtimeConfigPath para validar el estado actual sin sobrescribir archivos externos.
     try {
@@ -561,9 +558,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
       });
       notify(
         res.ok ? "success" : "error",
-        res.ok
-          ? "basalt config check validó la configuración correctamente."
-          : "basalt config check reportó errores en la configuración.",
+        res.ok ? extra.noticeConfigCheckOk : extra.noticeConfigCheckErr,
       );
     } catch (err) {
       notify("error", `Error al validar con basalt: ${getErrorMessage(err)}`);

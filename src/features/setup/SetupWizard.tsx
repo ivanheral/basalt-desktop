@@ -54,7 +54,7 @@ export function SetupWizard() {
 
   const [stepIndex, setStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.7.2");
+  const [appVersion, setAppVersion] = useState("0.7.4");
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installLog, setInstallLog] = useState<Record<string, string[]>>({});
@@ -152,10 +152,20 @@ export function SetupWizard() {
         notify("error", `${t.extra.wizardInstallFailed} (exit ${res.exitCode ?? "?"})`);
       }
     } catch (err) {
-      notify("error", `${t.extra.wizardInstallFailed}: ${String(err)}`);
+      const msg = String(err);
+      if (/cancelad/i.test(msg)) {
+        notify("info", t.extra.wizardInstallCancelled);
+      } else {
+        notify("error", `${t.extra.wizardInstallFailed}: ${msg}`);
+      }
     } finally {
       setInstallingId(null);
     }
+  };
+
+  const handleCancelInstall = async () => {
+    if (!isTauriRuntime()) return;
+    await api.cancelPrerequisiteInstall().catch(() => {});
   };
 
   const handleRescan = async () => {
@@ -387,6 +397,7 @@ export function SetupWizard() {
               onRescan={() => void handleRescan()}
               onRunDoctor={() => void handleRunDoctor()}
               onInstallPrereq={(id) => void handleInstallPrereq(id)}
+              onCancelInstall={() => void handleCancelInstall()}
               onCommandCopied={() => notify("success", t.extra.copiedLabel)}
             />
           )}

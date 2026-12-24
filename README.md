@@ -286,7 +286,7 @@ basalt-desktop/
 └── src-tauri/                  # Tauri v2 Rust backend
     ├── capabilities/           # Minimal window permission manifest
     ├── icons/                  # PNG, ICO & ICNS app icons
-    ├── Info.plist              # macOS NSAppleEventsUsageDescription
+    ├── Info.plist              # macOS AppleEvents, Desktop & Documents usage descriptions
     └── src/
         ├── commands/mod.rs     # 53 IPC commands exposed to the frontend
         ├── agent_tools.rs      # Workspace-scoped chat agent tools (+ XDG user-dirs)
@@ -308,7 +308,7 @@ basalt-desktop/
 ## Security & Reliability
 
 - **No secrets in JSON:** `api-key` and `api-key-file` are rejected by both frontend validation and `config_manager.rs`; pass them only via CLI arguments.
-- **Ephemeral credentials & safe Unix scripts:** HF tokens stay strictly in memory; Linux `.sh` agent launch scripts (`0o700`) never embed secrets (passed via `Command::env`); Windows `.ps1` scripts include UTF-8 BOM and self-delete.
+- **Ephemeral credentials & safe Unix scripts:** HF tokens stay strictly in memory; Unix `.sh` agent launch scripts are created directly with mode `0o700` (so D-Bus terminals on Linux and `osascript` on macOS receive env vars reliably), register an `EXIT`/`HUP`/`INT`/`TERM` trap, and unlink themselves before `cd`; Windows `.ps1` scripts include UTF-8 BOM and self-delete.
 - **Explicit agent approvals:** chat agent `write_file` and `run_command` actions always require user approval (`Allow` / `Deny`) before running.
 - **Safe `uv sync` & `.git` update guard:** `sync_python_env` requires `uv.lock` alongside `CMakeLists.txt`/`pyproject.toml`; `updater.rs` never overwrites `.git` source checkouts and rolls back `bin/` on copy errors.
 - **No shell injection:** external binaries (`basalt`, `basalt-probe`, `taskkill`, `nvidia-smi`, `python`, `nvcc`, `tar`, `uv`) spawn with vectorized arguments and no shell (`CREATE_NO_WINDOW` on Windows).
@@ -348,8 +348,12 @@ npm run tauri build -- --bundles msi,nsis
 
 ## CI/CD & Releases
 
-- **`ci.yml`:** runs on every `push` to `main` and `pull_request` (Node 24 actions) — frontend lint, typecheck, Vitest (`35` tests), Vite production build (`~464 kB` main bundle), plus `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (`58` tests) on `ubuntu-latest`, `windows-latest`, and `macos-latest`.
-- **`release.yml`:** on `v*.*.*` tags (or manual dispatch), creates a release, builds native installers via `tauri-apps/tauri-action@v0` across **Windows**, **Ubuntu 22.04**, and **macOS**, uploads **`SHA256SUMS.txt`**, and automatically publishes the release (`gh release edit "$TAG" --draft=false --latest`).
+- **`ci.yml`:** runs on every `push` to `main` and `pull_request` (Node 24 actions) — frontend lint, typecheck, Vitest (`38` tests), Vite production build, Tauri config sanity checks (`tauri.conf.json`, `installer-hooks.nsh`, `plutil -lint Info.plist` on macOS), plus `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (`67` tests) on `ubuntu-latest`, `windows-latest`, and `macos-latest`.
+- **`release.yml`:** on `v*.*.*` tags (or manual dispatch), creates a release, builds native installers via `tauri-apps/tauri-action@v0` across **Windows** (`.msi`/`.exe`), **Ubuntu 22.04** (`.AppImage`/`.deb`), and **macOS** (`.dmg`), verifies all expected bundle patterns exist, uploads **`SHA256SUMS.txt`**, and publishes (`--draft=false --latest`). Release binaries use `[profile.release]` (`lto = "thin"`, `codegen-units = 1`, `strip = true`).
+
+> **Platform notes:**
+> - **Ubuntu 24.04+ (AppImage):** install `libfuse2t64` if launching the `.AppImage` reports a missing `libfuse.so.2`.
+> - **macOS (unsigned `.dmg`):** if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Basalt Desktop.app"`.
 
 ---
 

@@ -83,9 +83,9 @@ function normalizePathKey(raw: string): string {
 }
 
 function fileNameKey(raw: string): string {
-  const norm = normalizePathKey(raw);
+  const norm = raw.trim().replace(/\\/g, "/");
   const parts = norm.split("/");
-  return parts[parts.length - 1] ?? norm;
+  return (parts[parts.length - 1] ?? norm).toLowerCase();
 }
 
 export function normalizeFlagName(flag: string): string {

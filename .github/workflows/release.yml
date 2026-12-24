@@ -131,6 +131,12 @@ jobs:
           mkdir -p artifacts
           gh release download "$TAG" --dir artifacts --clobber
           cd artifacts
+          for pattern in "*.msi" "*.exe" "*.AppImage" "*.deb" "*.dmg"; do
+            if ! compgen -G "$pattern" > /dev/null; then
+              echo "::error::Falta el artefacto esperado: $pattern"
+              exit 1
+            fi
+          done
           rm -f SHA256SUMS.txt
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt

@@ -9,6 +9,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Terminal,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -414,6 +415,7 @@ export function AgentsView() {
           {installedAgents.map((agent) => {
             const usesJson = JSON_CONFIG_AGENTS.has(agent.id);
             const globalHint = GLOBAL_CONFIG_HINTS[agent.id];
+            const customDir = workdirs[agent.id]?.trim();
             return (
               <Card key={agent.id} className="border-border/80">
                 <CardHeader className="space-y-1.5 pb-3">
@@ -442,6 +444,29 @@ export function AgentsView() {
                       </span>
                     ) : null}
                   </p>
+                  {customDir && (
+                    <div className="flex items-center gap-1.5 rounded-md bg-secondary/40 px-2 py-1 text-[10px] text-muted-foreground">
+                      <FolderOpen className="h-3 w-3 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate font-mono" title={customDir}>
+                        {customDir}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`${t.extra.agentsWorkdirClearAria} (${agent.name})`}
+                        className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
+                        onClick={() => {
+                          setWorkdirs((prev) => {
+                            const next = { ...prev };
+                            delete next[agent.id];
+                            writeStorage(WORKDIRS_STORAGE_KEY, JSON.stringify(next));
+                            return next;
+                          });
+                        }}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
                 </CardHeader>
                 <CardContent className="flex items-center gap-2">
                   <Button

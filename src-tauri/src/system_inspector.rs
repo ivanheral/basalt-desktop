@@ -17,8 +17,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const EVENT_INSTALL_PROGRESS: &str = "basalt://install-progress";
 static INSTALL_ACTIVE: AtomicBool = AtomicBool::new(false);
+static INSTALL_CANCEL: AtomicBool = AtomicBool::new(false);
 const CMD_TIMEOUT: Duration = Duration::from_secs(5);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Solicita cancelar la instalación en curso de un prerrequisito.
+pub fn cancel_prerequisite_install() -> bool {
+    if !INSTALL_ACTIVE.load(Ordering::SeqCst) {
+        return false;
+    }
+    INSTALL_CANCEL.store(true, Ordering::SeqCst);
+    true
+}
 
 /// Información detectada de una GPU en el sistema del usuario.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1526,9 +1536,11 @@ pub async fn install_prerequisite(
     struct ResetInstall;
     impl Drop for ResetInstall {
         fn drop(&mut self) {
+            INSTALL_CANCEL.store(false, Ordering::SeqCst);
             INSTALL_ACTIVE.store(false, Ordering::SeqCst);
         }
     }
+    INSTALL_CANCEL.store(false, Ordering::SeqCst);
     let _guard = ResetInstall;
 
     let trimmed_id = id.trim().to_ascii_lowercase();
@@ -1581,37 +1593,60 @@ pub async fn install_prerequisite(
     }
     drop(tx);
 
-    let wait_res = tokio::time::timeout(INSTALL_TIMEOUT, async {
-        while let Some(line) = rx.recv().await {
-            let trimmed = line.trim();
-            if !trimmed.is_empty() {
-                if lines_buf.len() >= 120 {
-                    lines_buf.remove(0);
+    let deadline = tokio::time::Instant::now() + INSTALL_TIMEOUT;
+    let mut cancelled = false;
+    let mut timed_out = false;
+    loop {
+        if INSTALL_CANCEL.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            timed_out = true;
+            break;
+        }
+        match tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+            Ok(Some(line)) => {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    if lines_buf.len() >= 120 {
+                        lines_buf.remove(0);
+                    }
+                    lines_buf.push(trimmed.to_string());
+                    emit("output", trimmed.to_string(), None, None);
                 }
-                lines_buf.push(trimmed.to_string());
-                emit("output", trimmed.to_string(), None, None);
             }
+            Ok(None) => break,
+            Err(_) => continue,
         }
-        child.wait().await
-    })
-    .await;
+    }
 
-    let status = match wait_res {
-        Ok(Ok(st)) => st,
-        Ok(Err(e)) => {
-            let msg = format!("error esperando al instalador: {e}");
-            emit("error", msg.clone(), Some(false), None);
-            return Err(msg);
+    if cancelled || timed_out {
+        if let Some(p) = pid {
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::process_manager::kill_process_tree_by_pid_blocking(p);
+            })
+            .await;
         }
-        Err(_) => {
-            if let Some(p) = pid {
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::process_manager::kill_process_tree_by_pid_blocking(p);
-                })
-                .await;
-            }
-            let _ = child.kill().await;
-            let msg = "la instalación superó el tiempo máximo (15 min)".to_string();
+        let _ = child.kill().await;
+        let msg = if cancelled {
+            "instalación cancelada por el usuario".to_string()
+        } else {
+            "la instalación superó el tiempo máximo (15 min)".to_string()
+        };
+        emit(
+            if cancelled { "cancelled" } else { "error" },
+            msg.clone(),
+            Some(false),
+            None,
+        );
+        return Err(msg);
+    }
+
+    let status = match child.wait().await {
+        Ok(st) => st,
+        Err(e) => {
+            let msg = format!("error esperando al instalador: {e}");
             emit("error", msg.clone(), Some(false), None);
             return Err(msg);
         }

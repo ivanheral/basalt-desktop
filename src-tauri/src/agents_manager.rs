@@ -565,9 +565,14 @@ fn find_agent_executable(agent_id: &str, bins: &[&str]) -> Option<PathBuf> {
         }
         #[cfg(unix)]
         {
+            struct NvmVersion {
+                parsed: Option<(u64, u64, u64)>,
+                name: String,
+                bin_dir: PathBuf,
+            }
             let nvm_node = h.join(".nvm").join("versions").join("node");
             if let Ok(entries) = std::fs::read_dir(nvm_node) {
-                let mut versions: Vec<(Option<(u64, u64, u64)>, String, PathBuf)> = entries
+                let mut versions: Vec<NvmVersion> = entries
                     .flatten()
                     .filter_map(|e| {
                         let name = e.file_name().to_string_lossy().into_owned();
@@ -588,11 +593,15 @@ fn find_agent_executable(agent_id: &str, bins: &[&str]) -> Option<PathBuf> {
                                 .unwrap_or(0);
                             Some((maj, min, pat))
                         })();
-                        Some((parsed, name, bin_dir))
+                        Some(NvmVersion {
+                            parsed,
+                            name,
+                            bin_dir,
+                        })
                     })
                     .collect();
-                versions.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-                dirs.extend(versions.into_iter().map(|(_, _, p)| p));
+                versions.sort_by(|a, b| b.parsed.cmp(&a.parsed).then_with(|| b.name.cmp(&a.name)));
+                dirs.extend(versions.into_iter().map(|v| v.bin_dir));
             }
         }
     }

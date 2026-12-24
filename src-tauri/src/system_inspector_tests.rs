@@ -122,6 +122,12 @@ fn resolve_prereq_command_rejects_unknown_ids() {
 }
 
 #[test]
+fn cancel_prerequisite_install_returns_false_when_idle() {
+    INSTALL_ACTIVE.store(false, Ordering::SeqCst);
+    assert!(!cancel_prerequisite_install());
+}
+
+#[test]
 fn parse_macos_system_profiler_gpus_distinguishes_apple_and_intel() {
     let sample = r#"{
   "SPDisplaysDataType": [

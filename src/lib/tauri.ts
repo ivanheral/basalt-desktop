@@ -179,6 +179,7 @@ export const api = {
       id,
       pythonPath: pythonPath || null,
     }),
+  cancelPrerequisiteInstall: () => call<boolean>("cancel_prerequisite_install"),
   chatStream: (request: ChatStreamRequest) =>
     call<ChatMetrics>("chat_stream", { request }),
   cancelChatStream: (requestId: string) =>

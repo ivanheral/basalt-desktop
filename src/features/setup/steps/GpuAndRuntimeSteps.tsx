@@ -155,6 +155,7 @@ export function RuntimeStep({
   onRescan,
   onRunDoctor,
   onInstallPrereq,
+  onCancelInstall,
   onCommandCopied,
 }: {
   inspection: SystemInspection | null;
@@ -168,6 +169,7 @@ export function RuntimeStep({
   onRescan: () => void;
   onRunDoctor: () => void;
   onInstallPrereq: (id: string) => void;
+  onCancelInstall: () => void;
   onCommandCopied: () => void;
 }) {
   const { t } = useI18n();
@@ -240,7 +242,7 @@ export function RuntimeStep({
                 {inspection.python.recommendation}
               </p>
               {showPythonInstall && (
-                <div className="pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <ConfirmButton
                     size="sm"
                     variant="secondary"
@@ -258,6 +260,12 @@ export function RuntimeStep({
                       ? t.header.installing
                       : `${t.extra.wizardInstallBtn} Python`}
                   </ConfirmButton>
+                  {installingId === "python" && (
+                    <Button size="sm" variant="ghost" onClick={onCancelInstall}>
+                      <XCircle className="h-3.5 w-3.5" />
+                      {t.extra.cancelInstallBtn}
+                    </Button>
+                  )}
                 </div>
               )}
               {installLog.python && installLog.python.length > 0 && (
@@ -302,7 +310,7 @@ export function RuntimeStep({
                 {inspection.cuda.recommendation}
               </p>
               {showCudaInstall && (
-                <div className="pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <ConfirmButton
                     size="sm"
                     variant="secondary"
@@ -320,6 +328,12 @@ export function RuntimeStep({
                       ? t.header.installing
                       : `${t.extra.wizardInstallBtn} CUDA`}
                   </ConfirmButton>
+                  {installingId === "cuda" && (
+                    <Button size="sm" variant="ghost" onClick={onCancelInstall}>
+                      <XCircle className="h-3.5 w-3.5" />
+                      {t.extra.cancelInstallBtn}
+                    </Button>
+                  )}
                 </div>
               )}
               {installLog.cuda && installLog.cuda.length > 0 && (

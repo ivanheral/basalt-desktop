@@ -39,6 +39,10 @@ jobs:
       - name: Build de producción
         run: npm run build
 
+      - name: Validar configuración de empaquetado Tauri
+        run: |
+          node -e "const fs=require('fs'); const cfg=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); if(!cfg.version||!cfg.identifier) process.exit(1); if(!fs.existsSync('src-tauri/nsis/installer-hooks.nsh')) process.exit(1); if(!fs.existsSync('src-tauri/Info.plist')) process.exit(1);"
+
   rust:
     name: Backend Rust (${{ matrix.os }})
     strategy:
@@ -75,6 +79,10 @@ jobs:
 
       - name: Verificar formato (cargo fmt)
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Validar Info.plist (macOS)
+        if: matrix.os == 'macos-latest'
+        run: plutil -lint src-tauri/Info.plist
 
       - name: Clippy estricto
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

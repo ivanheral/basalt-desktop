@@ -130,11 +130,20 @@ describe("MonitorView (unificado)", () => {
     expect(screen.queryByText("Modelos y procesos activos")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Descargar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Parar todos" })).not.toBeInTheDocument();
-    // Consola de logs muestra solo el log sin barra de filtros/botones.
+    // Consola de logs muestra el log con filtro compacto en la misma fila de pestañas (sin Auto-scroll/Exportar).
     expect(screen.getByText("Lanzando (PID 100): basalt serve")).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText("Filtrar…")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Auto-scroll" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Exportar" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Errores" }));
+    expect(screen.queryByText("Lanzando (PID 100): basalt serve")).not.toBeInTheDocument();
+    expect(screen.getByText("[server] error: unknown argument: --drafter")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Todos" }));
+    fireEvent.change(screen.getByPlaceholderText("Buscar en logs…"), {
+      target: { value: "PID 100" },
+    });
+    expect(screen.getByText("Lanzando (PID 100): basalt serve")).toBeInTheDocument();
+    expect(screen.queryByText("[server] error: unknown argument: --drafter")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Buscar en logs…"), { target: { value: "" } });
     // Solo queda el botón icono de limpiar del gráfico tok/s, ninguno en la consola de logs.
     expect(screen.getAllByRole("button", { name: "Limpiar gráfico" })).toHaveLength(1);
 
