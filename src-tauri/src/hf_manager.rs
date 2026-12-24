@@ -266,6 +266,35 @@ impl HfManager {
     }
 }
 
+fn emit_hf_cancelled(
+    app: &AppHandle,
+    progress: &mut HfDownloadProgress,
+    downloaded: u64,
+    total_bytes: Option<u64>,
+) {
+    progress.status = "cancelled".to_string();
+    progress.downloaded_bytes = downloaded;
+    progress.total_bytes = total_bytes;
+    progress.percent = compute_percent(downloaded, total_bytes);
+    progress.speed_bytes_per_sec = 0.0;
+    let _ = app.emit(EVENT_HF_PROGRESS, &*progress);
+}
+
+fn parse_content_range_total(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cr| cr.rsplit_once('/'))
+        .and_then(|(_, total)| total.trim().parse::<u64>().ok())
+}
+
+fn with_hf_auth(req: reqwest::RequestBuilder, token: Option<&str>) -> reqwest::RequestBuilder {
+    match token.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(tok) => req.header(AUTHORIZATION, format!("Bearer {tok}")),
+        None => req,
+    }
+}
+
 fn emit_hf_error(app: &AppHandle, progress: &mut HfDownloadProgress, msg: String) -> String {
     progress.status = "error".to_string();
     progress.speed_bytes_per_sec = 0.0;
@@ -350,12 +379,12 @@ async fn run_streaming_download(
 
     let status = response.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-        let msg =
-            "acceso denegado por Hugging Face (si el repo es privado o gated, añade tu HF Token)";
-        progress.status = "error".to_string();
-        progress.error = Some(msg.to_string());
-        let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-        return Err(msg.to_string());
+        return Err(emit_hf_error(
+            app,
+            &mut progress,
+            "acceso denegado por Hugging Face (si el repo es privado o gated, añade tu HF Token)"
+                .to_string(),
+        ));
     }
     let mut downloaded: u64;
     let start_offset: u64;
@@ -363,19 +392,9 @@ async fn run_streaming_download(
     let started_at = Instant::now();
 
     if status == StatusCode::RANGE_NOT_SATISFIABLE && existing_bytes > 0 {
-        // En 416 solo usamos Content-Range (no Content-Length, que suele ser el tamaño del cuerpo de error).
-        let mut remote_len = response
-            .headers()
-            .get("content-range")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|cr| cr.rsplit_once('/'))
-            .and_then(|(_, total)| total.trim().parse::<u64>().ok());
+        let mut remote_len = parse_content_range_total(response.headers());
         if remote_len.is_none() {
-            let mut head_req = client.head(&url);
-            if let Some(tok) = token.map(str::trim).filter(|s| !s.is_empty()) {
-                head_req = head_req.header(AUTHORIZATION, format!("Bearer {tok}"));
-            }
-            if let Ok(resp) = head_req.send().await {
+            if let Ok(resp) = with_hf_auth(client.head(&url), token).send().await {
                 if resp.status().is_success() {
                     remote_len = resp
                         .headers()
@@ -387,24 +406,16 @@ async fn run_streaming_download(
             }
         }
         if remote_len.is_none() {
-            // Respaldo con GET Range: bytes=0-0 (Hugging Face devuelve Content-Range: bytes 0-0/TOTAL).
-            let mut probe_req = client.get(&url).header(RANGE, "bytes=0-0");
-            if let Some(tok) = token.map(str::trim).filter(|s| !s.is_empty()) {
-                probe_req = probe_req.header(AUTHORIZATION, format!("Bearer {tok}"));
-            }
-            if let Ok(resp) = probe_req.send().await {
-                remote_len = resp
-                    .headers()
-                    .get("content-range")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|cr| cr.rsplit_once('/'))
-                    .and_then(|(_, total)| total.trim().parse::<u64>().ok())
-                    .or_else(|| {
-                        resp.headers()
-                            .get("x-linked-size")
-                            .and_then(|v| v.to_str().ok())
-                            .and_then(|s| s.parse::<u64>().ok())
-                    });
+            if let Ok(resp) = with_hf_auth(client.get(&url).header(RANGE, "bytes=0-0"), token)
+                .send()
+                .await
+            {
+                remote_len = parse_content_range_total(resp.headers()).or_else(|| {
+                    resp.headers()
+                        .get("x-linked-size")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.parse::<u64>().ok())
+                });
             }
         }
         if remote_len == Some(existing_bytes) {
@@ -414,35 +425,35 @@ async fn run_streaming_download(
         } else if let Some(actual_remote) = remote_len {
             if existing_bytes > actual_remote {
                 let _ = tokio::fs::remove_file(part_path).await;
-                let msg = format!(
-                    "el archivo parcial ({existing_bytes} B) supera el tamaño remoto ({actual_remote} B); reintenta la descarga"
-                );
-                progress.status = "error".to_string();
-                progress.error = Some(msg.clone());
-                let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-                return Err(msg);
+                return Err(emit_hf_error(
+                    app,
+                    &mut progress,
+                    format!(
+                        "el archivo parcial ({existing_bytes} B) supera el tamaño remoto ({actual_remote} B); reintenta la descarga"
+                    ),
+                ));
             }
-            let msg = format!(
-                "el servidor rechazó reanudar (HTTP 416) con tamaño local {existing_bytes} B de {actual_remote} B; se conservó el .part"
-            );
-            progress.status = "error".to_string();
-            progress.error = Some(msg.clone());
-            let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-            return Err(msg);
+            return Err(emit_hf_error(
+                app,
+                &mut progress,
+                format!(
+                    "el servidor rechazó reanudar (HTTP 416) con tamaño local {existing_bytes} B de {actual_remote} B; se conservó el .part"
+                ),
+            ));
         } else {
-            // Nunca borramos un .part si no se pudo confirmar el tamaño remoto.
-            let msg = "no se pudo confirmar el tamaño remoto tras HTTP 416; se conservó el archivo .part para reintentar";
-            progress.status = "error".to_string();
-            progress.error = Some(msg.to_string());
-            let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-            return Err(msg.to_string());
+            return Err(emit_hf_error(
+                app,
+                &mut progress,
+                "no se pudo confirmar el tamaño remoto tras HTTP 416; se conservó el archivo .part para reintentar"
+                    .to_string(),
+            ));
         }
     } else if !status.is_success() {
-        let msg = format!("Hugging Face respondió HTTP {status}");
-        progress.status = "error".to_string();
-        progress.error = Some(msg.clone());
-        let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-        return Err(msg);
+        return Err(emit_hf_error(
+            app,
+            &mut progress,
+            format!("Hugging Face respondió HTTP {status}"),
+        ));
     } else {
         let resumed = status == StatusCode::PARTIAL_CONTENT && existing_bytes > 0;
         start_offset = if resumed { existing_bytes } else { 0 };
@@ -454,14 +465,14 @@ async fn run_streaming_download(
             if let Some(free) = query_disk_space(parent).free_bytes {
                 let margin = 128 * 1024 * 1024;
                 if remaining > 0 && free < remaining.saturating_add(margin) {
-                    let msg = format!(
-                        "espacio insuficiente en disco (faltan ~{} MiB)",
-                        remaining.saturating_sub(free.saturating_sub(margin)) / (1024 * 1024)
-                    );
-                    progress.status = "error".to_string();
-                    progress.error = Some(msg.clone());
-                    let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-                    return Err(msg);
+                    return Err(emit_hf_error(
+                        app,
+                        &mut progress,
+                        format!(
+                            "espacio insuficiente en disco (faltan ~{} MiB)",
+                            remaining.saturating_sub(free.saturating_sub(margin)) / (1024 * 1024)
+                        ),
+                    ));
                 }
             }
         }
@@ -484,11 +495,7 @@ async fn run_streaming_download(
         loop {
             if cancel_flag.load(Ordering::SeqCst) {
                 let _ = file.flush().await;
-                progress.status = "cancelled".to_string();
-                progress.downloaded_bytes = downloaded;
-                progress.percent = compute_percent(downloaded, total_bytes);
-                progress.speed_bytes_per_sec = 0.0;
-                let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                emit_hf_cancelled(app, &mut progress, downloaded, total_bytes);
                 return Ok(progress);
             }
 
@@ -500,11 +507,7 @@ async fn run_streaming_download(
             {
                 None => {
                     let _ = file.flush().await;
-                    progress.status = "cancelled".to_string();
-                    progress.downloaded_bytes = downloaded;
-                    progress.percent = compute_percent(downloaded, total_bytes);
-                    progress.speed_bytes_per_sec = 0.0;
-                    let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                    emit_hf_cancelled(app, &mut progress, downloaded, total_bytes);
                     return Ok(progress);
                 }
                 Some(item) => item,
@@ -613,27 +616,22 @@ async fn run_streaming_download(
         let actual = match actual_res {
             Ok(hex) => hex,
             Err(e) if e == "__cancelled__" => {
-                progress.status = "cancelled".to_string();
-                progress.downloaded_bytes = downloaded;
-                progress.total_bytes = total_for_hash;
-                progress.percent = compute_percent(downloaded, total_for_hash);
-                progress.speed_bytes_per_sec = 0.0;
-                let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                emit_hf_cancelled(app, &mut progress, downloaded, total_for_hash);
                 return Ok(progress);
             }
             Err(e) => return Err(e),
         };
         if actual != expected {
             let _ = tokio::fs::remove_file(part_path).await;
-            let msg = format!(
-                "SHA-256 no coincide (esperado {}, obtenido {}); descarga descartada",
-                &expected[..12],
-                &actual[..12]
-            );
-            progress.status = "error".to_string();
-            progress.error = Some(msg.clone());
-            let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-            return Err(msg);
+            return Err(emit_hf_error(
+                app,
+                &mut progress,
+                format!(
+                    "SHA-256 no coincide (esperado {}, obtenido {}); descarga descartada",
+                    &expected[..12],
+                    &actual[..12]
+                ),
+            ));
         }
     }
 

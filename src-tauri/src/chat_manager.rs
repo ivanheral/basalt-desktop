@@ -352,6 +352,36 @@ fn build_request_body(req: &ChatStreamRequest) -> Value {
     Value::Object(body)
 }
 
+impl SseParsedChunk {
+    fn has_delta(&self) -> bool {
+        self.content_delta.as_deref().is_some_and(|s| !s.is_empty())
+            || self
+                .reasoning_delta
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
+            || !self.tool_call_deltas.is_empty()
+    }
+}
+
+fn emit_status(
+    app: &AppHandle,
+    request_id: &str,
+    kind: &str,
+    metrics: &ChatMetrics,
+    error: Option<String>,
+) {
+    emit_event(
+        app,
+        request_id,
+        kind,
+        None,
+        None,
+        Vec::new(),
+        metrics,
+        error,
+    );
+}
+
 async fn run_chat_stream(
     client: &Client,
     app: &AppHandle,
@@ -364,17 +394,27 @@ async fn run_chat_stream(
     let body = build_request_body(req);
     let started_at = Instant::now();
     let mut metrics = ChatMetrics::default();
+    let mut first_token_at: Option<Instant> = None;
 
-    emit_event(
-        app,
-        request_id,
-        "started",
-        None,
-        None,
-        Vec::new(),
-        &metrics,
-        None,
-    );
+    let fail = |metrics: &mut ChatMetrics,
+                ft: Option<Instant>,
+                msg: String|
+     -> Result<ChatMetrics, String> {
+        update_derived_rates(metrics, started_at, ft);
+        emit_status(app, request_id, "error", metrics, Some(msg.clone()));
+        Err(msg)
+    };
+    let cancel = |metrics: &mut ChatMetrics,
+                  ft: Option<Instant>,
+                  tools: Vec<ChatToolCall>|
+     -> Result<ChatMetrics, String> {
+        update_derived_rates(metrics, started_at, ft);
+        metrics.tool_calls = tools;
+        emit_status(app, request_id, "cancelled", metrics, None);
+        Ok(metrics.clone())
+    };
+
+    emit_status(app, request_id, "started", &metrics, None);
 
     let mut http_req = client
         .post(&url)
@@ -397,50 +437,21 @@ async fn run_chat_stream(
     )
     .await
     {
-        None => {
-            finalize_metrics(&mut metrics, started_at, None);
-            emit_event(
-                app,
-                request_id,
-                "cancelled",
-                None,
-                None,
-                Vec::new(),
-                &metrics,
-                None,
-            );
-            return Ok(metrics);
-        }
+        None => return cancel(&mut metrics, None, Vec::new()),
         Some(Ok(Ok(r))) => r,
         Some(Ok(Err(e))) => {
-            metrics.total_ms = started_at.elapsed().as_secs_f64() * 1000.0;
-            let msg = format!("No se pudo conectar con Basalt ({url}): {e}");
-            emit_event(
-                app,
-                request_id,
-                "error",
+            return fail(
+                &mut metrics,
                 None,
-                None,
-                Vec::new(),
-                &metrics,
-                Some(msg.clone()),
-            );
-            return Err(msg);
+                format!("No se pudo conectar con Basalt ({url}): {e}"),
+            )
         }
         Some(Err(_)) => {
-            metrics.total_ms = started_at.elapsed().as_secs_f64() * 1000.0;
-            let msg = format!("Tiempo de espera agotado esperando respuesta de Basalt ({url})");
-            emit_event(
-                app,
-                request_id,
-                "error",
+            return fail(
+                &mut metrics,
                 None,
-                None,
-                Vec::new(),
-                &metrics,
-                Some(msg.clone()),
-            );
-            return Err(msg);
+                format!("Tiempo de espera agotado esperando respuesta de Basalt ({url})"),
+            )
         }
     };
 
@@ -449,26 +460,14 @@ async fn run_chat_stream(
         let raw_err = response.text().await.unwrap_or_default();
         let detail = extract_error_message(&raw_err)
             .unwrap_or_else(|| raw_err.trim().chars().take(240).collect());
-        metrics.total_ms = started_at.elapsed().as_secs_f64() * 1000.0;
         let msg = if detail.is_empty() {
             format!("El servidor respondió HTTP {status}")
         } else {
             format!("HTTP {status}: {detail}")
         };
-        emit_event(
-            app,
-            request_id,
-            "error",
-            None,
-            None,
-            Vec::new(),
-            &metrics,
-            Some(msg.clone()),
-        );
-        return Err(msg);
+        return fail(&mut metrics, None, msg);
     }
 
-    let mut first_token_at: Option<Instant> = None;
     let mut last_emit = Instant::now();
     let mut byte_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut stream = response.bytes_stream();
@@ -477,19 +476,7 @@ async fn run_chat_stream(
 
     loop {
         if cancel_flag.load(Ordering::SeqCst) {
-            finalize_metrics(&mut metrics, started_at, first_token_at);
-            metrics.tool_calls = accumulated_tools;
-            emit_event(
-                app,
-                request_id,
-                "cancelled",
-                None,
-                None,
-                Vec::new(),
-                &metrics,
-                None,
-            );
-            return Ok(metrics);
+            return cancel(&mut metrics, first_token_at, accumulated_tools);
         }
 
         let next_item = match crate::platform::race_cancel(
@@ -498,21 +485,7 @@ async fn run_chat_stream(
         )
         .await
         {
-            None => {
-                finalize_metrics(&mut metrics, started_at, first_token_at);
-                metrics.tool_calls = accumulated_tools;
-                emit_event(
-                    app,
-                    request_id,
-                    "cancelled",
-                    None,
-                    None,
-                    Vec::new(),
-                    &metrics,
-                    None,
-                );
-                return Ok(metrics);
-            }
+            None => return cancel(&mut metrics, first_token_at, accumulated_tools),
             Some(item) => item,
         };
 
@@ -520,56 +493,32 @@ async fn run_chat_stream(
             Ok(Some(res)) => res,
             Ok(None) => break,
             Err(_) => {
-                finalize_metrics(&mut metrics, started_at, first_token_at);
-                let msg = "Conexión SSE estancada (sin datos durante 120 s)".to_string();
-                emit_event(
-                    app,
-                    request_id,
-                    "error",
-                    None,
-                    None,
-                    Vec::new(),
-                    &metrics,
-                    Some(msg.clone()),
-                );
-                return Err(msg);
+                return fail(
+                    &mut metrics,
+                    first_token_at,
+                    "Conexión SSE estancada (sin datos durante 120 s)".to_string(),
+                )
             }
         };
 
         let chunk = match chunk_res {
             Ok(c) => c,
             Err(e) => {
-                finalize_metrics(&mut metrics, started_at, first_token_at);
-                let msg = format!("Conexión SSE interrumpida: {e}");
-                emit_event(
-                    app,
-                    request_id,
-                    "error",
-                    None,
-                    None,
-                    Vec::new(),
-                    &metrics,
-                    Some(msg.clone()),
-                );
-                return Err(msg);
+                return fail(
+                    &mut metrics,
+                    first_token_at,
+                    format!("Conexión SSE interrumpida: {e}"),
+                )
             }
         };
 
         byte_buf.extend_from_slice(&chunk);
         if byte_buf.len() > MAX_SSE_BUFFER_BYTES {
-            finalize_metrics(&mut metrics, started_at, first_token_at);
-            let msg = "respuesta SSE demasiado grande sin delimitador de línea".to_string();
-            emit_event(
-                app,
-                request_id,
-                "error",
-                None,
-                None,
-                Vec::new(),
-                &metrics,
-                Some(msg.clone()),
+            return fail(
+                &mut metrics,
+                first_token_at,
+                "respuesta SSE demasiado grande sin delimitador de línea".to_string(),
             );
-            return Err(msg);
         }
 
         while let Some(nl_pos) = byte_buf.iter().position(|b| *b == b'\n') {
@@ -578,33 +527,13 @@ async fn run_chat_stream(
             let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
             if let Some(parsed) = parse_sse_line(trimmed) {
                 if let Some(err_msg) = parsed.error_message {
-                    finalize_metrics(&mut metrics, started_at, first_token_at);
-                    emit_event(
-                        app,
-                        request_id,
-                        "error",
-                        None,
-                        None,
-                        Vec::new(),
-                        &metrics,
-                        Some(err_msg.clone()),
-                    );
-                    return Err(err_msg);
+                    return fail(&mut metrics, first_token_at, err_msg);
                 }
                 if parsed.is_done {
                     server_saw_done = true;
                     break;
                 }
-                let has_text = parsed
-                    .content_delta
-                    .as_deref()
-                    .is_some_and(|s| !s.is_empty())
-                    || parsed
-                        .reasoning_delta
-                        .as_deref()
-                        .is_some_and(|s| !s.is_empty())
-                    || !parsed.tool_call_deltas.is_empty();
-
+                let has_text = parsed.has_delta();
                 if has_text {
                     if first_token_at.is_none() {
                         let now = Instant::now();
@@ -650,16 +579,7 @@ async fn run_chat_stream(
             if !parsed.is_done {
                 merge_tool_call_deltas(&mut accumulated_tools, &parsed.tool_call_deltas);
                 apply_parsed_stats(&mut metrics, &parsed);
-                if parsed
-                    .content_delta
-                    .as_deref()
-                    .is_some_and(|s| !s.is_empty())
-                    || parsed
-                        .reasoning_delta
-                        .as_deref()
-                        .is_some_and(|s| !s.is_empty())
-                    || !parsed.tool_call_deltas.is_empty()
-                {
+                if parsed.has_delta() {
                     if first_token_at.is_none() {
                         first_token_at = Some(Instant::now());
                     }
@@ -679,18 +599,9 @@ async fn run_chat_stream(
         }
     }
 
-    finalize_metrics(&mut metrics, started_at, first_token_at);
+    update_derived_rates(&mut metrics, started_at, first_token_at);
     metrics.tool_calls = accumulated_tools;
-    emit_event(
-        app,
-        request_id,
-        "done",
-        None,
-        None,
-        Vec::new(),
-        &metrics,
-        None,
-    );
+    emit_status(app, request_id, "done", &metrics, None);
     Ok(metrics)
 }
 
@@ -809,14 +720,6 @@ fn update_derived_rates(
             }
         }
     }
-}
-
-fn finalize_metrics(
-    metrics: &mut ChatMetrics,
-    started_at: Instant,
-    first_token_at: Option<Instant>,
-) {
-    update_derived_rates(metrics, started_at, first_token_at);
 }
 
 fn extract_error_message(raw: &str) -> Option<String> {

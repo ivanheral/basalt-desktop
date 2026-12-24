@@ -8,13 +8,13 @@ import type {
 
 export const SERVER_STATUS_META: Record<
   ServerStatus,
-  { label: string; variant: "outline" | "warning" | "success" | "destructive" }
+  { variant: "outline" | "warning" | "success" | "destructive" }
 > = {
-  stopped: { label: "Detenido", variant: "outline" },
-  starting: { label: "Iniciando…", variant: "warning" },
-  loading: { label: "Cargando pesos", variant: "warning" },
-  ready: { label: "Listo", variant: "success" },
-  error: { label: "Error", variant: "destructive" },
+  stopped: { variant: "outline" },
+  starting: { variant: "warning" },
+  loading: { variant: "warning" },
+  ready: { variant: "success" },
+  error: { variant: "destructive" },
 };
 
 /** Deriva un alias válido de modelo a partir de la ruta del archivo `.basalt`. */

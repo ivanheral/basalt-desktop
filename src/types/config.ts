@@ -147,13 +147,6 @@ export interface StartServerOptions {
   workingDir?: string;
 }
 
-/** Vista previa exacta del comando CLI. */
-export interface CliPreview {
-  executable: string;
-  args: string[];
-  commandLine: string;
-}
-
 /** Chequeo individual de `basalt doctor`. */
 export interface DoctorCheck {
   id: string;

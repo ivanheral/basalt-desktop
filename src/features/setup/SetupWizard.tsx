@@ -59,7 +59,7 @@ export function SetupWizard() {
 
   const [stepIndex, setStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.7.0");
+  const [appVersion, setAppVersion] = useState("0.7.1");
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installLog, setInstallLog] = useState<Record<string, string[]>>({});

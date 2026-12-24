@@ -13,18 +13,6 @@ pub enum ServerStatus {
     Error,
 }
 
-impl ServerStatus {
-    pub fn label_es(self) -> &'static str {
-        match self {
-            Self::Stopped => "Detenido",
-            Self::Starting => "Iniciando",
-            Self::Loading => "Cargando pesos",
-            Self::Ready => "Listo",
-            Self::Error => "Error",
-        }
-    }
-}
-
 /// Preferencias y rutas locales guardadas por Basalt Desktop.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

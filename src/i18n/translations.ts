@@ -15,680 +15,10 @@ export const LOCALE_OPTIONS: LocaleOption[] = [
   { code: "zh", label: "简体中文" },
 ];
 
-export interface TranslationDict {
-  nav: {
-    configurator: string;
-    chat: string;
-    modelsHf: string;
-    agents: string;
-    profiles: string;
-    diagnostics: string;
-    monitor: string;
-  };
-  status: {
-    stopped: string;
-    starting: string;
-    loading: string;
-    ready: string;
-    error: string;
-  };
-  header: {
-    launch: string;
-    restart: string;
-    stop: string;
-    update: string;
-    updating: string;
-    extracting: string;
-    stopping: string;
-    installing: string;
-    restarting: string;
-    language: string;
-  };
-  wizard: {
-    headerTitle: string;
-    stepLabel: string;
-    of: string;
-    closeAria: string;
-    skip: string;
-    back: string;
-    next: string;
-    finish: string;
-    finishHf: string;
-    saving: string;
-    steps: {
-      welcome: string;
-      paths: string;
-      gpu: string;
-      runtime: string;
-      preferences: string;
-      summary: string;
-    };
-    welcomeBadge: string;
-    welcomeTitle: string;
-    welcomeDesc: string;
-    languageLabel: string;
-    platform: string;
-    cpuThreads: string;
-    runtime: string;
-    desktopRuntime: string;
-    browserPreview: string;
-  };
-  configurator: {
-    title: string;
-    subtitle: string;
-  };
-  chat: {
-    title: string;
-    send: string;
-    stop: string;
-    clear: string;
-    params: string;
-    goMonitor: string;
-    online: string;
-    offline: string;
-    placeholder: string;
-    systemPrompt: string;
-    reasoningEffort: string;
-    defaultOption: string;
-    copy: string;
-    decode: string;
-    prefill: string;
-    ttft: string;
-    tokens: string;
-    total: string;
-    emptyPrefix: string;
-    emptyDesc: string;
-    thinking: string;
-    generating: string;
-    waitingFirstToken: string;
-  };
-  diagnostics: {
-    routesTitle: string;
-    routesDesc: string;
-    wizardBtn: string;
-    autoDetect: string;
-    savePaths: string;
-    languageTitle: string;
-    languageDesc: string;
-    trayTitle: string;
-    trayDesc: string;
-    updateTitle: string;
-    updateUpToDate: string;
-    updateCheck: string;
-    updateChecking: string;
-    updateInstall: string;
-    updateInstallRestart: string;
-    updateInstalled: string;
-    updateLatest: string;
-    updatePackage: string;
-    doctorTitle: string;
-    runDoctor: string;
-  };
-  monitor: {
-    statusTitle: string;
-    quickActions: string;
-    launchAgent: string;
-    openDashboard: string;
-    openDocs: string;
-    logsTitle: string;
-    filterPlaceholder: string;
-    autoScroll: string;
-    exportLogs: string;
-    clearLogs: string;
-    noLogs: string;
-  };
-  profiles: {
-    createTitle: string;
-    createDesc: string;
-    importBtn: string;
-    updateActive: string;
-    nameLabel: string;
-    descLabel: string;
-    createBtn: string;
-    searchPlaceholder: string;
-    loadBtn: string;
-    editBtn: string;
-  };
-  agents: {
-    title: string;
-    subtitle: string;
-    detectBtn: string;
-    detectingBtn: string;
-    workdirLabel: string;
-    endpointLabel: string;
-    modelLabel: string;
-    detectedLabel: string;
-    launchPrefix: string;
-  };
-  hf: {
-    title: string;
-    subtitle: string;
-    destLabel: string;
-    tokenLabel: string;
-    catalogTitle: string;
-    searchPlaceholder: string;
-    searchBtn: string;
-    filesTitle: string;
-    listFiles: string;
-    download: string;
-    resume: string;
-    use: string;
-    installed: string;
-  };
-  extra: {
-    wizardPreviewNote: string;
-    wizardCard1Title: string;
-    wizardCard1Desc: string;
-    wizardCard2Title: string;
-    wizardCard2Desc: string;
-    wizardCard3Title: string;
-    wizardCard3Desc: string;
-    wizardCard4Title: string;
-    wizardCard4Desc: string;
-    chatQuick1: string;
-    chatQuick2: string;
-    chatQuick3: string;
-    profilesNamePh: string;
-    profilesDescPh: string;
-    profilesEmpty: string;
-    profilesSingular: string;
-    profilesPlural: string;
-    monitorModel: string;
-    monitorContext: string;
-    monitorNoResponse: string;
-    monitorLevelAll: string;
-    monitorStreamAll: string;
-    diagExeLabel: string;
-    diagModelsLabel: string;
-    diagPythonLabel: string;
-    diagProbeLabel: string;
-    diagProbePh: string;
-    diagDoctorDesc: string;
-    diagDoctorEmptyPrefix: string;
-    diagDoctorEmptySuffix: string;
-    diagProbeDesc: string;
-    diagProbeRun: string;
-    diagProbeRunning: string;
-    diagFlagsTitle: string;
-    diagFlagsDesc: string;
-    diagFlagsBtn: string;
-    cfgTabModels: string;
-    cfgTabHardware: string;
-    cfgTabServer: string;
-    cfgTabSampling: string;
-    cfgTabAdvanced: string;
-    jsonValid: string;
-    jsonSyntax: string;
-    jsonErrors: string;
-    jsonFormat: string;
-    jsonOpen: string;
-    jsonSave: string;
-    jsonCopy: string;
-    modelsAdd: string;
-    modelsChooseDetected: string;
-    modelsIdTitle: string;
-    modelsIdDesc: string;
-    modelsFile: string;
-    modelsAlias: string;
-    modelsAliasHint: string;
-    modelsCtx: string;
-    modelsGpuTitle: string;
-    modelsGpuDesc: string;
-    modelsGpuHint: string;
-    modelsGpuMode: string;
-    modelsGpuModeHint: string;
-    modelsShare: string;
-    modelsShareHint: string;
-    modelsKv: string;
-    modelsKvHint: string;
-    modelsSlots: string;
-    modelsSlotsHint: string;
-    modelsKvPool: string;
-    modelsKvPoolHint: string;
-    modelsKvResident: string;
-    modelsKvResidentHint: string;
-    modelsVision: string;
-    modelsVisionHint: string;
-    modelsIdleUnload: string;
-    modelsIdleUnloadHint: string;
-    modelsIdleSleep: string;
-    modelsIdleSleepHint: string;
-    modelsMinVram: string;
-    modelsMinVramHint: string;
-    selectDefault: string;
-    modePeer: string;
-    modeSplit: string;
-    modePool: string;
-    activeModelsTitle: string;
-    activeModelsDesc: string;
-    activeModelsRefresh: string;
-    activeModelsStopAll: string;
-    activeModelsUnload: string;
-    activeModelsStopProc: string;
-    activeModelsEmpty: string;
-    activeModelsManaged: string;
-    activeModelsExternal: string;
-    activeModelsStopExternal: string;
-    unsupportedFlagsWarn: string;
-    modelSwitchProfileHint: string;
-    modelSwitchClearBtn: string;
-    modelSwitchLoadProfile: string;
-    unknownArgTitle: string;
-    unknownArgFixBtn: string;
-    chartTitle: string;
-    chartDesc: string;
-    chartBoth: string;
-    chartLatestDecode: string;
-    chartAvgDecode: string;
-    chartPeakDecode: string;
-    chartPeakPrefill: string;
-    chartTotalTokens: string;
-    chartEmptyTitle: string;
-    chartEmptyDesc: string;
-    chartLeftAxis: string;
-    chartRightAxis: string;
-    chartSources: string;
-    chartStyleArea: string;
-    chartStyleBars: string;
-    chartStyleLine: string;
-    chartStyleAria: string;
-    chartAvgLabel: string;
-    telemetryTitle: string;
-    telemetryUptime: string;
-    telemetrySlots: string;
-    externalBadge: string;
-    profileConfirmDelete: string;
-    profileCancel: string;
-    profileNoDesc: string;
-    profileModelSingular: string;
-    profileModelPlural: string;
-    chatRegenerate: string;
-    diagDesktopUpdateTitle: string;
-    diagDesktopUpdateAvailable: string;
-    diagReleaseNotes: string;
-    diagViewRelease: string;
-    diagBinaries: string;
-    diagEnvReady: string;
-    diagHasIssues: string;
-    diagRawOutput: string;
-    diagAutoTuning: string;
-    diagExecuted: string;
-    diagNotFound: string;
-    settingsTitle: string;
-    settingsDesc: string;
-    settingsBtn: string;
-    settingsOpenBtn: string;
-    advancedMemoryTitle: string;
-    cliPreviewBtn: string;
-    switchMediaCache: string;
-    switchMediaCacheHint: string;
-    switchFitMaxTokens: string;
-    switchFitMaxTokensHint: string;
-    switchGrammar: string;
-    switchGrammarHint: string;
-    modelsDupTitle: string;
-    modelsDelTitle: string;
-    modelsGpuMissingMode: string;
-    modelsSelectGpu: string;
-    chatOfflineTitle: string;
-    chatLaunchBtn: string;
-    chatClearConfirm: string;
-    chatActiveParams: string;
-    agentsOfflineWarn: string;
-    agentsLaunchAnyway: string;
-    agentsStartAndLaunch: string;
-    agentsModeJson: string;
-    agentsModeCli: string;
-    agentsCopyPath: string;
-    agentsCopyCmd: string;
-    agentsWorkdirPh: string;
-    agentsNoneInstalled: string;
-    agentsTauriOnly: string;
-    agentsConfigLabel: string;
-    profilesNewBtn: string;
-    profilesEmptyNone: string;
-    profilesSaveActiveHint: string;
-    profilesActiveBadge: string;
-    profilesUnsavedBadge: string;
-    profilesRenameAria: string;
-    profilesDuplicateAria: string;
-    profilesExportAria: string;
-    profilesDeleteAria: string;
-    hfDownloadsTitle: string;
-    hfPause: string;
-    hfCompleted: string;
-    hfPaused: string;
-    hfConnecting: string;
-    hfUseConfigurator: string;
-    hfOpenExternal: string;
-    hfTokenToggle: string;
-    hfSmartPlaceholder: string;
-    hfEmptyHint: string;
-    hfPartial: string;
-    hfSizeUnknown: string;
-    chartGoChat: string;
-    chartEmptyCompact: string;
-    chartClearConfirm: string;
-    monitorClearLogsConfirm: string;
-    monitorRestartNeeded: string;
-    monitorAutoScrollAria: string;
-    monitorLevelAria: string;
-    monitorStreamAria: string;
-    diagRouteSummaryHint: string;
-    diagDriverCuda: string;
-    diagDisk: string;
-    diagFree: string;
-    diagTextFormat: string;
-    toastDismissAria: string;
-    toastCopyError: string;
-    copyLabel: string;
-    copiedLabel: string;
-    favoritesLabel: string;
-    sidebarCollapse: string;
-    sidebarExpand: string;
-    chatNewConv: string;
-    chatDeleteConv: string;
-    chatAttachImage: string;
-    chatExportMd: string;
-    chatExportJson: string;
-    agentsViewJson: string;
-    agentsOpenFolder: string;
-    chartFilterModelAll: string;
-    chartExportCsv: string;
-    chartExportJson: string;
-    oomTitle: string;
-    oomLowerBtn: string;
-    oomDisableVisionBtn: string;
-    oomDisableSpecBtn: string;
-    modelsMissingWarn: string;
-    cmdPalettePlaceholder: string;
-    cmdPaletteEmpty: string;
-    cmdPaletteBtn: string;
-    appearanceTitle: string;
-    themeDark: string;
-    themeLight: string;
-    densityNormal: string;
-    densityCompact: string;
-    modelsLocalTitle: string;
-    modelsLocalDesc: string;
-    modelsLocalEmpty: string;
-    modelsFilterAll: string;
-    modelsFilterComplete: string;
-    modelsFilterPartial: string;
-    modelsStatusComplete: string;
-    modelsStatusPartial: string;
-    modelsDeleteBtn: string;
-    modelsDeleteConfirm: string;
-    modelsDeleted: string;
-    modelsNoBasaltInRepo: string;
-    agentsIsolationTitle: string;
-    agentsIsolationDesc: string;
-    agentsCardJsonSafe: string;
-    agentsCardCliSafe: string;
-    agentsUntouched: string;
-    agentsPreviewCmd: string;
-    chatAgentToggle: string;
-    chatAgentHint: string;
-    chatAgentPickDir: string;
-    chatAgentActiveDesc: string;
-    chatAgentNoDirHint: string;
-    chatAgentMaxSteps: string;
-    chatToolApproveTitle: string;
-    chatToolRunning: string;
-    chatToolRejected: string;
-    chatToolAllow: string;
-    chatToolDeny: string;
-    chatNoImageGenNote: string;
-    errNoVisionTitle: string;
-    errNoVisionDesc: string;
-    errNoVisionFix: string;
-    errArchTitle: string;
-    errArchDesc: string;
-    errChangeBinary: string;
-    errOpenModels: string;
-    errUvTitle: string;
-    errUvFix: string;
-    errUvSyncing: string;
-    errMissingModelTitle: string;
-    errPortBusyTitle: string;
-    errPortBusyFix: string;
-    cfgSaveBtn: string;
-    cfgSaveAsBtn: string;
-    cfgSaveAsPlaceholder: string;
-    cfgSaveAsDescPlaceholder: string;
-    chatHistoryBtn: string;
-    chatHistoryEmpty: string;
-    chatDropImageHint: string;
-    profilesImportShort: string;
-    chartClearBtn: string;
-    wizardAria: string;
-    wizardInstallBtn: string;
-    wizardInstallConfirm: string;
-    wizardInstalling: string;
-    wizardInstallDone: string;
-    wizardInstallFailed: string;
-    chatInputAria: string;
-    chatSvgPreview: string;
-    chatSvgAlt: string;
-    chatToolRejectedMsg: string;
-    chatImagesLimitWarn: string;
-    chatImagesOnlyWarn: string;
-    helpAriaPrefix: string;
-    copySuffix: string;
-    telemetryDisk: string;
-  };
-  wizardUi: {
-    pathsTitle: string;
-    pathsDesc: string;
-    autoDetect: string;
-    installRootLabel: string;
-    createFolders: string;
-    freeSpace: string;
-    modelsDirLabel: string;
-    detectedCount: string;
-    exeLabel: string;
-    pythonLabel: string;
-    probeLabel: string;
-    downloadLater: string;
-    openGithub: string;
-    browseRoot: string;
-    browseModels: string;
-    browseExe: string;
-    browsePython: string;
-    browseProbe: string;
-    modelsPh: string;
-    pythonPh: string;
-    probePh: string;
-    gpuTitle: string;
-    gpuDesc: string;
-    rescan: string;
-    scanning: string;
-    noData: string;
-    noNvidiaTitle: string;
-    noNvidiaDesc: string;
-    blackwellReady: string;
-    nvidiaNonBlackwell: string;
-    noCuda: string;
-    systemRam: string;
-    available: string;
-    targetDisk: string;
-    recommendedProfile: string;
-    runtimeTitle: string;
-    runtimeDesc: string;
-    recheck: string;
-    analyzing: string;
-    noRuntimeData: string;
-    statusReady: string;
-    statusUpdate: string;
-    statusRequired: string;
-    statusNoNvidia: string;
-    statusDriverReq: string;
-    statusCublasMissing: string;
-    notDetected: string;
-    driverNotDetected: string;
-    officialDownload: string;
-    doctorResult: string;
-    envValid: string;
-    envIssues: string;
-    copyCmd: string;
-    copiedCmd: string;
-    prefsTitle: string;
-    prefsDesc: string;
-    initialProfile: string;
-    suggested: string;
-    hostLabel: string;
-    hostWarn: string;
-    portLabel: string;
-    trayTitle: string;
-    trayDesc: string;
-    detectedAgents: string;
-    agentsHint: string;
-    summaryTitle: string;
-    summaryDesc: string;
-    summaryWs: string;
-    summaryModels: string;
-    summaryExe: string;
-    summaryGpu: string;
-    summaryRuntime: string;
-    summaryProfile: string;
-    summaryUnset: string;
-    summaryPendingExe: string;
-    summaryNoGpu: string;
-    summaryUnchecked: string;
-    summaryDefaultProfile: string;
-    summaryHint: string;
-  };
-  configTabs: {
-    hwCpuTitle: string;
-    hwCpuDesc: string;
-    hwAutoTune: string;
-    hwMeasuring: string;
-    hwWorkers: string;
-    hwWorkersHint: string;
-    hwAffinity: string;
-    hwAffinityHint: string;
-    hwExpertCache: string;
-    hwExpertCacheHint: string;
-    hwOffloadTitle: string;
-    hwOffloadDesc: string;
-    hwVramRes: string;
-    hwVramResHint: string;
-    hwRamRes: string;
-    hwRamResHint: string;
-    hwResBudget: string;
-    hwResBudgetHint: string;
-    hwPeerRes: string;
-    hwPeerResHint: string;
-    hwPleIo: string;
-    hwPleIoHint: string;
-    hwPleCache: string;
-    hwPleCacheHint: string;
-    hwPrefillCpu: string;
-    hwPrefillCpuHint: string;
-    hwPrefill: string;
-    hwPrefillHint: string;
-    hwAdaptSwaps: string;
-    hwAdaptSwapsHint: string;
-    hwResExperts: string;
-    hwResExpertsHint: string;
-    hwMmap: string;
-    hwMmapHint: string;
-    hwResCpu: string;
-    hwResCpuHint: string;
-    hwPeerExcl: string;
-    hwPeerExclHint: string;
-    hwDraftTitle: string;
-    hwDraftDesc: string;
-    hwSpec: string;
-    hwSpecHint: string;
-    hwDrafter: string;
-    hwDrafterHint: string;
-    hwSuffix: string;
-    hwSuffixHint: string;
-    hwMtpWin: string;
-    hwMtpWinHint: string;
-    hwProfSave: string;
-    hwProfSaveHint: string;
-    hwConvDisk: string;
-    hwConvDiskHint: string;
-    hwRelaxed: string;
-    hwRelaxedHint: string;
-    srvNetTitle: string;
-    srvNetDesc: string;
-    srvHost: string;
-    srvPort: string;
-    srvWebHost: string;
-    srvWebHostHint: string;
-    srvWebPort: string;
-    srvWebPortHint: string;
-    srvHealth: string;
-    srvHealthHint: string;
-    srvMaxLoaded: string;
-    srvMaxPayload: string;
-    srvMaxQueue: string;
-    srvMaxQueueHint: string;
-    srvQueueTimeout: string;
-    srvQueueTimeoutHint: string;
-    srvStall: string;
-    srvStallHint: string;
-    srvApiTitle: string;
-    srvApiDesc: string;
-    srvCors: string;
-    srvAllowedHost: string;
-    srvSessionHeaders: string;
-    srvTotalsFile: string;
-    srvMoreSamplers: string;
-    srvGbnf: string;
-    srvOpen: string;
-    srvOpenHint: string;
-    srvLazy: string;
-    srvLazyHint: string;
-    srvDebug: string;
-    srvDebugHint: string;
-    srvReqLines: string;
-    srvReqLinesHint: string;
-    sampReasonTitle: string;
-    sampReasonDesc: string;
-    sampEffort: string;
-    sampBudget: string;
-    sampBudgetHint: string;
-    sampWrapUp: string;
-    sampLoop: string;
-    sampLoopHint: string;
-    sampCodeblocks: string;
-    sampCodeblocksHint: string;
-    sampAnswerRoom: string;
-    sampAnswerRoomHint: string;
-    sampScriptFilter: string;
-    sampScriptFilterHint: string;
-    sampForceCall: string;
-    sampForceCallHint: string;
-    sampDefaultTitle: string;
-    sampDefaultDesc: string;
-    sampOptionalTitle: string;
-    sampOptionalDesc: string;
-    advCliTitle: string;
-    advCliDesc: string;
-    advExtraFlags: string;
-    advCustomTitle: string;
-    advCustomDesc: string;
-    advScope: string;
-    advKey: string;
-    advType: string;
-    advValue: string;
-    advAdd: string;
-    advEmpty: string;
-    advRoot: string;
-    advKeyRequired: string;
-    advInvalidNum: string;
-    advInvalidBool: string;
-    advInvalidJson: string;
-    advAddedPrefix: string;
-    advDeletePrefix: string;
-  };
-}
+type DeepString<T> = { [K in keyof T]: T[K] extends string ? string : DeepString<T[K]> };
+export type TranslationDict = DeepString<typeof es>;
 
-const es: TranslationDict = {
+const es = {
   nav: {
     configurator: "Configurador",
     chat: "Chat",
@@ -752,30 +82,16 @@ const es: TranslationDict = {
     subtitle: "Sincronización en tiempo real sobre basalt_config.json v2.",
   },
   chat: {
-    title: "Chat con el modelo cargado",
     send: "Enviar",
     stop: "Detener",
-    clear: "Limpiar",
     params: "Parámetros",
-    goMonitor: "Ir a Monitor",
     online: "Online",
     offline: "Offline",
-    placeholder: "Escribe tu mensaje… (Enter para enviar, Shift+Enter para salto de línea)",
     systemPrompt: "System prompt (opcional)",
     reasoningEffort: "Reasoning effort",
     defaultOption: "Por defecto",
     copy: "Copiar",
-    decode: "Decode",
-    prefill: "Prefill",
-    ttft: "TTFT",
-    tokens: "Tokens",
-    total: "Total",
-    emptyPrefix: "Envía un mensaje para probar",
-    emptyDesc:
-      "El streaming pasa por el backend Rust (sin CORS) y mide decode tok/s, prefill y TTFT en vivo.",
     thinking: "Razonamiento",
-    generating: "Generando respuesta…",
-    waitingFirstToken: "Esperando primer token (prefill)…",
   },
   diagnostics: {
     routesTitle: "Rutas del entorno local",
@@ -806,23 +122,7 @@ const es: TranslationDict = {
     openDashboard: "Abrir dashboard web",
     openDocs: "Documentación /docs",
     logsTitle: "Consola de logs en vivo",
-    filterPlaceholder: "Filtrar…",
-    autoScroll: "Auto-scroll",
-    exportLogs: "Exportar",
-    clearLogs: "Limpiar",
     noLogs: "Sin salida todavía. Lanza Basalt para ver los logs en vivo.",
-  },
-  profiles: {
-    createTitle: "Guardar configuración actual como perfil",
-    createDesc: "Presets reutilizables e importación / exportación JSON.",
-    importBtn: "Importar",
-    updateActive: "Actualizar activo",
-    nameLabel: "Nombre",
-    descLabel: "Descripción",
-    createBtn: "Crear perfil",
-    searchPlaceholder: "Buscar perfil…",
-    loadBtn: "Cargar",
-    editBtn: "Editar",
   },
   agents: {
     title: "Agentes de programación conectados a Basalt",
@@ -841,8 +141,6 @@ const es: TranslationDict = {
     subtitle: "Descarga nativa con reanudación automática .part, sin Python ni huggingface_hub.",
     destLabel: "Carpeta de destino",
     tokenLabel: "HF Token (opcional, solo en memoria)",
-    catalogTitle: "Catálogo y búsqueda",
-    searchPlaceholder: "Buscar en Hugging Face…",
     searchBtn: "Buscar",
     filesTitle: "Archivos .basalt del repositorio",
     listFiles: "Listar archivos",
@@ -861,19 +159,10 @@ const es: TranslationDict = {
     wizardCard3Desc: "Comprueba dependencias y ofrece comandos exactos para tu SO.",
     wizardCard4Title: "Perfil inicial",
     wizardCard4Desc: "Sugiere un perfil óptimo y revisa CLIs de programación locales.",
-    chatQuick1: "Explica brevemente qué es el prefill y el decode en un LLM.",
-    chatQuick2: "Escribe un ejemplo idiomático de quicksort en Rust.",
-    chatQuick3: "Resume las ventajas de la cuantización KV int8 frente a fp16.",
-    profilesNamePh: "Ej. Coding Qwen4 256K",
-    profilesDescPh: "Notas breves de uso o hardware",
     profilesEmpty: "Ningún perfil coincide con el filtro.",
-    profilesSingular: "perfil",
-    profilesPlural: "perfiles",
     monitorModel: "Modelo",
     monitorContext: "Contexto",
     monitorNoResponse: "Sin respuesta",
-    monitorLevelAll: "Nivel: todos",
-    monitorStreamAll: "Stream: todos",
     diagExeLabel: "Ejecutable Basalt",
     diagModelsLabel: "Carpeta de modelos",
     diagPythonLabel: "Intérprete Python (.venv / uv)",
@@ -893,13 +182,6 @@ const es: TranslationDict = {
     cfgTabServer: "Servidor y API",
     cfgTabSampling: "Muestreo y Thinking",
     cfgTabAdvanced: "Avanzado / Custom",
-    jsonValid: "Válido",
-    jsonSyntax: "Sintaxis",
-    jsonErrors: "error(es)",
-    jsonFormat: "Formatear",
-    jsonOpen: "Abrir",
-    jsonSave: "Exportar…",
-    jsonCopy: "Copiar",
     modelsAdd: "Añadir",
     modelsChooseDetected: "Elegir detectado…",
     modelsIdTitle: "Identificación",
@@ -935,15 +217,7 @@ const es: TranslationDict = {
     modePeer: "peer (expertos distribuidos)",
     modeSplit: "split (capas divididas)",
     modePool: "pool (réplicas de servicio)",
-    activeModelsTitle: "Modelos y procesos activos",
-    activeModelsDesc: "Descarga modelos en caliente o detén cualquier proceso basalt vivo en el equipo.",
     activeModelsRefresh: "Actualizar",
-    activeModelsStopAll: "Parar todos",
-    activeModelsUnload: "Descargar",
-    activeModelsStopProc: "Detener",
-    activeModelsEmpty: "No hay modelos cargados ni procesos basalt activos.",
-    activeModelsManaged: "Gestionado",
-    activeModelsExternal: "Externo",
     activeModelsStopExternal: "Detener modelos y procesos Basalt activos",
     unsupportedFlagsWarn: "El binario actual no soporta estas flags (basalt --list-flags):",
     modelSwitchProfileHint: "Existe un perfil guardado para este modelo (incluye su ejecutable).",
@@ -959,29 +233,18 @@ const es: TranslationDict = {
     chartPeakDecode: "Pico decode",
     chartPeakPrefill: "Pico prefill",
     chartTotalTokens: "Tokens generados",
-    chartEmptyTitle: "Esperando métricas reales de inferencia",
-    chartEmptyDesc: "Envía un mensaje en Chat o realiza una petición al servidor para graficar tok/s en vivo.",
     chartLeftAxis: "eje izq.",
     chartRightAxis: "eje der.",
     chartSources: "Fuentes: /metrics · /v1/status · logs · chat",
-    chartStyleArea: "Área",
-    chartStyleBars: "Barras",
-    chartStyleLine: "Línea",
-    chartStyleAria: "Diseño del gráfico",
-    chartAvgLabel: "Media",
     telemetryTitle: "Telemetría en vivo",
     telemetryUptime: "Actividad",
     telemetrySlots: "Concurrencia",
     externalBadge: "Externo",
     profileConfirmDelete: "Confirmar",
     profileCancel: "Cancelar",
-    profileNoDesc: "Sin descripción.",
-    profileModelSingular: "modelo",
-    profileModelPlural: "modelos",
     chatRegenerate: "Regenerar",
     diagDesktopUpdateTitle: "Basalt Desktop",
     diagDesktopUpdateAvailable: "Nueva versión",
-    diagReleaseNotes: "Notas de la versión",
     diagViewRelease: "Ver release en GitHub",
     diagBinaries: "Binarios detectados",
     diagEnvReady: "Entorno listo",
@@ -1006,9 +269,6 @@ const es: TranslationDict = {
     modelsDelTitle: "Eliminar modelo actual",
     modelsGpuMissingMode: "Configuración incompleta: con varias GPUs debes elegir un valor en gpu-mode.",
     modelsSelectGpu: "Usar GPU detectada…",
-    chatOfflineTitle: "Servidor detenido",
-    chatLaunchBtn: "Lanzar Basalt",
-    chatClearConfirm: "¿Vaciar?",
     chatActiveParams: "Parámetros activos",
     agentsOfflineWarn: "Servidor detenido en el puerto",
     agentsLaunchAnyway: "Lanzar solo",
@@ -1021,14 +281,8 @@ const es: TranslationDict = {
     agentsNoneInstalled: "No se detectaron agentes instalados.",
     agentsTauriOnly: "La detección de agentes requiere la app de escritorio Tauri.",
     agentsConfigLabel: "Config aislada",
-    profilesNewBtn: "Nuevo perfil",
     profilesEmptyNone: "Aún no tienes perfiles guardados.",
-    profilesSaveActiveHint: "Guardar cambios en",
-    profilesActiveBadge: "Activo",
     profilesUnsavedBadge: "Sin guardar",
-    profilesRenameAria: "Renombrar perfil",
-    profilesDuplicateAria: "Duplicar perfil",
-    profilesExportAria: "Exportar perfil JSON",
     profilesDeleteAria: "Eliminar perfil",
     hfDownloadsTitle: "Descargas",
     hfPause: "Pausar",
@@ -1044,12 +298,7 @@ const es: TranslationDict = {
     hfSizeUnknown: "Tamaño N/D",
     chartGoChat: "Ir a Chat",
     chartEmptyCompact: "Sin métricas todavía. Envía un mensaje en Chat o usa la API para ver tok/s en vivo.",
-    chartClearConfirm: "¿Limpiar?",
-    monitorClearLogsConfirm: "¿Vaciar?",
     monitorRestartNeeded: "Reiniciar para aplicar",
-    monitorAutoScrollAria: "Activar o pausar auto-scroll",
-    monitorLevelAria: "Filtrar por nivel",
-    monitorStreamAria: "Filtrar por stream",
     diagRouteSummaryHint: "Rutas, idioma, bandeja del sistema y actualizaciones viven en Ajustes.",
     diagDriverCuda: "Driver / CUDA",
     diagDisk: "Disco",
@@ -1059,14 +308,9 @@ const es: TranslationDict = {
     toastCopyError: "Copiar error",
     copyLabel: "Copiar",
     copiedLabel: "Copiado",
-    favoritesLabel: "Favoritos",
     sidebarCollapse: "Contraer barra lateral",
     sidebarExpand: "Expandir barra lateral",
-    chatNewConv: "Nueva conversación",
-    chatDeleteConv: "Eliminar conversación",
     chatAttachImage: "Adjuntar imagen",
-    chatExportMd: "Exportar Markdown",
-    chatExportJson: "Exportar JSON",
     agentsViewJson: "Ver JSON",
     agentsOpenFolder: "Abrir carpeta",
     chartFilterModelAll: "Todos los modelos",
@@ -1133,8 +377,6 @@ const es: TranslationDict = {
     cfgSaveAsBtn: "Guardar como…",
     cfgSaveAsPlaceholder: "Nombre del perfil…",
     cfgSaveAsDescPlaceholder: "Descripción (opcional)",
-    chatHistoryBtn: "Historial",
-    chatHistoryEmpty: "Sin conversaciones guardadas.",
     chatDropImageHint: "Suelta las imágenes para adjuntarlas",
     profilesImportShort: "Importar JSON",
     chartClearBtn: "Limpiar gráfico",
@@ -1392,13 +634,7 @@ export const DEFAULT_LOCALE_DICT: TranslationDict = es;
 
 export function normalizeLocale(raw?: string | null): Locale {
   const lower = (raw ?? "").trim().toLowerCase();
-  if (lower.startsWith("en")) return "en";
-  if (lower.startsWith("fr")) return "fr";
-  if (lower.startsWith("de")) return "de";
-  if (lower.startsWith("pt")) return "pt";
-  if (lower.startsWith("ja")) return "ja";
-  if (lower.startsWith("zh")) return "zh";
-  return "es";
+  return LOCALE_OPTIONS.find((o) => lower.startsWith(o.code))?.code ?? "es";
 }
 
 export function detectBrowserLocale(): Locale {

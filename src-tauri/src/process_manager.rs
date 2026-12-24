@@ -1598,61 +1598,6 @@ pub fn is_basalt_engine_name(name: &str) -> bool {
     base == "basalt.exe" || base == "basalt"
 }
 
-#[cfg(any(windows, test))]
-pub fn parse_windows_processes_json(
-    raw: &str,
-    self_pid: u32,
-    managed_pid: Option<u32>,
-) -> Vec<BasaltProcessInfo> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-        return Vec::new();
-    };
-    let items: Vec<&Value> = match &val {
-        Value::Array(arr) => arr.iter().collect(),
-        obj @ Value::Object(_) => vec![obj],
-        _ => return Vec::new(),
-    };
-    let mut out = Vec::new();
-    for item in items {
-        let Some(pid) = item
-            .get("ProcessId")
-            .and_then(Value::as_u64)
-            .and_then(|v| u32::try_from(v).ok())
-        else {
-            continue;
-        };
-        if pid == self_pid {
-            continue;
-        }
-        let name = item
-            .get("Name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if !is_basalt_engine_name(&name) {
-            continue;
-        }
-        let command_line = item
-            .get("CommandLine")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned);
-        out.push(BasaltProcessInfo {
-            pid,
-            name,
-            command_line,
-            managed: managed_pid == Some(pid),
-        });
-    }
-    out
-}
-
 #[cfg(any(unix, test))]
 pub fn parse_unix_ps_output(
     raw: &str,

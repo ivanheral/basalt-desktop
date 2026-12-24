@@ -245,26 +245,6 @@ fn is_basalt_engine_name_excludes_desktop_and_probe() {
 }
 
 #[test]
-fn parse_windows_processes_json_handles_array_and_single_object() {
-    let arr = r#"[
-        {"ProcessId": 100, "Name": "basalt.exe", "CommandLine": "basalt.exe serve --config a.json"},
-        {"ProcessId": 200, "Name": "basalt-desktop.exe", "CommandLine": "basalt-desktop.exe"},
-        {"ProcessId": 300, "Name": "basalt.exe", "CommandLine": "self"}
-    ]"#;
-    let parsed = parse_windows_processes_json(arr, 300, Some(100));
-    assert_eq!(parsed.len(), 1);
-    assert_eq!(parsed[0].pid, 100);
-    assert!(parsed[0].managed);
-
-    let single = r#"{"ProcessId": 456, "Name": "basalt.exe", "CommandLine": null}"#;
-    let one = parse_windows_processes_json(single, 300, None);
-    assert_eq!(one.len(), 1);
-    assert_eq!(one[0].pid, 456);
-    assert!(!one[0].managed);
-    assert_eq!(one[0].command_line, None);
-}
-
-#[test]
 fn parse_unix_ps_output_filters_exact_basalt_binary() {
     let raw = "\
 101 basalt /opt/basalt/bin/basalt serve --config c.json

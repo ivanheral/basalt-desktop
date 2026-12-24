@@ -24,6 +24,100 @@ struct TrayLabels {
     error: &'static str,
 }
 
+const LABELS: &[(&str, [&str; 8])] = &[
+    (
+        "en",
+        [
+            "Show Basalt Desktop",
+            "Stop server",
+            "Quit",
+            "Stopped",
+            "Starting",
+            "Loading weights",
+            "Ready",
+            "Error",
+        ],
+    ),
+    (
+        "fr",
+        [
+            "Afficher Basalt Desktop",
+            "Arrêter le serveur",
+            "Quitter",
+            "Arrêté",
+            "Démarrage",
+            "Chargement des poids",
+            "Prêt",
+            "Erreur",
+        ],
+    ),
+    (
+        "de",
+        [
+            "Basalt Desktop anzeigen",
+            "Server stoppen",
+            "Beenden",
+            "Gestoppt",
+            "Wird gestartet",
+            "Gewichte werden geladen",
+            "Bereit",
+            "Fehler",
+        ],
+    ),
+    (
+        "pt",
+        [
+            "Mostrar Basalt Desktop",
+            "Parar servidor",
+            "Sair",
+            "Parado",
+            "Iniciando",
+            "Carregando pesos",
+            "Pronto",
+            "Erro",
+        ],
+    ),
+    (
+        "ja",
+        [
+            "Basalt Desktop を表示",
+            "サーバーを停止",
+            "終了",
+            "停止中",
+            "起動中",
+            "重みを読み込み中",
+            "準備完了",
+            "エラー",
+        ],
+    ),
+    (
+        "zh",
+        [
+            "显示 Basalt Desktop",
+            "停止服务器",
+            "退出",
+            "已停止",
+            "正在启动",
+            "正在加载权重",
+            "就绪",
+            "错误",
+        ],
+    ),
+    (
+        "es",
+        [
+            "Mostrar Basalt Desktop",
+            "Detener servidor",
+            "Salir",
+            "Detenido",
+            "Iniciando",
+            "Cargando pesos",
+            "Listo",
+            "Error",
+        ],
+    ),
+];
+
 fn current_lang_cell() -> &'static RwLock<String> {
     static LANG: OnceLock<RwLock<String>> = OnceLock::new();
     LANG.get_or_init(|| RwLock::new("es".to_string()))
@@ -31,106 +125,42 @@ fn current_lang_cell() -> &'static RwLock<String> {
 
 fn normalize_lang(raw: &str) -> &'static str {
     let lower = raw.trim().to_ascii_lowercase();
-    if lower.starts_with("en") {
-        "en"
-    } else if lower.starts_with("fr") {
-        "fr"
-    } else if lower.starts_with("de") {
-        "de"
-    } else if lower.starts_with("pt") {
-        "pt"
-    } else if lower.starts_with("ja") {
-        "ja"
-    } else if lower.starts_with("zh") {
-        "zh"
-    } else {
-        "es"
-    }
+    LABELS
+        .iter()
+        .map(|(code, _)| *code)
+        .find(|code| lower.starts_with(code))
+        .unwrap_or("es")
 }
 
 fn labels_for(lang: &str) -> TrayLabels {
-    match normalize_lang(lang) {
-        "en" => TrayLabels {
-            show: "Show Basalt Desktop",
-            stop: "Stop server",
-            quit: "Quit",
-            stopped: "Stopped",
-            starting: "Starting",
-            loading: "Loading weights",
-            ready: "Ready",
-            error: "Error",
-        },
-        "fr" => TrayLabels {
-            show: "Afficher Basalt Desktop",
-            stop: "Arrêter le serveur",
-            quit: "Quitter",
-            stopped: "Arrêté",
-            starting: "Démarrage",
-            loading: "Chargement des poids",
-            ready: "Prêt",
-            error: "Erreur",
-        },
-        "de" => TrayLabels {
-            show: "Basalt Desktop anzeigen",
-            stop: "Server stoppen",
-            quit: "Beenden",
-            stopped: "Gestoppt",
-            starting: "Wird gestartet",
-            loading: "Gewichte werden geladen",
-            ready: "Bereit",
-            error: "Fehler",
-        },
-        "pt" => TrayLabels {
-            show: "Mostrar Basalt Desktop",
-            stop: "Parar servidor",
-            quit: "Sair",
-            stopped: "Parado",
-            starting: "Iniciando",
-            loading: "Carregando pesos",
-            ready: "Pronto",
-            error: "Erro",
-        },
-        "ja" => TrayLabels {
-            show: "Basalt Desktop を表示",
-            stop: "サーバーを停止",
-            quit: "終了",
-            stopped: "停止中",
-            starting: "起動中",
-            loading: "重みを読み込み中",
-            ready: "準備完了",
-            error: "エラー",
-        },
-        "zh" => TrayLabels {
-            show: "显示 Basalt Desktop",
-            stop: "停止服务器",
-            quit: "退出",
-            stopped: "已停止",
-            starting: "正在启动",
-            loading: "正在加载权重",
-            ready: "就绪",
-            error: "错误",
-        },
-        _ => TrayLabels {
-            show: "Mostrar Basalt Desktop",
-            stop: "Detener servidor",
-            quit: "Salir",
-            stopped: "Detenido",
-            starting: "Iniciando",
-            loading: "Cargando pesos",
-            ready: "Listo",
-            error: "Error",
-        },
+    let code = normalize_lang(lang);
+    let [show, stop, quit, stopped, starting, loading, ready, error] = LABELS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .or_else(|| LABELS.last())
+        .expect("LABELS non-empty")
+        .1;
+    TrayLabels {
+        show,
+        stop,
+        quit,
+        stopped,
+        starting,
+        loading,
+        ready,
+        error,
     }
 }
 
-fn status_label(labels: &TrayLabels, status: ServerStatus) -> &'static str {
-    match status {
+fn status_tooltip(labels: &TrayLabels, status: ServerStatus) -> String {
+    let state = match status {
         ServerStatus::Stopped => labels.stopped,
         ServerStatus::Starting => labels.starting,
         ServerStatus::Loading => labels.loading,
         ServerStatus::Ready => labels.ready,
         ServerStatus::Error => labels.error,
-    }
+    };
+    format!("Basalt Desktop — {state}")
 }
 
 fn build_menu(app: &AppHandle, labels: &TrayLabels) -> Result<Menu<tauri::Wry>, tauri::Error> {
@@ -205,10 +235,7 @@ pub fn set_tray_language(app: &AppHandle, lang: &str, status: ServerStatus) {
         if let Ok(menu) = build_menu(app, &labels) {
             let _ = tray.set_menu(Some(menu));
         }
-        let _ = tray.set_tooltip(Some(format!(
-            "Basalt Desktop — {}",
-            status_label(&labels, status)
-        )));
+        let _ = tray.set_tooltip(Some(status_tooltip(&labels, status)));
     }
 }
 
@@ -225,10 +252,7 @@ pub fn show_main_window(app: &AppHandle) {
 pub fn update_tray_status(app: &AppHandle, status: ServerStatus) {
     let labels = labels_for(&current_lang());
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(format!(
-            "Basalt Desktop — {}",
-            status_label(&labels, status)
-        )));
+        let _ = tray.set_tooltip(Some(status_tooltip(&labels, status)));
     }
 }
 
