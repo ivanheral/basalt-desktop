@@ -120,3 +120,29 @@ fn resolve_prereq_command_rejects_unknown_ids() {
     assert!(resolve_prereq_command("arbitrary; rm -rf /", None).is_err());
     assert!(resolve_prereq_command("driver", None).is_err());
 }
+
+#[test]
+fn parse_macos_system_profiler_gpus_distinguishes_apple_and_intel() {
+    let sample = r#"{
+  "SPDisplaysDataType": [
+    { "sppci_model": "Apple M4 Max", "spdisplays_vendor": "sppci_vendor_Apple", "spdisplays_vram_shared": "64 GB" },
+    { "sppci_model": "AMD Radeon Pro 5500M", "spdisplays_vendor": "AMD", "spdisplays_vram": "8 GB" }
+  ]
+}"#;
+    let gpus = parse_macos_system_profiler_gpus(sample, "aarch64");
+    assert_eq!(gpus.len(), 2);
+    assert_eq!(gpus[0].vendor, "apple");
+    assert_eq!(gpus[0].vram_mib, Some(65536));
+    assert!(gpus[0]
+        .arch_label
+        .as_deref()
+        .unwrap_or("")
+        .contains("Apple Silicon"));
+    assert_eq!(gpus[1].vendor, "amd");
+    assert_eq!(gpus[1].vram_mib, Some(8192));
+    assert!(!gpus[1]
+        .arch_label
+        .as_deref()
+        .unwrap_or("")
+        .contains("Apple Silicon"));
+}

@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/i18n/useI18n";
+import { isWindowsPlatform } from "@/lib/utils";
 import type { DetectedAgent, ProfileRecord, SystemInspection } from "@/types/config";
 import type { WizardFormState } from "./shared";
 
@@ -157,7 +158,7 @@ export function SummaryStep({
   const activeProfile = profiles.find((p) => p.id === form.profileId);
 
   const sep =
-    inspection?.os === "windows" || form.installRoot.includes("\\") ? "\\" : "/";
+    inspection?.os === "windows" || (!inspection && isWindowsPlatform()) ? "\\" : "/";
 
   const rows: Array<{ label: string; value: string; mono?: boolean }> = [
     {

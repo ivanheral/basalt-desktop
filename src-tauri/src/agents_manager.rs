@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::config_manager::{find_in_path, home_dir, write_atomic};
+use crate::config_manager::{find_in_path, home_dir, is_executable_file, write_atomic};
 use crate::platform::{format_host_port, normalize_connect_host};
 
 /// Definición de un agente de programación compatible con las APIs de Basalt.
@@ -546,6 +546,20 @@ fn find_agent_executable(agent_id: &str, bins: &[&str]) -> Option<PathBuf> {
         dirs.push(h.join(".npm-global").join("bin"));
         dirs.push(h.join(".bun").join("bin"));
         dirs.push(h.join(".opencode").join("bin"));
+        dirs.push(h.join(".local").join("share").join("pnpm"));
+        dirs.push(h.join(".volta").join("bin"));
+        dirs.push(
+            h.join(".local")
+                .join("share")
+                .join("fnm")
+                .join("aliases")
+                .join("default")
+                .join("bin"),
+        );
+        dirs.push(h.join(".asdf").join("shims"));
+        dirs.push(h.join(".local").join("share").join("mise").join("shims"));
+        dirs.push(h.join("go").join("bin"));
+        dirs.push(h.join(".deno").join("bin"));
         if agent_id == "hermes" {
             dirs.push(h.join(".hermes").join("bin"));
         }
@@ -553,13 +567,32 @@ fn find_agent_executable(agent_id: &str, bins: &[&str]) -> Option<PathBuf> {
         {
             let nvm_node = h.join(".nvm").join("versions").join("node");
             if let Ok(entries) = std::fs::read_dir(nvm_node) {
-                let mut versions: Vec<PathBuf> = entries
+                let mut versions: Vec<(Option<(u64, u64, u64)>, String, PathBuf)> = entries
                     .flatten()
-                    .map(|e| e.path().join("bin"))
-                    .filter(|p| p.is_dir())
+                    .filter_map(|e| {
+                        let name = e.file_name().to_string_lossy().into_owned();
+                        let bin_dir = e.path().join("bin");
+                        if !bin_dir.is_dir() {
+                            return None;
+                        }
+                        let mut parts = name.trim_start_matches(['v', 'V']).split('.');
+                        let parsed = (|| {
+                            let maj = parts.next()?.parse::<u64>().ok()?;
+                            let min = parts
+                                .next()
+                                .and_then(|s| s.parse::<u64>().ok())
+                                .unwrap_or(0);
+                            let pat = parts
+                                .next()
+                                .and_then(|s| s.parse::<u64>().ok())
+                                .unwrap_or(0);
+                            Some((maj, min, pat))
+                        })();
+                        Some((parsed, name, bin_dir))
+                    })
                     .collect();
-                versions.sort_by(|a, b| b.cmp(a));
-                dirs.extend(versions);
+                versions.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+                dirs.extend(versions.into_iter().map(|(_, _, p)| p));
             }
         }
     }
@@ -578,14 +611,16 @@ fn find_agent_executable(agent_id: &str, bins: &[&str]) -> Option<PathBuf> {
     {
         dirs.push(PathBuf::from("/usr/local/bin"));
         dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/opt/local/bin"));
         dirs.push(PathBuf::from("/home/linuxbrew/.linuxbrew/bin"));
+        dirs.push(PathBuf::from("/snap/bin"));
     }
 
     for dir in dirs {
         for bin in bins {
             for ext in exts {
                 let candidate = dir.join(format!("{bin}{ext}"));
-                if candidate.is_file() {
+                if is_executable_file(&candidate) {
                     return Some(candidate);
                 }
             }
@@ -762,19 +797,35 @@ fn build_unix_launch_script(
     include_secrets: bool,
 ) -> Vec<u8> {
     let mut script = String::from("#!/usr/bin/env sh\n");
+    let quoted_script = sh_quote(&script_path.to_string_lossy());
+    // Borrado garantizado incluso si `cd` falla o Terminal/TCC bloquea la carpeta.
+    script.push_str(&format!(
+        "trap 'rm -f -- {quoted_script}' EXIT HUP INT TERM\n"
+    ));
+    let mut path_prefixes: Vec<String> = Vec::new();
+    if let Some(parent) = Path::new(exe).parent() {
+        let p = parent.to_string_lossy();
+        if !p.is_empty() {
+            path_prefixes.push(sh_quote(&p));
+        }
+    }
+    path_prefixes.push("\"$HOME/.local/bin\"".to_string());
+    path_prefixes.push("'/opt/homebrew/bin'".to_string());
+    path_prefixes.push("'/usr/local/bin'".to_string());
+    script.push_str(&format!(
+        "export PATH={}:\"${{PATH:-/usr/bin:/bin}}\"\n",
+        path_prefixes.join(":")
+    ));
     for (k, v) in env {
         if !include_secrets && is_secret_env_var(k) {
             continue;
         }
         script.push_str(&format!("export {k}={}\n", sh_quote(v)));
     }
+    script.push_str(&format!("rm -f -- {quoted_script}\n"));
     script.push_str(&format!(
         "cd {} || exit 1\n",
         sh_quote(&working_dir.to_string_lossy())
-    ));
-    script.push_str(&format!(
-        "rm -f -- {}\n",
-        sh_quote(&script_path.to_string_lossy())
     ));
     let mut cmd_line = sh_quote(exe);
     for a in args {
@@ -812,7 +863,11 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(any(target_os = "macos", test))]
 fn applescript_quote(value: &str) -> String {
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n");
     format!("\"{escaped}\"")
 }
 
@@ -830,10 +885,10 @@ fn spawn_terminal_script(
         "launch-{agent_id}-{}.sh",
         &Uuid::new_v4().simple().to_string()[..8]
     ));
-    // En macOS, `osascript` abre Terminal.app y no hereda `Command::env`, por lo que los secretos
-    // se exportan dentro de un script creado directamente con modo 0700 y borrado inmediato.
-    // En Linux se heredan por `Command::env` sin escribirlos en disco.
-    let include_secrets = cfg!(target_os = "macos");
+    // En macOS (`osascript`) y Linux (terminales D-Bus como gnome-terminal, xfce4-terminal o konsole)
+    // el hijo no hereda `Command::env`, así que las variables se exportan dentro del script creado
+    // con modo 0700 que se elimina antes de ejecutar `cd`.
+    let include_secrets = true;
     let bytes =
         build_unix_launch_script(&script_path, exe, working_dir, env, args, include_secrets);
     write_private_file(&script_path, &bytes)?;
@@ -844,56 +899,73 @@ fn spawn_terminal_script(
     {
         let shell_cmd = format!("sh {}", sh_quote(&script_str));
         let osa = format!(
-            "tell application \"Terminal\" to do script {}",
+            "tell application \"Terminal\"\nactivate\ndo script {}\nend tell",
             applescript_quote(&shell_cmd)
         );
-        let status = Command::new("osascript")
+        let output = Command::new("osascript")
             .args(["-e", &osa])
-            .status()
+            .output()
             .map_err(|e| {
                 let _ = std::fs::remove_file(&script_path);
                 format!("no se pudo abrir Terminal.app para {display_name}: {e}")
             })?;
-        if !status.success() {
+        if !output.status.success() {
             let _ = std::fs::remove_file(&script_path);
-            return Err(format!("Terminal.app rechazó abrir {display_name}"));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let trimmed = stderr.trim();
+            if trimmed.contains("-1743") {
+                return Err(format!(
+                    "Terminal.app requiere permiso de Automatización en Ajustes del Sistema > Privacidad y seguridad > Automatización para abrir {display_name}"
+                ));
+            }
+            return Err(if trimmed.is_empty() {
+                format!("Terminal.app rechazó abrir {display_name}")
+            } else {
+                format!("Terminal.app rechazó abrir {display_name}: {trimmed}")
+            });
         }
         Ok(())
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        for (term, flag) in [
-            ("gnome-terminal", "--"),
-            ("xfce4-terminal", "--"),
-            ("konsole", "-e"),
-            ("kitty", ""),
-            ("alacritty", "-e"),
-            ("xterm", "-e"),
-            ("x-terminal-emulator", "-e"),
-        ] {
+        const TERMINALS: &[(&str, &[&str])] = &[
+            ("gnome-terminal", &["--"]),
+            ("ptyxis", &["--"]),
+            ("kgx", &["--"]),
+            ("xfce4-terminal", &["--disable-server", "-x"]),
+            ("konsole", &["-e"]),
+            ("kitty", &[]),
+            ("alacritty", &["-e"]),
+            ("foot", &[]),
+            ("wezterm", &["start", "--"]),
+            ("ghostty", &["-e"]),
+            ("xterm", &["-e"]),
+            ("x-terminal-emulator", &["-e"]),
+        ];
+        let mut last_err: Option<String> = None;
+        for (term, flags) in TERMINALS {
             if find_in_path(term).is_some() {
                 let mut cmd = Command::new(term);
-                for (k, v) in env {
-                    if is_secret_env_var(k) {
-                        cmd.env(k, v);
+                cmd.args(*flags).arg(&script_str);
+                match cmd.spawn() {
+                    Ok(mut child) => {
+                        std::thread::spawn(move || {
+                            let _ = child.wait();
+                        });
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        last_err =
+                            Some(format!("no se pudo abrir {term} para {display_name}: {e}"));
                     }
                 }
-                if !flag.is_empty() {
-                    cmd.arg(flag);
-                }
-                cmd.arg(&script_str);
-                cmd.spawn().map_err(|e| {
-                    let _ = std::fs::remove_file(&script_path);
-                    format!("no se pudo abrir {term} para {display_name}: {e}")
-                })?;
-                return Ok(());
             }
         }
         let _ = std::fs::remove_file(&script_path);
-        Err(format!(
-            "no se encontró un emulador de terminal para lanzar {display_name}"
-        ))
+        Err(last_err.unwrap_or_else(|| {
+            format!("no se encontró un emulador de terminal para lanzar {display_name}")
+        }))
     }
 }
 

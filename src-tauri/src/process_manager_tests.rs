@@ -74,6 +74,13 @@ fn resolve_python_prefers_sibling_venv_for_other_build() {
     std::fs::write(&sibling_py, b"py").expect("sibling py");
     std::fs::create_dir_all(global_py.parent().unwrap()).expect("global dir");
     std::fs::write(&global_py, b"py").expect("global py");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for p in [&exe, &sibling_py, &global_py] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        }
+    }
 
     let resolved = resolve_python_for_executable(&exe, Some(&global_py.to_string_lossy()));
     assert_eq!(
@@ -267,4 +274,18 @@ fn parse_unix_ps_output_handles_macos_paths_with_spaces() {
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].pid, 201);
     assert_eq!(parsed[0].name, "/Users/John Doe/basalt/bin/basalt");
+}
+
+#[test]
+fn filter_unix_ps_stat_lines_skips_zombies_and_strips_stat() {
+    let raw = "\
+101 S basalt /opt/basalt/bin/basalt serve
+102 Z+ basalt <defunct>
+103 Sl /Users/Jane Doe/basalt/bin/basalt /Users/Jane Doe/basalt/bin/basalt serve
+";
+    let live = filter_unix_ps_stat_lines(raw);
+    let parsed = parse_unix_ps_output(&live, 999, None);
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].pid, 101);
+    assert_eq!(parsed[1].pid, 103);
 }

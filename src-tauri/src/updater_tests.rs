@@ -106,17 +106,25 @@ fn resolve_install_root_handles_bin_and_flat_layouts() {
 
 #[test]
 fn cmdline_matches_install_root_respects_path_boundaries() {
-    assert!(cmdline_matches_install_root(
+    assert!(cmdline_matches_install_root_os(
         r#""C:\basalt\bin\basalt.exe" serve --config a.json"#,
-        r"c:\basalt"
+        r"c:\basalt",
+        true
     ));
-    assert!(!cmdline_matches_install_root(
+    assert!(!cmdline_matches_install_root_os(
         r#""C:\basalt-v2\bin\basalt.exe" serve --config a.json"#,
-        r"c:\basalt"
+        r"c:\basalt",
+        true
     ));
-    assert!(cmdline_matches_install_root(
+    assert!(cmdline_matches_install_root_os(
         "/opt/basalt/bin/basalt serve",
-        "/opt/basalt".replace('/', "\\").as_str()
+        "/opt/basalt",
+        false
+    ));
+    assert!(!cmdline_matches_install_root_os(
+        "/opt/Basalt/bin/basalt serve",
+        "/opt/basalt",
+        false
     ));
 }
 
@@ -128,4 +136,16 @@ fn semver_handles_prerelease_and_archive_listing_blocks_traversal() {
     assert!(validate_archive_listing("../evil.exe\n").is_err());
     assert!(validate_archive_listing("/etc/passwd\n").is_err());
     assert!(validate_archive_listing("C:\\Windows\\evil.dll\n").is_err());
+}
+
+#[test]
+fn tar_verbose_validation_allows_internal_symlinks_only() {
+    let ok = "lrwxrwxrwx 0/0 0 2026-01-01 00:00 lib/libcublas.so -> libcublas.so.13\n";
+    assert!(validate_tar_verbose_listing(ok).is_ok());
+    let abs = "lrwxrwxrwx 0/0 0 2026-01-01 00:00 bin/evil -> /bin/sh\n";
+    assert!(validate_tar_verbose_listing(abs).is_err());
+    let esc = "lrwxrwxrwx 0/0 0 2026-01-01 00:00 lib/evil -> ../../etc/passwd\n";
+    assert!(validate_tar_verbose_listing(esc).is_err());
+    let hard = "hrwxr-xr-x 0/0 0 2026-01-01 00:00 bin/a link to bin/b\n";
+    assert!(validate_tar_verbose_listing(hard).is_err());
 }

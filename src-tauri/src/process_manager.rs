@@ -689,12 +689,26 @@ fn venv_owning_dir(py_path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn relative_venv_python() -> PathBuf {
-    if cfg!(windows) {
-        Path::new(".venv").join("Scripts").join("python.exe")
+fn find_venv_python_in_root(root: &Path) -> Option<PathBuf> {
+    let candidates: &[&[&str]] = if cfg!(windows) {
+        &[&[".venv", "Scripts", "python.exe"]]
     } else {
-        Path::new(".venv").join("bin").join("python")
+        &[
+            &[".venv", "bin", "python"],
+            &[".venv", "bin", "python3"],
+            &["venv", "bin", "python"],
+        ]
+    };
+    for parts in candidates {
+        let mut p = root.to_path_buf();
+        for seg in *parts {
+            p.push(seg);
+        }
+        if crate::config_manager::is_executable_file(&p) {
+            return Some(p);
+        }
     }
+    None
 }
 
 /// Resuelve el intérprete Python más compatible para un ejecutable Basalt.
@@ -706,7 +720,9 @@ pub fn resolve_python_for_executable(
 ) -> Option<String> {
     let fallback = configured_python
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| {
+            !s.is_empty() && !crate::config_manager::is_windows_store_python_stub(Path::new(s))
+        })
         .map(str::to_string);
 
     let exe_dir = exec_path.parent()?;
@@ -720,7 +736,6 @@ pub fn resolve_python_for_executable(
         exe_dir
     };
 
-    let rel_py = relative_venv_python();
     let root_lock = read_normalized_lock(root);
 
     // 1. Si el Python configurado ya vive dentro de `root`, se respeta siempre.
@@ -732,7 +747,9 @@ pub fn resolve_python_for_executable(
             py_low == root_low
                 || py_low.starts_with(&format!("{}\\", root_low.trim_end_matches('\\')))
         } else {
-            py_path.starts_with(root)
+            let py_canon = std::fs::canonicalize(py_path).unwrap_or_else(|_| py_path.to_path_buf());
+            let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+            py_canon.starts_with(&root_canon)
         };
         if inside_root {
             return Some(py.clone());
@@ -740,36 +757,41 @@ pub fn resolve_python_for_executable(
     }
 
     // 2. El `.venv` propio del ejecutable siempre manda.
-    let own_venv = root.join(&rel_py);
-    if own_venv.is_file() {
+    if let Some(own_venv) = find_venv_python_in_root(root) {
         return Some(own_venv.to_string_lossy().into_owned());
     }
 
     // Recopila candidatos externos (hermanos + otras instalaciones Basalt en home/sistema).
     let mut sibling_candidates = Vec::new();
     if let Some(parent) = root.parent() {
-        sibling_candidates.push(parent.join("src").join(&rel_py));
-        sibling_candidates.push(parent.join(&rel_py));
+        if let Some(p) = find_venv_python_in_root(&parent.join("src")) {
+            sibling_candidates.push(p);
+        }
+        if let Some(p) = find_venv_python_in_root(parent) {
+            sibling_candidates.push(p);
+        }
     }
 
     let mut seen = std::collections::HashSet::new();
     let mut push_unique = |list: &mut Vec<PathBuf>, p: PathBuf| {
-        if p.is_file() {
-            let key = path_dedup_key(&p.to_string_lossy());
-            if seen.insert(key) {
-                list.push(p);
-            }
+        let key = path_dedup_key(&p.to_string_lossy());
+        if seen.insert(key) {
+            list.push(p);
         }
     };
 
     let mut extra_candidates = Vec::new();
     for home_root in collect_candidate_home_roots() {
-        push_unique(&mut extra_candidates, home_root.join(&rel_py));
+        if let Some(p) = find_venv_python_in_root(&home_root) {
+            push_unique(&mut extra_candidates, p);
+        }
         if let Ok(entries) = std::fs::read_dir(&home_root) {
             for entry in entries.flatten() {
                 let sub = entry.path();
                 if sub.is_dir() {
-                    push_unique(&mut extra_candidates, sub.join(&rel_py));
+                    if let Some(p) = find_venv_python_in_root(&sub) {
+                        push_unique(&mut extra_candidates, p);
+                    }
                 }
             }
         }
@@ -1506,8 +1528,10 @@ async fn terminate_process_tree(entry: &RunningChild) {
 
     #[cfg(unix)]
     {
-        let pgid = -(entry.pid as i32);
-        // SAFETY: pgid apunta al grupo de procesos exclusivo creado con process_group(0).
+        let Some(pgid) = safe_unix_kill_target(entry.pid, true) else {
+            return;
+        };
+        // SAFETY: pgid fue validado (pid en 2..=i32::MAX) y apunta al grupo creado con process_group(0).
         unsafe {
             libc::kill(pgid, libc::SIGTERM);
         }
@@ -1520,6 +1544,44 @@ async fn terminate_process_tree(entry: &RunningChild) {
             let mut child = entry.child.lock().await;
             let _ = child.kill().await;
         }
+    }
+}
+
+#[cfg(unix)]
+fn safe_unix_kill_target(pid: u32, use_pgid: bool) -> Option<i32> {
+    if pid <= 1 || pid > i32::MAX as u32 {
+        return None;
+    }
+    let p = pid as i32;
+    if use_pgid {
+        Some(-p)
+    } else {
+        // SAFETY: pid está acotado a (1, i32::MAX].
+        let pgid = unsafe { libc::getpgid(p) };
+        Some(if pgid == p { -p } else { p })
+    }
+}
+
+#[cfg(unix)]
+fn terminate_unix_target_blocking(target: i32, wait: Duration) {
+    // SAFETY: target proviene de safe_unix_kill_target.
+    unsafe {
+        if libc::kill(target, libc::SIGTERM) != 0 {
+            return;
+        }
+    }
+    let deadline = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < deadline {
+        // SAFETY: señal 0 solo consulta si el proceso o grupo sigue vivo.
+        let rc = unsafe { libc::kill(target, 0) };
+        if rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // SAFETY: no terminó tras SIGTERM dentro del margen de espera.
+    unsafe {
+        libc::kill(target, libc::SIGKILL);
     }
 }
 
@@ -1541,12 +1603,8 @@ fn terminate_process_tree_blocking(entry: &RunningChild) {
 
     #[cfg(unix)]
     {
-        let pgid = -(entry.pid as i32);
-        // SAFETY: termina el grupo de procesos exclusivo en el cierre de la app.
-        unsafe {
-            libc::kill(pgid, libc::SIGTERM);
-            std::thread::sleep(Duration::from_millis(800));
-            libc::kill(pgid, libc::SIGKILL);
+        if let Some(pgid) = safe_unix_kill_target(entry.pid, true) {
+            terminate_unix_target_blocking(pgid, Duration::from_millis(800));
         }
     }
 }
@@ -1628,6 +1686,32 @@ fn extract_unix_basalt_path_with_spaces(rest: &str) -> Option<(&str, &str)> {
     None
 }
 
+#[cfg(any(unix, test))]
+fn filter_unix_ps_stat_lines(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let Some(ws1) = trimmed.find(char::is_whitespace) else {
+            continue;
+        };
+        let pid_str = &trimmed[..ws1];
+        let after_pid = trimmed[ws1..].trim_start();
+        let Some(ws2) = after_pid.find(char::is_whitespace) else {
+            continue;
+        };
+        let stat = &after_pid[..ws2];
+        if stat.starts_with('Z') {
+            continue;
+        }
+        let rest = after_pid[ws2..].trim_start();
+        cleaned.push_str(pid_str);
+        cleaned.push(' ');
+        cleaned.push_str(rest);
+        cleaned.push('\n');
+    }
+    cleaned
+}
+
 /// Lista los procesos del binario `basalt` activos en el sistema (excluye `basalt-desktop` y `basalt-probe`).
 pub fn list_basalt_processes(managed_pid: Option<u32>) -> Vec<BasaltProcessInfo> {
     let self_pid = std::process::id();
@@ -1679,7 +1763,7 @@ pub fn list_basalt_processes(managed_pid: Option<u32>) -> Vec<BasaltProcessInfo>
     #[cfg(unix)]
     {
         let Ok(output) = std::process::Command::new("ps")
-            .args(["-eo", "pid=,comm=,args="])
+            .args(["-ewwo", "pid=,stat=,comm=,args="])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
@@ -1687,7 +1771,8 @@ pub fn list_basalt_processes(managed_pid: Option<u32>) -> Vec<BasaltProcessInfo>
             return Vec::new();
         };
         let stdout = String::from_utf8_lossy(&output.stdout);
-        parse_unix_ps_output(&stdout, self_pid, managed_pid)
+        let live_only = filter_unix_ps_stat_lines(&stdout);
+        parse_unix_ps_output(&live_only, self_pid, managed_pid)
     }
 }
 
@@ -1736,18 +1821,8 @@ pub(crate) fn kill_process_tree_by_pid_blocking(pid: u32) {
 
     #[cfg(unix)]
     {
-        // SAFETY: si el PID verificado de `basalt` lidera su propio grupo de procesos,
-        // señalizamos el grupo (-pgid) para limpiar hijos Python; si no, solo al PID.
-        unsafe {
-            let pgid = libc::getpgid(pid as i32);
-            let target = if pgid == pid as i32 {
-                -pgid
-            } else {
-                pid as i32
-            };
-            libc::kill(target, libc::SIGTERM);
-            std::thread::sleep(Duration::from_millis(600));
-            libc::kill(target, libc::SIGKILL);
+        if let Some(target) = safe_unix_kill_target(pid, false) {
+            terminate_unix_target_blocking(target, Duration::from_millis(600));
         }
     }
 }

@@ -50,7 +50,7 @@ pub fn run() {
 
             app.manage(AppState {
                 config: Arc::new(config),
-                minimize_to_tray: minimize_flag,
+                minimize_to_tray: Arc::clone(&minimize_flag),
             });
 
             if !settings.language.trim().is_empty() {
@@ -61,6 +61,8 @@ pub fn run() {
                 );
             }
             if let Err(err) = tray::setup_tray(app.handle()) {
+                // Evita ocultar la ventana para siempre al cerrar si no existe icono de bandeja.
+                minimize_flag.store(false, Ordering::Relaxed);
                 eprintln!("advertencia: no se pudo inicializar la bandeja del sistema: {err}");
             }
             Ok(())

@@ -1,4 +1,5 @@
 import { quoteCliArg, splitCliArgs } from "@/schemas/basaltConfig";
+import { pathKey } from "@/lib/utils";
 import type { BasaltConfigV2, LogEntry, ProfileRecord } from "@/types/config";
 
 /** Claves gestionadas por el servidor HTTP Python (no aparecen en `basalt --list-flags`). */
@@ -78,7 +79,7 @@ const SERVER_ONLY_KEYS = new Set([
 ]);
 
 function normalizePathKey(raw: string): string {
-  return raw.trim().replace(/\\/g, "/").toLowerCase();
+  return pathKey(raw.trim().replace(/\\/g, "/"));
 }
 
 function fileNameKey(raw: string): string {

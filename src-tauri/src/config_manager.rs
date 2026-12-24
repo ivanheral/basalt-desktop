@@ -416,9 +416,19 @@ pub fn detect_environment(current: &AppSettings) -> DetectedEnvironment {
             let venv_python = if cfg!(windows) {
                 root.join(".venv").join("Scripts").join("python.exe")
             } else {
-                root.join(".venv").join("bin").join("python")
+                let py = root.join(".venv").join("bin").join("python");
+                if is_executable_file(&py) {
+                    py
+                } else {
+                    let py3 = root.join(".venv").join("bin").join("python3");
+                    if is_executable_file(&py3) {
+                        py3
+                    } else {
+                        root.join("venv").join("bin").join("python")
+                    }
+                }
             };
-            if venv_python.is_file() {
+            if is_executable_file(&venv_python) {
                 detected.python_path = Some(venv_python.to_string_lossy().into_owned());
             }
         }
@@ -457,7 +467,7 @@ pub fn detect_environment(current: &AppSettings) -> DetectedEnvironment {
     for exe in &detected.basalt_executables {
         if let Some(bin_dir) = Path::new(exe).parent() {
             let sibling_probe = bin_dir.join(probe_name);
-            if sibling_probe.is_file() {
+            if is_executable_file(&sibling_probe) {
                 detected.probe_executable = Some(sibling_probe.to_string_lossy().into_owned());
                 break;
             }
@@ -499,6 +509,19 @@ pub fn is_windows_store_python_stub(path: &Path) -> bool {
             .contains("\\microsoft\\windowsapps\\")
 }
 
+/// Comprueba si `path` es un archivo existente y ejecutable (permiso `+x` en Unix).
+pub fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).is_ok_and(|m| m.is_file() && (m.permissions().mode() & 0o111 != 0))
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
 /// Busca todas las coincidencias de un binario en la variable de entorno `PATH`.
 pub fn find_all_in_path(binary_name: &str) -> Vec<PathBuf> {
     let Some(path_var) = std::env::var_os("PATH") else {
@@ -506,7 +529,7 @@ pub fn find_all_in_path(binary_name: &str) -> Vec<PathBuf> {
     };
     std::env::split_paths(&path_var)
         .map(|dir| dir.join(binary_name))
-        .filter(|candidate| candidate.is_file())
+        .filter(|candidate| is_executable_file(candidate))
         .collect()
 }
 
@@ -519,7 +542,7 @@ fn find_all_common_basalt_executables(binary_name: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for root in collect_candidate_home_roots() {
         for candidate in [root.join("bin").join(binary_name), root.join(binary_name)] {
-            if candidate.is_file() {
+            if is_executable_file(&candidate) {
                 found.push(candidate);
             }
         }
@@ -535,7 +558,7 @@ fn find_all_common_basalt_executables(binary_name: &str) -> Vec<PathBuf> {
                     continue;
                 }
                 let nested_bin = sub.join("bin").join(binary_name);
-                if nested_bin.is_file() {
+                if is_executable_file(&nested_bin) {
                     found.push(nested_bin);
                 }
             }
@@ -594,6 +617,8 @@ pub(crate) fn collect_candidate_home_roots() -> Vec<PathBuf> {
     {
         roots.push(PathBuf::from("/usr/local"));
         roots.push(PathBuf::from("/opt/basalt"));
+        roots.push(PathBuf::from("/opt/homebrew"));
+        roots.push(PathBuf::from("/home/linuxbrew/.linuxbrew"));
     }
     roots
 }
@@ -652,6 +677,14 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
             .map_err(|e| format!("no se pudo escribir en '{}': {e}", tmp_path.display()))?;
         file.sync_all()
             .map_err(|e| format!("no se pudo sincronizar '{}': {e}", tmp_path.display()))?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(existing_meta) = fs::metadata(path) {
+            let mode = existing_meta.permissions().mode() & 0o777;
+            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(mode));
+        }
     }
     if let Err(e) = crate::platform::replace_file_atomic(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);

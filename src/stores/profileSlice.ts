@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import { api, isTauriRuntime } from "@/lib/tauri";
+import { pathKey } from "@/lib/utils";
 import { quoteCliArg, splitCliArgs, validateBasaltConfig } from "@/schemas/basaltConfig";
 import {
   configSnapshotKey,
@@ -42,7 +43,7 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         profile.pythonPath && profile.pythonPath.trim()
           ? profile.pythonPath.trim()
           : prevSettings.pythonPath;
-      const cacheKey = nextExecutable.toLowerCase();
+      const cacheKey = pathKey(nextExecutable);
       const cachedFlags = get().flagsByExecutable[cacheKey];
       const running = get().serverSnapshot.pid !== null;
       const nextKey = configSnapshotKey(profile.config, extraRaw);

@@ -9,7 +9,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 use crate::config_manager::{
-    find_all_in_path, find_in_path, home_dir, is_windows_store_python_stub,
+    find_all_in_path, find_in_path, home_dir, is_executable_file, is_windows_store_python_stub,
 };
 use crate::models::GpuTelemetry;
 use crate::platform::apply_no_window;
@@ -206,6 +206,14 @@ pub async fn inspect_system(
     )
     .await;
 
+    #[cfg(target_os = "linux")]
+    let linux_pip_ready = match python.executable.as_deref() {
+        Some(py) if python.found => check_linux_pip_installable(Path::new(py)).await,
+        _ => false,
+    };
+    #[cfg(not(target_os = "linux"))]
+    let linux_pip_ready = false;
+
     let (recommended_profile_id, recommended_profile_reason) =
         recommend_profile(&gpus, total_vram_mib);
     let suggestions = build_install_suggestions(
@@ -215,6 +223,7 @@ pub async fn inspect_system(
         has_blackwell_gpu,
         &python,
         &cuda,
+        linux_pip_ready,
     );
 
     SystemInspection {
@@ -337,7 +346,7 @@ fn find_nvidia_smi() -> Option<PathBuf> {
     {
         for candidate in ["/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi"] {
             let p = PathBuf::from(candidate);
-            if p.is_file() {
+            if is_executable_file(&p) {
                 return Some(p);
             }
         }
@@ -372,29 +381,122 @@ async fn probe_nvidia_smi() -> (Vec<GpuInfo>, bool, Option<String>, Option<Strin
     (gpus, true, driver_version, header_cuda)
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_system_profiler_gpus(json_str: &str, arch: &str) -> Vec<GpuInfo> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
+        return Vec::new();
+    };
+    let Some(items) = val.get("SPDisplaysDataType").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut gpus = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let Some(name) = item
+            .get("sppci_model")
+            .or_else(|| item.get("_name"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let vendor_raw = item
+            .get("spdisplays_vendor")
+            .or_else(|| item.get("sppci_vendor"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let name_low = name.to_lowercase();
+        let vendor = if vendor_raw.contains("apple") || name_low.starts_with("apple ") {
+            "apple"
+        } else if vendor_raw.contains("amd")
+            || vendor_raw.contains("ati")
+            || name_low.contains("radeon")
+        {
+            "amd"
+        } else if vendor_raw.contains("intel") || name_low.contains("intel") {
+            "intel"
+        } else if vendor_raw.contains("nvidia") || name_low.contains("nvidia") {
+            "nvidia"
+        } else {
+            "unknown"
+        };
+        let vram_mib = item
+            .get("spdisplays_vram")
+            .or_else(|| item.get("spdisplays_vram_shared"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| {
+                let mut parts = s.split_whitespace();
+                let num = parts.next()?.parse::<f64>().ok()?;
+                let unit = parts.next()?.to_lowercase();
+                if unit.starts_with("gb") {
+                    Some((num * 1024.0) as u64)
+                } else if unit.starts_with("mb") {
+                    Some(num as u64)
+                } else {
+                    None
+                }
+            });
+        let arch_label = if vendor == "apple" && arch == "aarch64" {
+            "Apple Silicon / Metal (CUDA no soportado)".to_string()
+        } else {
+            format!("{} / Metal (CUDA no soportado)", vendor.to_uppercase())
+        };
+        gpus.push(GpuInfo {
+            index: idx as u32,
+            name: name.to_string(),
+            vendor: vendor.to_string(),
+            vram_mib,
+            driver_version: None,
+            compute_cap: None,
+            arch_label: Some(arch_label),
+            blackwell_compatible: false,
+            cuda_supported: false,
+        });
+    }
+    gpus
+}
+
 #[cfg(target_os = "macos")]
 async fn probe_macos_gpu() -> Vec<GpuInfo> {
-    let brand = run_probe_cmd(Path::new("sysctl"), &["-n", "machdep.cpu.brand_string"])
+    if let Some((stdout, _, true)) = run_probe_cmd(
+        Path::new("/usr/sbin/system_profiler"),
+        &["SPDisplaysDataType", "-json"],
+    )
+    .await
+    {
+        let parsed = parse_macos_system_profiler_gpus(&stdout, std::env::consts::ARCH);
+        if !parsed.is_empty() {
+            return parsed;
+        }
+    }
+
+    if cfg!(target_arch = "aarch64") {
+        let brand = run_probe_cmd(
+            Path::new("/usr/sbin/sysctl"),
+            &["-n", "machdep.cpu.brand_string"],
+        )
         .await
         .filter(|(_, _, ok)| *ok)
         .map(|(out, _, _)| out.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    if let Some(name) = brand {
-        vec![GpuInfo {
-            index: 0,
-            name,
-            vendor: "apple".to_string(),
-            vram_mib: None,
-            driver_version: None,
-            compute_cap: None,
-            arch_label: Some("Apple Silicon / Metal (CUDA no soportado)".to_string()),
-            blackwell_compatible: false,
-            cuda_supported: false,
-        }]
-    } else {
-        Vec::new()
+        if let Some(name) = brand {
+            return vec![GpuInfo {
+                index: 0,
+                name,
+                vendor: "apple".to_string(),
+                vram_mib: None,
+                driver_version: None,
+                compute_cap: None,
+                arch_label: Some("Apple Silicon / Metal (CUDA no soportado)".to_string()),
+                blackwell_compatible: false,
+                cuda_supported: false,
+            }];
+        }
     }
+
+    Vec::new()
 }
 
 /// Consulta métricas en vivo multi-GPU mediante `nvidia-smi` como respaldo de `GET /metrics`.
@@ -587,13 +689,36 @@ async fn inspect_python(
         }
     }
     for root in roots {
-        let venv_py = if cfg!(windows) {
-            root.join(".venv").join("Scripts").join("python.exe")
+        let venv_candidates: &[&[&str]] = if cfg!(windows) {
+            &[&[".venv", "Scripts", "python.exe"]]
         } else {
-            root.join(".venv").join("bin").join("python")
+            &[
+                &[".venv", "bin", "python"],
+                &[".venv", "bin", "python3"],
+                &["venv", "bin", "python"],
+            ]
         };
-        if venv_py.is_file() {
-            candidates.push((venv_py, true));
+        for parts in venv_candidates {
+            let mut venv_py = root.clone();
+            for seg in *parts {
+                venv_py.push(seg);
+            }
+            if is_executable_file(&venv_py) {
+                candidates.push((venv_py, true));
+            }
+        }
+    }
+
+    // En macOS priorizamos Homebrew antes de PATH para no quedarnos en /usr/bin/python3 (3.9.6).
+    #[cfg(target_os = "macos")]
+    {
+        for p in [
+            "/opt/homebrew/bin/python3.12",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3.12",
+            "/usr/local/bin/python3",
+        ] {
+            candidates.push((PathBuf::from(p), false));
         }
     }
 
@@ -610,7 +735,7 @@ async fn inspect_python(
         }
     }
 
-    // Rutas estándar fuera del PATH actual (útil justo después de instalar Python con winget/brew).
+    // Rutas estándar fuera del PATH actual (útil justo después de instalar Python con winget).
     #[cfg(windows)]
     {
         let mut py_roots = Vec::new();
@@ -639,21 +764,11 @@ async fn inspect_python(
             }
         }
     }
-    #[cfg(target_os = "macos")]
-    {
-        for p in [
-            "/opt/homebrew/bin/python3",
-            "/usr/local/bin/python3",
-            "/opt/homebrew/bin/python3.12",
-            "/usr/local/bin/python3.12",
-        ] {
-            candidates.push((PathBuf::from(p), false));
-        }
-    }
 
     let mut seen = std::collections::HashSet::new();
+    let mut fallback_old: Option<PythonStatus> = None;
     for (candidate, is_venv) in candidates {
-        if !candidate.is_file() {
+        if !is_executable_file(&candidate) {
             continue;
         }
         let key = crate::config_manager::path_dedup_key(&candidate.to_string_lossy());
@@ -682,7 +797,7 @@ async fn inspect_python(
                     "Python encontrado, pero se recomienda Python 3.10 o superior (ideal 3.12)."
                         .to_string()
                 };
-                return PythonStatus {
+                let status = PythonStatus {
                     found: true,
                     executable: Some(candidate.to_string_lossy().into_owned()),
                     version: Some(version),
@@ -693,8 +808,18 @@ async fn inspect_python(
                     needs_install: !meets_minimum,
                     recommendation,
                 };
+                if meets_minimum {
+                    return status;
+                }
+                if fallback_old.is_none() {
+                    fallback_old = Some(status);
+                }
             }
         }
+    }
+
+    if let Some(old) = fallback_old {
+        return old;
     }
 
     PythonStatus {
@@ -757,7 +882,14 @@ async fn inspect_cuda(
         std::env::var_os("CUDA_PATH")
             .or_else(|| std::env::var_os("CUDA_HOME"))
             .map(|p| PathBuf::from(p).join("bin").join(nvcc_bin))
-            .filter(|p| p.is_file())
+            .filter(|p| is_executable_file(p))
+    });
+    #[cfg(unix)]
+    let nvcc_path = nvcc_path.or_else(|| {
+        ["/usr/local/cuda/bin/nvcc", "/opt/cuda/bin/nvcc"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| is_executable_file(p))
     });
 
     let nvcc_version = if let Some(ref p) = nvcc_path {
@@ -899,14 +1031,16 @@ fn find_cublas_13(
     if let Some(home) = home_dir() {
         if let Ok(entries) = fs::read_dir(home.join(".local").join("lib")) {
             for entry in entries.flatten() {
-                let sub = entry
-                    .path()
-                    .join("site-packages")
-                    .join("nvidia")
-                    .join("cublas")
-                    .join("lib");
-                if sub.is_dir() {
-                    search_dirs.push(sub);
+                for pkg_dir in ["site-packages", "dist-packages"] {
+                    let sub = entry
+                        .path()
+                        .join(pkg_dir)
+                        .join("nvidia")
+                        .join("cublas")
+                        .join("lib");
+                    if sub.is_dir() {
+                        search_dirs.push(sub);
+                    }
                 }
             }
         }
@@ -1006,6 +1140,22 @@ fn recommend_profile(gpus: &[GpuInfo], total_vram_mib: u64) -> (String, String) 
     )
 }
 
+#[cfg(target_os = "linux")]
+async fn check_linux_pip_installable(py_path: &Path) -> bool {
+    if !is_executable_file(py_path) {
+        return false;
+    }
+    if path_looks_like_venv(py_path) {
+        return run_probe_cmd(py_path, &["-m", "pip", "--version"])
+            .await
+            .is_some_and(|(_, _, ok)| ok);
+    }
+    const PROBE: &str = "import os,sys,sysconfig,importlib.util; p=sysconfig.get_path('stdlib') or ''; ext=os.path.exists(os.path.join(p,'EXTERNALLY-MANAGED')); has_pip=importlib.util.find_spec('pip') is not None; raise SystemExit(0 if (has_pip and (not ext or sys.prefix!=sys.base_prefix)) else 1)";
+    run_probe_cmd(py_path, &["-c", PROBE])
+        .await
+        .is_some_and(|(_, _, ok)| ok)
+}
+
 fn build_install_suggestions(
     os: &str,
     basalt_executable: Option<&str>,
@@ -1013,11 +1163,12 @@ fn build_install_suggestions(
     has_blackwell_gpu: bool,
     python: &PythonStatus,
     cuda: &CudaStatus,
+    linux_pip_ready: bool,
 ) -> Vec<InstallSuggestion> {
     let mut items = Vec::new();
     let has_winget = os == "windows" && find_winget_bin().is_some();
     let has_brew = os == "macos" && find_brew_bin().is_some();
-    let has_linux_pip = os == "linux" && python.found && python.executable.is_some();
+    let has_linux_pip = os == "linux" && linux_pip_ready && python.executable.is_some();
 
     if has_nvidia_gpu && has_blackwell_gpu {
         items.push(InstallSuggestion {
@@ -1094,14 +1245,25 @@ fn build_install_suggestions(
                 },
             ),
             "linux" => (
-                Some("python3 -m pip install nvidia-cublas-cu13".into()),
+                Some(
+                    python
+                        .executable
+                        .as_deref()
+                        .map(|py| format!("{py} -m pip install nvidia-cublas-cu13"))
+                        .unwrap_or_else(|| "python3 -m pip install nvidia-cublas-cu13".into()),
+                ),
                 has_linux_pip,
-                "No se localizó libcublas.so.13. Instala CUDA Toolkit 13 o el paquete nvidia-cublas-cu13.".into(),
+                if has_linux_pip {
+                    "No se localizó libcublas.so.13. Instala CUDA Toolkit 13 o el paquete nvidia-cublas-cu13.".into()
+                } else {
+                    "No se localizó libcublas.so.13. En Linux (PEP 668 o sin pip), instala nvidia-cublas-cu13 dentro del .venv de Basalt o usa el paquete CUDA Toolkit 13 de tu distribución.".into()
+                },
             ),
             _ => (
                 None,
                 false,
-                "No se localizó cuBLAS 13. Instala CUDA Toolkit 13 desde la web oficial de NVIDIA.".into(),
+                "No se localizó cuBLAS 13. Instala CUDA Toolkit 13 desde la web oficial de NVIDIA."
+                    .into(),
             ),
         };
         items.push(InstallSuggestion {
@@ -1183,7 +1345,7 @@ fn build_install_suggestions(
     let basalt_ok = basalt_executable
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .is_some_and(|p| Path::new(p).is_file());
+        .is_some_and(|p| is_executable_file(Path::new(p)));
     items.push(InstallSuggestion {
         id: "basalt".into(),
         title: "Motor Basalt".into(),
@@ -1233,7 +1395,7 @@ fn find_brew_bin() -> Option<PathBuf> {
     }
     for candidate in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] {
         let p = PathBuf::from(candidate);
-        if p.is_file() {
+        if is_executable_file(&p) {
             return Some(p);
         }
     }
@@ -1295,10 +1457,11 @@ fn resolve_prereq_command(
         ("linux", "cuda") => {
             let py = python_path
                 .map(str::trim)
-                .filter(|s| !s.is_empty() && Path::new(s).is_file())
+                .filter(|s| !s.is_empty() && is_executable_file(Path::new(s)))
                 .map(PathBuf::from)
                 .or_else(|| find_in_path("python3"))
                 .ok_or_else(|| "python3 no está instalado para ejecutar pip".to_string())?;
+            let label = format!("{} -m pip install nvidia-cublas-cu13", py.display());
             Ok((
                 py,
                 vec![
@@ -1307,7 +1470,7 @@ fn resolve_prereq_command(
                     "install".into(),
                     "nvidia-cublas-cu13".into(),
                 ],
-                "python3 -m pip install nvidia-cublas-cu13".into(),
+                label,
             ))
         }
         _ => Err(format!(
@@ -1601,7 +1764,7 @@ fn query_system_memory() -> MemoryInfo {
             )
         };
         if rc == 0 && total_bytes > 0 {
-            let available_mib = std::process::Command::new("vm_stat")
+            let available_mib = std::process::Command::new("/usr/bin/vm_stat")
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())

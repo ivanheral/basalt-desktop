@@ -2,6 +2,7 @@ import type { StateCreator } from "zustand";
 import { detectBrowserLocale } from "@/i18n/translations";
 import { removeFlagFromCliArgs, removeFlagFromConfig } from "@/lib/modelSwitch";
 import { api, isTauriRuntime } from "@/lib/tauri";
+import { pathKey } from "@/lib/utils";
 import { extractCliApiKey, extractServerEndpoint, splitCliArgs } from "@/schemas/basaltConfig";
 import type { AppSettings } from "@/types/config";
 import { parseThroughputLogLine, useThroughputStore } from "./useThroughputStore";
@@ -147,7 +148,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   removeHfDownloadByPath: (filePath) =>
     set((state) => {
       const norm = (p: string) =>
-        p.replace(/[\\/]+/g, "/").replace(/\.(part|tmp)$/i, "").toLowerCase();
+        pathKey(p.replace(/[\\/]+/g, "/").replace(/\.(part|tmp)$/i, ""));
       const target = norm(filePath);
       const next = { ...state.hfDownloads };
       let changed = false;
@@ -176,11 +177,14 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
           api.detectEnvironment(),
         ]);
 
+      const savedPython = /\\microsoft\\windowsapps\\/i.test(settings.pythonPath)
+        ? ""
+        : settings.pythonPath;
       const mergedSettings: AppSettings = {
         ...settings,
         basaltExecutable: settings.basaltExecutable || detected.basaltExecutable || "",
         modelsDir: settings.modelsDir || detected.modelsDir || "",
-        pythonPath: settings.pythonPath || detected.pythonPath || "",
+        pythonPath: savedPython || detected.pythonPath || "",
         probeExecutable: settings.probeExecutable || detected.probeExecutable || "",
         language: settings.language || detectBrowserLocale(),
       };
@@ -484,7 +488,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     try {
       const flags = await api.listBasaltFlags(exe);
       if (get().settings.basaltExecutable.trim() !== exe) return;
-      const cacheKey = exe.toLowerCase();
+      const cacheKey = pathKey(exe);
       set((state) => ({
         supportedFlags: flags,
         flagsByExecutable: { ...state.flagsByExecutable, [cacheKey]: flags },

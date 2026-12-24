@@ -36,7 +36,7 @@ import {
   revealPathInFolder,
 } from "@/lib/tauri";
 import { formatBytes } from "@/schemas/basaltConfig";
-import { isWindowsPlatform } from "@/lib/utils";
+import { isWindowsPlatform, pathKey } from "@/lib/utils";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { HfBasaltFile, HfRepoSummary, LocalModelEntry } from "@/types/config";
 
@@ -58,12 +58,8 @@ function looksLikeRepoSlugOrUrl(raw: string): boolean {
 
 function joinPath(dir: string, fileName: string): string {
   const base = dir.replace(/[\\/]+$/, "");
-  const sep = base.includes("\\") ? "\\" : "/";
+  const sep = isWindowsPlatform() ? "\\" : "/";
   return `${base}${sep}${fileName}`;
-}
-
-function pathKey(path: string): string {
-  return isWindowsPlatform() ? path.toLowerCase() : path;
 }
 
 export function HuggingFaceView() {

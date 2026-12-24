@@ -87,21 +87,22 @@ export function ModelsTab() {
     safeIdx,
     extraArgsRaw,
   );
+  const modelPathStr = typeof current.model === "string" ? current.model : "";
   const matchingProfile = switchedFrom
-    ? findMatchingProfileForModel(profiles, current.model)
+    ? findMatchingProfileForModel(profiles, modelPathStr)
     : null;
   const showSwitchBanner = Boolean(unsupportedFlags.length > 0 || matchingProfile);
   const normPath = (p: string) =>
     isWindowsPlatform() ? p.trim().toLowerCase() : p.trim();
   const modelLooksMissing =
-    current.model.trim() === "models/model.basalt" ||
+    modelPathStr.trim() === "models/model.basalt" ||
     (detectedModels.length > 0 &&
-      current.model.trim().length > 0 &&
-      !detectedModels.some((m) => normPath(m.path) === normPath(current.model)));
+      modelPathStr.trim().length > 0 &&
+      !detectedModels.some((m) => normPath(m.path) === normPath(modelPathStr)));
 
   const applyModelSelection = (nextPath: string) => {
-    if (nextPath && nextPath !== current.model) {
-      setSwitchedFrom(current.model);
+    if (nextPath && nextPath !== modelPathStr) {
+      setSwitchedFrom(modelPathStr);
     }
     setModelField(safeIdx, "model", nextPath);
   };

@@ -212,7 +212,12 @@ pub fn parse_health_response(http_status: u16, body: &str) -> HealthStatus {
         ServerStatus::Starting
     } else if loading == Some(true) || raw_status == Some("loading") {
         ServerStatus::Loading
-    } else if http_status == 200 && (loaded == Some(true) || raw_status == Some("ok")) {
+    } else if http_status == 200
+        && (loaded == Some(true)
+            || raw_status == Some("ok")
+            || raw_status == Some("ready")
+            || (loaded == Some(false) && loading == Some(false)))
+    {
         ServerStatus::Ready
     } else if http_status == 503 {
         ServerStatus::Loading

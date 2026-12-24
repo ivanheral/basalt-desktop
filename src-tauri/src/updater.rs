@@ -12,7 +12,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::config_manager::{find_in_path, home_dir, ConfigManager};
+use crate::config_manager::{find_in_path, home_dir, is_executable_file, ConfigManager};
 use crate::models::{now_epoch_ms, DesktopUpdateInfo, StartServerOptions};
 use crate::platform::{
     apply_no_window, build_http_client, compute_percent, create_buffered_writer, sha256_file_hex,
@@ -345,11 +345,7 @@ async fn run_update_pipeline(
     } else {
         // Cierra solo procesos `basalt` cuya línea de comandos coincida exactamente con esta raíz
         // (evita matar instalaciones ajenas o procesos cuyo command_line no sea legible).
-        let root_norm = install_root
-            .to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase();
+        let root_norm = normalize_root_for_match(&install_root.to_string_lossy(), cfg!(windows));
         let blocking_pids: Vec<u32> = tokio::task::spawn_blocking(move || {
             crate::process_manager::list_basalt_processes(None)
                 .into_iter()
@@ -512,25 +508,43 @@ async fn fetch_latest_release(client: &Client) -> Result<GithubRelease, String> 
     fetch_release_from(client, RELEASES_LATEST_URL).await
 }
 
-fn cmdline_matches_install_root(cmdline: &str, root_norm_lower: &str) -> bool {
-    if root_norm_lower.is_empty() {
+fn normalize_root_for_match(raw: &str, windows_mode: bool) -> String {
+    if windows_mode {
+        raw.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    } else {
+        raw.trim_end_matches('/').to_string()
+    }
+}
+
+fn cmdline_matches_install_root_os(cmdline: &str, root_norm: &str, windows_mode: bool) -> bool {
+    if root_norm.is_empty() {
         return false;
     }
-    let hay = cmdline.replace('/', "\\").to_lowercase();
+    let hay = if windows_mode {
+        cmdline.replace('/', "\\").to_lowercase()
+    } else {
+        cmdline.to_string()
+    };
+    let sep = if windows_mode { b'\\' } else { b'/' };
     let mut start = 0;
-    while let Some(pos) = hay[start..].find(root_norm_lower) {
+    while let Some(pos) = hay[start..].find(root_norm) {
         let abs = start + pos;
         let before_ok =
             abs == 0 || matches!(hay.as_bytes()[abs - 1], b' ' | b'\t' | b'"' | b'\'' | b'=');
-        let end = abs + root_norm_lower.len();
-        let after_ok =
-            end == hay.len() || matches!(hay.as_bytes()[end], b'\\' | b' ' | b'\t' | b'"' | b'\'');
+        let end = abs + root_norm.len();
+        let after_ok = end == hay.len()
+            || hay.as_bytes()[end] == sep
+            || matches!(hay.as_bytes()[end], b' ' | b'\t' | b'"' | b'\'');
         if before_ok && after_ok {
             return true;
         }
-        start = abs + root_norm_lower.len();
+        start = abs + root_norm.len();
     }
     false
+}
+
+fn cmdline_matches_install_root(cmdline: &str, root_norm: &str) -> bool {
+    cmdline_matches_install_root_os(cmdline, root_norm, cfg!(windows))
 }
 
 async fn fetch_release_from(client: &Client, url: &str) -> Result<GithubRelease, String> {
@@ -682,15 +696,26 @@ fn find_uv_binary() -> Option<PathBuf> {
             h.join(".local").join("bin").join(bin),
             h.join(".cargo").join("bin").join(bin),
         ] {
-            if candidate.is_file() {
+            if is_executable_file(&candidate) {
                 return Some(candidate);
             }
+        }
+    }
+    #[cfg(unix)]
+    for candidate in [
+        "/opt/homebrew/bin/uv",
+        "/usr/local/bin/uv",
+        "/home/linuxbrew/.linuxbrew/bin/uv",
+    ] {
+        let p = PathBuf::from(candidate);
+        if is_executable_file(&p) {
+            return Some(p);
         }
     }
     #[cfg(windows)]
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         let candidate = PathBuf::from(local).join("hermes").join("bin").join(bin);
-        if candidate.is_file() {
+        if is_executable_file(&candidate) {
             return Some(candidate);
         }
     }
@@ -727,6 +752,11 @@ fn prune_old_backups(install_root: &Path, keep_dir: &Path) {
     }
 }
 
+fn has_windows_drive_prefix(normalized: &str) -> bool {
+    let bytes = normalized.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
 fn validate_archive_listing(entries_text: &str) -> Result<(), String> {
     for raw_line in entries_text.lines() {
         let entry = raw_line.trim();
@@ -734,13 +764,75 @@ fn validate_archive_listing(entries_text: &str) -> Result<(), String> {
             continue;
         }
         let normalized = entry.replace('\\', "/");
+        let unsafe_colon =
+            has_windows_drive_prefix(&normalized) || (cfg!(windows) && normalized.contains(':'));
         if normalized.starts_with('/')
-            || normalized.contains(':')
+            || unsafe_colon
             || normalized.split('/').any(|seg| seg == "..")
         {
             return Err(format!(
                 "el paquete contiene una ruta no segura y se canceló la extracción: '{entry}'"
             ));
+        }
+    }
+    Ok(())
+}
+
+fn is_safe_relative_symlink(entry_path: &str, target: &str) -> bool {
+    if target.is_empty() || target.starts_with('/') || target.starts_with('\\') {
+        return false;
+    }
+    let norm_target = target.replace('\\', "/");
+    if has_windows_drive_prefix(&norm_target) {
+        return false;
+    }
+    let mut depth: i64 = 0;
+    let entry_norm = entry_path.replace('\\', "/");
+    if let Some(parent) = entry_norm.rsplit_once('/').map(|(p, _)| p) {
+        for seg in parent.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return false;
+                    }
+                }
+                _ => depth += 1,
+            }
+        }
+    }
+    for seg in norm_target.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => depth += 1,
+        }
+    }
+    true
+}
+
+fn validate_tar_verbose_listing(verbose_text: &str) -> Result<(), String> {
+    for line in verbose_text.lines() {
+        if line.starts_with('h') {
+            return Err("el paquete contiene enlaces duros no permitidos".to_string());
+        }
+        if line.starts_with('l') {
+            let Some((left, target)) = line.split_once(" -> ") else {
+                return Err("el paquete contiene un enlace simbólico inválido".to_string());
+            };
+            let entry_path = left.split_whitespace().last().unwrap_or("");
+            let target_trimmed = target.trim();
+            if entry_path.is_empty() || !is_safe_relative_symlink(entry_path, target_trimmed) {
+                return Err(format!(
+                    "el paquete contiene un enlace simbólico inseguro: '{entry_path} -> {target_trimmed}'"
+                ));
+            }
         }
     }
     Ok(())
@@ -775,18 +867,17 @@ async fn validate_tar_entries(archive_path: &Path, gzipped: bool) -> Result<(), 
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     apply_no_window(&mut v_cmd);
-    if let Ok(Ok(v_out)) = tokio::time::timeout(EXTRACT_TIMEOUT, v_cmd.output()).await {
-        if v_out.status.success() {
-            for line in String::from_utf8_lossy(&v_out.stdout).lines() {
-                if line.starts_with('l') || line.starts_with('h') {
-                    return Err(
-                        "el paquete contiene enlaces simbólicos o duros no permitidos".to_string(),
-                    );
-                }
-            }
-        }
+    let v_out = tokio::time::timeout(EXTRACT_TIMEOUT, v_cmd.output())
+        .await
+        .map_err(|_| "la inspección detallada del paquete tardó demasiado".to_string())?
+        .map_err(|e| format!("error al verificar enlaces del paquete con tar: {e}"))?;
+    if !v_out.status.success() {
+        return Err(format!(
+            "tar no pudo verificar el paquete: {}",
+            String::from_utf8_lossy(&v_out.stderr).trim()
+        ));
     }
-    Ok(())
+    validate_tar_verbose_listing(&String::from_utf8_lossy(&v_out.stdout))
 }
 
 async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), String> {
@@ -975,7 +1066,7 @@ fn should_skip_user_entry(name: &str, is_root_level: bool) -> bool {
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path, protect_user_data: bool) -> Result<(), String> {
-    copy_dir_recursive_inner(src, dst, protect_user_data, true)
+    copy_dir_recursive_inner(src, dst, protect_user_data, true, "")
 }
 
 fn copy_dir_recursive_inner(
@@ -983,6 +1074,7 @@ fn copy_dir_recursive_inner(
     dst: &Path,
     protect_user_data: bool,
     is_root_level: bool,
+    rel_dir: &str,
 ) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("no se pudo crear '{}': {e}", dst.display()))?;
     let entries =
@@ -1003,14 +1095,33 @@ fn copy_dir_recursive_inner(
         let file_type = entry
             .file_type()
             .map_err(|e| format!("no se pudo leer tipo de '{}': {e}", name))?;
-        // Ignora symlinks para impedir escrituras fuera de `install_root`.
-        if file_type.is_symlink() {
-            continue;
-        }
         let src_path = entry.path();
         let dst_path = dst.join(&name);
+        let child_rel = if rel_dir.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel_dir}/{name}")
+        };
+        if file_type.is_symlink() {
+            // Preserva solo symlinks relativos internos (p. ej. libcublas.so -> libcublas.so.13).
+            #[cfg(unix)]
+            if let Ok(target) = fs::read_link(&src_path) {
+                let target_str = target.to_string_lossy();
+                if is_safe_relative_symlink(&child_rel, &target_str) {
+                    if let Ok(meta) = fs::symlink_metadata(&dst_path) {
+                        if meta.is_file() || meta.file_type().is_symlink() {
+                            let _ = fs::remove_file(&dst_path);
+                        }
+                    }
+                    std::os::unix::fs::symlink(&target, &dst_path).map_err(|e| {
+                        format!("no se pudo recrear enlace '{}': {e}", dst_path.display())
+                    })?;
+                }
+            }
+            continue;
+        }
         if file_type.is_dir() {
-            copy_dir_recursive_inner(&src_path, &dst_path, protect_user_data, false)?;
+            copy_dir_recursive_inner(&src_path, &dst_path, protect_user_data, false, &child_rel)?;
         } else if file_type.is_file() {
             fs::copy(&src_path, &dst_path)
                 .map_err(|e| format!("no se pudo actualizar '{}': {e}", dst_path.display()))?;

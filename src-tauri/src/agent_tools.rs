@@ -82,15 +82,19 @@ fn parse_xdg_user_dir(content: &str, key: &str, home: &Path) -> Option<PathBuf> 
             return None;
         }
         let path = if let Some(rest) = unquoted.strip_prefix("$HOME/") {
-            home.join(rest)
+            let trimmed_rest = rest.trim_end_matches('/');
+            if trimmed_rest.is_empty() {
+                return None;
+            }
+            home.join(trimmed_rest)
         } else if unquoted == "$HOME" {
-            home.to_path_buf()
+            return None;
         } else if unquoted.starts_with('/') {
             PathBuf::from(unquoted)
         } else {
             home.join(unquoted)
         };
-        return Some(path);
+        return (path != home).then_some(path);
     }
     None
 }
@@ -113,13 +117,16 @@ pub fn get_agent_environment() -> AgentEnvironmentInfo {
                 candidates.push(p);
             }
         }
-        if let Some(onedrive) = std::env::var_os("OneDrive") {
-            let od = PathBuf::from(onedrive);
-            candidates.push(od.join("Escritorio"));
-            candidates.push(od.join("Desktop"));
+        #[cfg(windows)]
+        {
+            if let Some(onedrive) = std::env::var_os("OneDrive") {
+                let od = PathBuf::from(onedrive);
+                candidates.push(od.join("Escritorio"));
+                candidates.push(od.join("Desktop"));
+            }
+            candidates.push(h.join("OneDrive").join("Escritorio"));
+            candidates.push(h.join("OneDrive").join("Desktop"));
         }
-        candidates.push(h.join("OneDrive").join("Escritorio"));
-        candidates.push(h.join("OneDrive").join("Desktop"));
         candidates.push(h.join("Escritorio"));
         candidates.push(h.join("Desktop"));
         candidates
@@ -135,13 +142,16 @@ pub fn get_agent_environment() -> AgentEnvironmentInfo {
                 candidates.push(p);
             }
         }
-        if let Some(onedrive) = std::env::var_os("OneDrive") {
-            let od = PathBuf::from(onedrive);
-            candidates.push(od.join("Documentos"));
-            candidates.push(od.join("Documents"));
+        #[cfg(windows)]
+        {
+            if let Some(onedrive) = std::env::var_os("OneDrive") {
+                let od = PathBuf::from(onedrive);
+                candidates.push(od.join("Documentos"));
+                candidates.push(od.join("Documents"));
+            }
+            candidates.push(h.join("OneDrive").join("Documentos"));
+            candidates.push(h.join("OneDrive").join("Documents"));
         }
-        candidates.push(h.join("OneDrive").join("Documentos"));
-        candidates.push(h.join("OneDrive").join("Documents"));
         candidates.push(h.join("Documentos"));
         candidates.push(h.join("Documents"));
         candidates
@@ -602,6 +612,14 @@ async fn tool_run_command(root: &Path, args: &Value) -> Result<String, String> {
     } else {
         let mut c = Command::new("sh");
         c.args(["-c", command_text]);
+        #[cfg(target_os = "macos")]
+        {
+            let cur_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string());
+            c.env(
+                "PATH",
+                format!("/opt/homebrew/bin:/usr/local/bin:{cur_path}"),
+            );
+        }
         #[cfg(unix)]
         {
             c.process_group(0);
@@ -812,5 +830,11 @@ XDG_DOCUMENTS_DIR=\"/data/Documentos\"
             Some(PathBuf::from("/data/Documentos"))
         );
         assert_eq!(parse_xdg_user_dir(sample, "XDG_MISSING", home), None);
+        let disabled = "XDG_DESKTOP_DIR=\"$HOME/\"\nXDG_DOCUMENTS_DIR=\"$HOME\"\n";
+        assert_eq!(parse_xdg_user_dir(disabled, "XDG_DESKTOP_DIR", home), None);
+        assert_eq!(
+            parse_xdg_user_dir(disabled, "XDG_DOCUMENTS_DIR", home),
+            None
+        );
     }
 }

@@ -19,6 +19,7 @@ import { useI18n } from "@/i18n/useI18n";
 import { applyAppearance, readAppearance, type AppDensity, type AppTheme } from "@/lib/appearance";
 import { openExternalUrl, pickDirectory, pickFile } from "@/lib/tauri";
 import { formatBytes } from "@/schemas/basaltConfig";
+import { pathsEqual } from "@/lib/utils";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 
 export function SettingsModal() {
@@ -280,7 +281,7 @@ export function SettingsModal() {
                 <Label>{t.extra.diagBinaries} ({detectedExecutables.length})</Label>
                 <div className="flex flex-wrap gap-1.5">
                   {detectedExecutables.map((exe) => {
-                    const selected = exe.toLowerCase() === settings.basaltExecutable.toLowerCase();
+                    const selected = pathsEqual(exe, settings.basaltExecutable);
                     return (
                       <Button
                         key={exe}
