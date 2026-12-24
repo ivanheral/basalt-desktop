@@ -84,3 +84,44 @@ fn list_models_in_dirs_merges_and_deduplicates() {
 
     let _ = fs::remove_dir_all(mgr.base_dir());
 }
+
+#[test]
+fn list_local_model_entries_and_delete_safely() {
+    let mgr = temp_manager("localentries");
+    let models_dir = mgr.base_dir().join("models");
+    let outside_dir = mgr.base_dir().join("outside");
+    fs::create_dir_all(&models_dir).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+
+    let complete_file = models_dir.join("Alpha.basalt");
+    let partial_file = models_dir.join("Beta.basalt.part");
+    let other_file = models_dir.join("notes.txt");
+    let outside_file = outside_dir.join("Secret.basalt");
+    fs::write(&complete_file, b"ok").unwrap();
+    fs::write(&partial_file, b"partial").unwrap();
+    fs::write(&other_file, b"ignore").unwrap();
+    fs::write(&outside_file, b"outside").unwrap();
+
+    let items = mgr
+        .list_local_model_entries_in_dirs(std::slice::from_ref(&models_dir))
+        .expect("list ok");
+    assert_eq!(items.len(), 2);
+    assert!(items[0].complete);
+    assert_eq!(items[0].file_name, "Alpha.basalt");
+    assert!(!items[1].complete);
+    assert_eq!(items[1].file_name, "Beta.basalt.part");
+
+    // Bloquea rutas fuera de allowed_dirs y extensiones no válidas.
+    assert!(delete_local_model_file(&outside_file, std::slice::from_ref(&models_dir)).is_err());
+    assert!(delete_local_model_file(&other_file, std::slice::from_ref(&models_dir)).is_err());
+
+    // Permite eliminar tanto completos como parciales dentro de models_dir.
+    delete_local_model_file(&partial_file, std::slice::from_ref(&models_dir))
+        .expect("delete partial");
+    delete_local_model_file(&complete_file, std::slice::from_ref(&models_dir))
+        .expect("delete complete");
+    assert!(!partial_file.exists());
+    assert!(!complete_file.exists());
+
+    let _ = fs::remove_dir_all(mgr.base_dir());
+}

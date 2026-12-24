@@ -12,12 +12,12 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::config_manager::ConfigManager;
+use crate::config_manager::{find_in_path, home_dir, ConfigManager};
 use crate::models::{now_epoch_ms, DesktopUpdateInfo, StartServerOptions};
 use crate::platform::{
     apply_no_window, build_http_client, compute_percent, create_buffered_writer, sha256_file_hex,
 };
-use crate::process_manager::ProcessManager;
+use crate::process_manager::{read_normalized_lock, ProcessManager};
 
 pub const EVENT_UPDATE_PROGRESS: &str = "basalt://update-progress";
 const RELEASES_LATEST_URL: &str = "https://api.github.com/repos/jesdga95/basalt/releases/latest";
@@ -128,10 +128,19 @@ pub async fn check_basalt_update(executable: &str) -> Result<BasaltUpdateInfo, S
     );
     let supported_platform = matches!(std::env::consts::OS, "windows" | "linux");
 
-    let update_available = match (&current_version, parse_semver(&latest_version)) {
-        (Some(cur), Some(_)) => is_newer_version(cur, &latest_version),
-        (None, Some(_)) => false,
-        _ => false,
+    let is_source_checkout = !exec_trimmed.is_empty()
+        && resolve_install_root(Path::new(exec_trimmed))
+            .ok()
+            .is_some_and(|r| r.join(".git").exists());
+
+    let update_available = if is_source_checkout {
+        false
+    } else {
+        match (&current_version, parse_semver(&latest_version)) {
+            (Some(cur), Some(_)) => is_newer_version(cur, &latest_version),
+            (None, Some(_)) => false,
+            _ => false,
+        }
     };
 
     Ok(BasaltUpdateInfo {
@@ -170,6 +179,12 @@ pub async fn update_basalt_engine(
     }
 
     let install_root = resolve_install_root(&exec_path)?;
+    if install_root.join(".git").exists() {
+        return Err(
+            "esta instalación es un checkout git / build personalizado; no se sobrescribe automáticamente con la release oficial para evitar perder cambios o arquitecturas de una PR."
+                .to_string(),
+        );
+    }
     emit_progress(
         app,
         "checking",
@@ -356,11 +371,35 @@ async fn run_update_pipeline(
         false
     };
 
+    let prev_uv_lock = read_normalized_lock(install_root);
     if let Err(err) = install_from_staged(&staged_root, install_root) {
         if had_backup {
             let _ = copy_dir_recursive(&backup_bin_dir, &current_bin_dir, false);
         }
         return Err(err);
+    }
+
+    let mut sync_note: Option<String> = None;
+    let new_uv_lock = read_normalized_lock(install_root);
+    if new_uv_lock.is_some() && new_uv_lock != prev_uv_lock && install_root.join(".venv").is_dir() {
+        emit_progress(
+            app,
+            "installing",
+            "Sincronizando entorno Python (uv sync)…",
+            asset.size,
+            Some(asset.size),
+            Some(100.0),
+            None,
+            None,
+            false,
+            None,
+        );
+        if let Err(err) = run_uv_sync(install_root).await {
+            sync_note = Some(format!(
+                " (Aviso: uv sync falló: {err}; ejecútalo en '{}')",
+                install_root.display()
+            ));
+        }
     }
 
     let new_exe_path = {
@@ -403,12 +442,16 @@ async fn run_update_pipeline(
         }
     }
 
+    let base_msg = if restarted {
+        format!("Basalt actualizado a {} y reiniciado.", release.tag_name)
+    } else {
+        format!("Basalt actualizado a {}.", release.tag_name)
+    };
     let final_progress = BasaltUpdateProgress {
         stage: "completed".to_string(),
-        message: if restarted {
-            format!("Basalt actualizado a {} y reiniciado.", release.tag_name)
-        } else {
-            format!("Basalt actualizado a {}.", release.tag_name)
+        message: match sync_note {
+            Some(note) => format!("{base_msg}{note}"),
+            None => base_msg,
         },
         downloaded_bytes: asset.size,
         total_bytes: Some(asset.size),
@@ -552,6 +595,51 @@ async fn download_asset(
     Ok(())
 }
 
+fn find_uv_binary() -> Option<PathBuf> {
+    let bin = if cfg!(windows) { "uv.exe" } else { "uv" };
+    if let Some(found) = find_in_path(bin) {
+        return Some(found);
+    }
+    if let Some(h) = home_dir() {
+        for candidate in [
+            h.join(".local").join("bin").join(bin),
+            h.join(".cargo").join("bin").join(bin),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let candidate = PathBuf::from(local).join("hermes").join("bin").join(bin);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+pub(crate) async fn run_uv_sync(install_root: &Path) -> Result<(), String> {
+    let uv = find_uv_binary().ok_or_else(|| "no se encontró 'uv' en el sistema".to_string())?;
+    let mut cmd = Command::new(uv);
+    cmd.arg("sync")
+        .current_dir(install_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    apply_no_window(&mut cmd);
+    let output = tokio::time::timeout(Duration::from_secs(180), cmd.output())
+        .await
+        .map_err(|_| "uv sync superó el tiempo máximo (180 s)".to_string())?
+        .map_err(|e| format!("no se pudo ejecutar uv sync: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(stderr.trim().chars().take(200).collect());
+    }
+    Ok(())
+}
+
 fn prune_old_backups(install_root: &Path, keep_dir: &Path) {
     let Ok(entries) = fs::read_dir(install_root) else {
         return;
@@ -645,7 +733,32 @@ async fn extract_archive(archive_path: &Path, extract_dir: &Path) -> Result<(), 
 
         #[cfg(not(windows))]
         {
-            return Err("no se pudo extraer el archivo .zip con tar".to_string());
+            let mut unzip = Command::new("unzip");
+            unzip
+                .args([
+                    "-q",
+                    "-o",
+                    &archive_path.to_string_lossy(),
+                    "-d",
+                    &extract_dir.to_string_lossy(),
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            match tokio::time::timeout(EXTRACT_TIMEOUT, unzip.output()).await {
+                Ok(Ok(output)) if output.status.success() => return Ok(()),
+                Ok(Ok(output)) => {
+                    return Err(format!(
+                        "no se pudo extraer el archivo .zip con tar ni unzip: {}",
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+                _ => {
+                    return Err(
+                        "no se pudo extraer el archivo .zip (instala unzip o usa .tar.gz)"
+                            .to_string(),
+                    );
+                }
+            }
         }
     }
 

@@ -58,7 +58,7 @@ export function SetupWizard() {
 
   const [stepIndex, setStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.5.2");
+  const [appVersion, setAppVersion] = useState("0.6.0");
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [profileTouched, setProfileTouched] = useState(false);
   const [form, setForm] = useState<WizardFormState>(() => ({
@@ -71,7 +71,6 @@ export function SetupWizard() {
     host: "127.0.0.1",
     port: 8080,
     minimizeToTray: settings.minimizeToTray,
-    markFavorite: true,
   }));
 
   const patchForm = (patch: Partial<WizardFormState>) => {
@@ -206,7 +205,6 @@ export function SetupWizard() {
         profileId: form.profileId || undefined,
         host: form.host,
         port: form.port,
-        markFavorite: form.markFavorite,
         navigateTo,
       });
     } finally {
@@ -231,7 +229,7 @@ export function SetupWizard() {
       role="dialog"
       aria-modal="true"
       aria-label="Asistente de configuración inicial de Basalt Desktop"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm"
     >
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
         <div className="flex items-center justify-between gap-4 border-b border-border/70 px-6 py-4">

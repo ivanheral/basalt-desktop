@@ -58,11 +58,16 @@ fn build_request_body_includes_stream_options_and_optional_params() {
             role: "user".into(),
             content: "Hola".into(),
             images: Vec::new(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            name: None,
         }],
         temperature: Some(0.6),
         top_p: None,
         max_tokens: Some(1024),
         reasoning_effort: Some("medium".into()),
+        tools: None,
+        tool_choice: None,
     };
     let body = build_request_body(&req);
     assert_eq!(body["stream"], true);
@@ -77,6 +82,9 @@ fn build_request_body_includes_stream_options_and_optional_params() {
             role: "user".into(),
             content: "Describe esta imagen".into(),
             images: vec!["data:image/png;base64,iVBORw0KGgo=".into()],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            name: None,
         }],
         ..req
     };
@@ -90,4 +98,25 @@ fn build_request_body_includes_stream_options_and_optional_params() {
         vision_body["messages"][0]["content"][1]["image_url"]["url"],
         "data:image/png;base64,iVBORw0KGgo="
     );
+}
+
+#[test]
+fn parse_sse_line_extracts_tool_calls_deltas() {
+    let start = parse_sse_line(
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":""}}]},"finish_reason":null}]}"#,
+    )
+    .expect("tool start");
+    assert_eq!(start.tool_call_deltas.len(), 1);
+    assert_eq!(start.tool_call_deltas[0].id.as_deref(), Some("call_1"));
+    assert_eq!(start.tool_call_deltas[0].name.as_deref(), Some("read_file"));
+
+    let args = parse_sse_line(
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"a.txt\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+    )
+    .expect("tool args");
+    assert_eq!(
+        args.tool_call_deltas[0].arguments_delta.as_deref(),
+        Some("{\"path\":\"a.txt\"}")
+    );
+    assert_eq!(args.finish_reason.as_deref(), Some("tool_calls"));
 }

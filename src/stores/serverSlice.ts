@@ -16,6 +16,7 @@ import {
 } from "./storeTypes";
 
 let toastSeq = 1;
+let loadedModelsInFlight = false;
 
 async function runServerLifecycle(
   action: "start" | "restart",
@@ -116,9 +117,19 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   setServerSnapshot: (snapshot) => set({ serverSnapshot: snapshot }),
 
   upsertHfDownload: (progress) =>
-    set((state) => ({
-      hfDownloads: { ...state.hfDownloads, [progress.downloadId]: progress },
-    })),
+    set((state) => {
+      const prev = state.hfDownloads[progress.downloadId];
+      // Evita que un evento IPC atrasado (`downloading` / `verifying`) pise el estado final `completed`.
+      if (
+        prev?.status === "completed" &&
+        (progress.status === "downloading" || progress.status === "verifying")
+      ) {
+        return state;
+      }
+      return {
+        hfDownloads: { ...state.hfDownloads, [progress.downloadId]: progress },
+      };
+    }),
 
   bootstrap: async () => {
     if (!isTauriRuntime()) {
@@ -335,7 +346,8 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
   },
 
   refreshLoadedModels: async () => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || loadedModelsInFlight) return;
+    loadedModelsInFlight = true;
     const { config, serverSnapshot, extraArgsRaw } = get();
     const { host, port } =
       serverSnapshot.pid !== null
@@ -346,14 +358,34 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     try {
       const snap = await api.listLoadedModels(host, port, apiKey);
       set({ loadedModels: snap });
+      const activeModel =
+        snap.models.find((m) => m.status === "loaded")?.id ||
+        get().serverSnapshot.model ||
+        config.models[0]?.alias ||
+        null;
+      const liveDecode = snap.telemetry?.liveTokS ?? 0;
+      const livePrefill = snap.telemetry?.livePrefillTokS ?? 0;
+      const liveState = snap.telemetry?.liveState;
+      if (
+        (liveState === "generating" || liveState === "reading") &&
+        (liveDecode > 0 || livePrefill > 0)
+      ) {
+        const now = Date.now();
+        useThroughputStore.getState().recordSample({
+          id: `live-${Math.floor(now / 1000)}`,
+          timestampMs: now,
+          decodeTokPerSec: liveDecode > 0 ? liveDecode : null,
+          prefillTokPerSec: livePrefill > 0 ? livePrefill : null,
+          promptTokens: null,
+          outputTokens: null,
+          cachedTokens: null,
+          source: "server",
+          model: activeModel,
+        });
+      }
       const lt = snap.telemetry?.lastTimings;
       if (lt && ((lt.predictedPerSecond ?? 0) > 0 || (lt.promptPerSecond ?? 0) > 0)) {
         const atMs = lt.at ? lt.at * 1000 : Date.now();
-        const activeModel =
-          snap.models.find((m) => m.status === "loaded")?.id ||
-          get().serverSnapshot.model ||
-          config.models[0]?.alias ||
-          null;
         useThroughputStore.getState().recordSample({
           id: `srv-${lt.at ?? `${lt.promptN ?? 0}-${lt.predictedN ?? 0}-${lt.predictedPerSecond ?? 0}`}`,
           timestampMs: atMs,
@@ -371,6 +403,7 @@ export const createServerSlice: StateCreator<BasaltStore, [], [], ServerSlice> =
     } catch {
       // Silencioso para no inundar con toasts durante refrescos.
     } finally {
+      loadedModelsInFlight = false;
       set({ loadedModelsBusy: false });
     }
   },

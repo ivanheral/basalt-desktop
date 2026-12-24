@@ -12,7 +12,9 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, RwLock};
 
-use crate::config_manager::{find_in_path, ConfigManager};
+use crate::config_manager::{
+    collect_candidate_home_roots, find_in_path, path_dedup_key, ConfigManager,
+};
 use crate::models::{
     now_epoch_ms, BasaltProcessInfo, DoctorCheck, DoctorCuda, DoctorDisk, DoctorDriver, DoctorGpu,
     DoctorPython, DoctorRam, DoctorReport, LogEntry, LogLevel, LogStream, ProbeResult,
@@ -170,6 +172,12 @@ impl ProcessManager {
         let extra_args = merge_extra_args(&options.extra_args, options.extra_args_raw.as_deref())?;
         let effective_python =
             resolve_python_for_executable(&exec_path, options.python_path.as_deref());
+        let python_changed = effective_python.as_deref()
+            != options
+                .python_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
         let args = build_serve_args(&config_path, effective_python.as_deref(), &extra_args);
         let command_line = format_command_line(&executable, &args);
 
@@ -252,6 +260,17 @@ impl ProcessManager {
 
         let _ = app.emit(EVENT_STATUS, &snap);
         tray::update_tray_status(app, snap.status);
+        if python_changed {
+            if let Some(ref chosen) = effective_python {
+                self.push_log(
+                    app,
+                    LogStream::System,
+                    LogLevel::Info,
+                    format!("Python seleccionado por compatibilidad de uv.lock: {chosen}"),
+                )
+                .await;
+            }
+        }
         self.push_log(
             app,
             LogStream::System,
@@ -558,10 +577,39 @@ pub fn validate_config_models_exist(config: &Value, config_path: &Path) -> Resul
     Ok(())
 }
 
-/// Resuelve el intérprete Python más adecuado para un ejecutable Basalt.
-/// Si el `--python` global no pertenece al árbol del ejecutable y existe un `.venv`
-/// propio del binario (o en `../src/.venv` / `../.venv`), prioriza el `.venv` hermano
-/// para evitar conflictos de `uv.lock` entre distintos builds de Basalt.
+/// Lee `uv.lock` normalizando finales de línea (`CRLF` → `LF`) para evitar falsos desacuerdos.
+pub(crate) fn read_normalized_lock(dir: &Path) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(dir.join("uv.lock")).ok()?;
+    Some(bytes.into_iter().filter(|b| *b != b'\r').collect())
+}
+
+fn venv_owning_dir(py_path: &Path) -> Option<PathBuf> {
+    let parent = py_path.parent()?;
+    let name = parent.file_name()?.to_str()?;
+    if name.eq_ignore_ascii_case("scripts") || name.eq_ignore_ascii_case("bin") {
+        let venv = parent.parent()?;
+        if venv
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(".venv") || n.eq_ignore_ascii_case("venv"))
+        {
+            return venv.parent().map(Path::to_path_buf);
+        }
+    }
+    None
+}
+
+fn relative_venv_python() -> PathBuf {
+    if cfg!(windows) {
+        Path::new(".venv").join("Scripts").join("python.exe")
+    } else {
+        Path::new(".venv").join("bin").join("python")
+    }
+}
+
+/// Resuelve el intérprete Python más compatible para un ejecutable Basalt.
+/// Prioriza un `.venv` propio o uno cuyo `uv.lock` coincida exactamente con el del ejecutable
+/// (revisando `--python` configurado, carpetas hermanas y otras instalaciones `~/basalt*`).
 pub fn resolve_python_for_executable(
     exec_path: &Path,
     configured_python: Option<&str>,
@@ -582,14 +630,17 @@ pub fn resolve_python_for_executable(
         exe_dir
     };
 
+    let rel_py = relative_venv_python();
+    let root_lock = read_normalized_lock(root);
+
+    // 1. Si el Python configurado ya vive dentro de `root`, se respeta siempre.
     if let Some(ref py) = fallback {
         let py_path = Path::new(py);
         let inside_root = if cfg!(windows) {
             let py_low = py_path.to_string_lossy().to_lowercase();
             let root_low = root.to_string_lossy().to_lowercase();
-            let sep = '\\';
             py_low == root_low
-                || py_low.starts_with(&format!("{}{sep}", root_low.trim_end_matches(sep)))
+                || py_low.starts_with(&format!("{}\\", root_low.trim_end_matches('\\')))
         } else {
             py_path.starts_with(root)
         };
@@ -598,22 +649,91 @@ pub fn resolve_python_for_executable(
         }
     }
 
-    let rel_py = if cfg!(windows) {
-        Path::new(".venv").join("Scripts").join("python.exe")
-    } else {
-        Path::new(".venv").join("bin").join("python")
-    };
-
-    let mut candidates = vec![root.join(&rel_py)];
-    if let Some(parent) = root.parent() {
-        candidates.push(parent.join("src").join(&rel_py));
-        candidates.push(parent.join(&rel_py));
+    // 2. El `.venv` propio del ejecutable siempre manda.
+    let own_venv = root.join(&rel_py);
+    if own_venv.is_file() {
+        return Some(own_venv.to_string_lossy().into_owned());
     }
 
-    for candidate in candidates {
-        if candidate.is_file() {
-            return Some(candidate.to_string_lossy().into_owned());
+    // Recopila candidatos externos (hermanos + otras instalaciones Basalt en home/sistema).
+    let mut sibling_candidates = Vec::new();
+    if let Some(parent) = root.parent() {
+        sibling_candidates.push(parent.join("src").join(&rel_py));
+        sibling_candidates.push(parent.join(&rel_py));
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut push_unique = |list: &mut Vec<PathBuf>, p: PathBuf| {
+        if p.is_file() {
+            let key = path_dedup_key(&p.to_string_lossy());
+            if seen.insert(key) {
+                list.push(p);
+            }
         }
+    };
+
+    let mut extra_candidates = Vec::new();
+    for home_root in collect_candidate_home_roots() {
+        push_unique(&mut extra_candidates, home_root.join(&rel_py));
+        if let Ok(entries) = std::fs::read_dir(&home_root) {
+            for entry in entries.flatten() {
+                let sub = entry.path();
+                if sub.is_dir() {
+                    push_unique(&mut extra_candidates, sub.join(&rel_py));
+                }
+            }
+        }
+    }
+
+    // 3. Si `root` tiene `uv.lock`, busca primero un `.venv` con `uv.lock` idéntico.
+    if let Some(ref expected_lock) = root_lock {
+        // 3a. Hermanos con `uv.lock` idéntico.
+        for cand in &sibling_candidates {
+            if !cand.is_file() {
+                continue;
+            }
+            if let Some(owner) = venv_owning_dir(cand) {
+                if read_normalized_lock(&owner).as_ref() == Some(expected_lock) {
+                    return Some(cand.to_string_lossy().into_owned());
+                }
+            }
+        }
+        // 3b. El Python configurado si su `uv.lock` coincide exactamente.
+        if let Some(ref py) = fallback {
+            let py_path = Path::new(py);
+            if py_path.is_file() {
+                if let Some(owner) = venv_owning_dir(py_path) {
+                    if read_normalized_lock(&owner).as_ref() == Some(expected_lock) {
+                        return Some(py.clone());
+                    }
+                }
+            }
+        }
+        // 3c. Cualquier otra instalación Basalt con `uv.lock` idéntico.
+        for cand in &extra_candidates {
+            if let Some(owner) = venv_owning_dir(cand) {
+                if read_normalized_lock(&owner).as_ref() == Some(expected_lock) {
+                    return Some(cand.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+
+    // 4. Sin coincidencia exacta (o sin `uv.lock` en `root`): usa hermano compatible sin conflicto.
+    for cand in sibling_candidates {
+        if !cand.is_file() {
+            continue;
+        }
+        if let Some(ref expected_lock) = root_lock {
+            if let Some(owner) = venv_owning_dir(&cand) {
+                if let Some(sib_lock) = read_normalized_lock(&owner) {
+                    if sib_lock != *expected_lock {
+                        continue;
+                    }
+                }
+            }
+        }
+        return Some(cand.to_string_lossy().into_owned());
     }
 
     fallback
@@ -782,11 +902,12 @@ pub async fn run_doctor(
         return Err(format!("el ejecutable '{exec}' no existe"));
     }
 
+    let effective_python = resolve_python_for_executable(exec_path, python_path);
     let mut args = vec!["doctor".to_string(), "--json".to_string()];
     for (flag, val) in [
         ("--config", config_path),
         ("--models-dir", models_dir),
-        ("--python", python_path),
+        ("--python", effective_python.as_deref()),
     ] {
         if let Some(v) = val.map(str::trim).filter(|s| !s.is_empty()) {
             args.push(flag.to_string());
@@ -1070,7 +1191,8 @@ pub async fn check_config_with_basalt(
     if executable.trim().is_empty() || !exec_path.is_file() {
         return Err("ruta del ejecutable basalt inválida".to_string());
     }
-    let args = build_config_check_args(config_path, python_path);
+    let effective_python = resolve_python_for_executable(exec_path, python_path);
+    let args = build_config_check_args(config_path, effective_python.as_deref());
     let (stdout, stderr, exit_code) =
         run_captured_command(exec_path, &args, 30, "basalt config check").await?;
 
@@ -1329,7 +1451,7 @@ fn terminate_process_tree_blocking(entry: &RunningChild) {
         // SAFETY: termina el grupo de procesos exclusivo en el cierre de la app.
         unsafe {
             libc::kill(pgid, libc::SIGTERM);
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(800));
             libc::kill(pgid, libc::SIGKILL);
         }
     }
@@ -1413,31 +1535,58 @@ pub fn parse_unix_ps_output(
         if trimmed.is_empty() {
             continue;
         }
-        let mut parts = trimmed.split_whitespace();
-        let Some(pid_str) = parts.next() else {
+        let Some(ws_pos) = trimmed.find(char::is_whitespace) else {
             continue;
         };
-        let Ok(pid) = pid_str.parse::<u32>() else {
+        let Ok(pid) = trimmed[..ws_pos].parse::<u32>() else {
             continue;
         };
         if pid == self_pid {
             continue;
         }
-        let Some(comm) = parts.next() else {
+        let rest = trimmed[ws_pos..].trim_start();
+        let mut parts = rest.split_whitespace();
+        let Some(first_tok) = parts.next() else {
             continue;
         };
-        if !is_basalt_engine_name(comm) {
+        let (comm, args) = if is_basalt_engine_name(first_tok) {
+            (first_tok.to_string(), parts.collect::<Vec<_>>().join(" "))
+        } else if let Some((exe_path, tail)) = extract_unix_basalt_path_with_spaces(rest) {
+            (exe_path.to_string(), tail.to_string())
+        } else {
             continue;
-        }
-        let args = parts.collect::<Vec<_>>().join(" ");
+        };
         out.push(BasaltProcessInfo {
             pid,
-            name: comm.to_string(),
+            name: comm,
             command_line: (!args.is_empty()).then_some(args),
             managed: managed_pid == Some(pid),
         });
     }
     out
+}
+
+/// Extrae una ruta absoluta con espacios que termina exactamente en `/basalt` (p. ej. macOS `ps`).
+#[cfg(any(unix, test))]
+fn extract_unix_basalt_path_with_spaces(rest: &str) -> Option<(&str, &str)> {
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let needle = "/basalt";
+    let mut offset = 0;
+    while let Some(rel) = rest[offset..].find(needle) {
+        let end = offset + rel + needle.len();
+        let boundary_ok =
+            end == rest.len() || rest[end..].chars().next().is_some_and(char::is_whitespace);
+        if boundary_ok {
+            let exe = &rest[..end];
+            if is_basalt_engine_name(exe) {
+                return Some((exe, rest[end..].trim_start()));
+            }
+        }
+        offset = end;
+    }
+    None
 }
 
 /// Lista los procesos del binario `basalt` activos en el sistema (excluye `basalt-desktop` y `basalt-probe`).
@@ -1525,11 +1674,18 @@ fn kill_process_tree_by_pid_blocking(pid: u32) {
 
     #[cfg(unix)]
     {
-        // SAFETY: envía SIGTERM y luego SIGKILL únicamente al PID verificado de `basalt`.
+        // SAFETY: si el PID verificado de `basalt` lidera su propio grupo de procesos,
+        // señalizamos el grupo (-pgid) para limpiar hijos Python; si no, solo al PID.
         unsafe {
-            libc::kill(pid as i32, libc::SIGTERM);
+            let pgid = libc::getpgid(pid as i32);
+            let target = if pgid == pid as i32 {
+                -pgid
+            } else {
+                pid as i32
+            };
+            libc::kill(target, libc::SIGTERM);
             std::thread::sleep(Duration::from_millis(600));
-            libc::kill(pid as i32, libc::SIGKILL);
+            libc::kill(target, libc::SIGKILL);
         }
     }
 }

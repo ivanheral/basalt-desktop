@@ -1,8 +1,8 @@
+pub mod agent_tools;
 pub mod agents_manager;
 pub mod chat_manager;
 pub mod commands;
 pub mod config_manager;
-pub mod converter;
 pub mod healthcheck;
 pub mod hf_manager;
 pub mod models;
@@ -20,7 +20,6 @@ use tauri::{Manager, RunEvent, WindowEvent};
 use crate::chat_manager::ChatManager;
 use crate::commands::AppState;
 use crate::config_manager::ConfigManager;
-use crate::converter::ConvertManager;
 use crate::hf_manager::HfManager;
 use crate::process_manager::ProcessManager;
 
@@ -29,7 +28,6 @@ pub fn run() {
     let process_manager = ProcessManager::new();
     let hf_manager = HfManager::new();
     let chat_manager = ChatManager::new();
-    let convert_manager = ConvertManager::default();
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -40,7 +38,6 @@ pub fn run() {
         .manage(process_manager)
         .manage(hf_manager)
         .manage(chat_manager)
-        .manage(convert_manager)
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -94,6 +91,8 @@ pub fn run() {
             commands::set_minimize_to_tray,
             commands::detect_environment,
             commands::list_models,
+            commands::list_local_model_entries,
+            commands::delete_local_model,
             commands::get_runtime_config_path,
             commands::read_config_file,
             commands::write_config_file,
@@ -122,22 +121,21 @@ pub fn run() {
             commands::check_config,
             commands::search_hf_repos,
             commands::list_hf_basalt_files,
-            commands::list_hf_repo_files,
             commands::download_hf_model,
-            commands::download_hf_source_file,
             commands::cancel_hf_download,
-            commands::detect_convert_tool,
-            commands::convert_to_basalt,
-            commands::cancel_conversion,
             commands::detect_agents,
+            commands::get_agent_config_preview,
             commands::launch_agent,
             commands::inspect_system,
             commands::prepare_install_workspace,
             commands::chat_stream,
             commands::cancel_chat_stream,
+            commands::execute_chat_tool,
+            commands::get_agent_environment,
             commands::check_basalt_update,
             commands::check_desktop_update,
             commands::update_basalt_engine,
+            commands::sync_python_env,
             commands::set_app_language,
         ])
         .build(tauri::generate_context!())

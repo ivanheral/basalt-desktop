@@ -7,18 +7,20 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, State};
 
+use crate::agent_tools::{
+    self, AgentEnvironmentInfo, ExecuteChatToolRequest, ExecuteChatToolResult,
+};
 use crate::agents_manager::{self, DetectedAgent, LaunchAgentRequest, LaunchAgentResult};
 use crate::chat_manager::{ChatManager, ChatMetrics, ChatStreamRequest};
-use crate::config_manager::{detect_environment as detect_env_impl, write_atomic, ConfigManager};
-use crate::converter::{self, ConvertManager, ConvertRequest, ConvertToolInfo};
-use crate::healthcheck;
-use crate::hf_manager::{
-    self, HfBasaltFile, HfDownloadProgress, HfManager, HfRepoFiles, HfRepoSummary,
+use crate::config_manager::{
+    delete_local_model_file, detect_environment as detect_env_impl, write_atomic, ConfigManager,
 };
+use crate::healthcheck;
+use crate::hf_manager::{self, HfBasaltFile, HfDownloadProgress, HfManager, HfRepoSummary};
 use crate::models::{
     AppSettings, DesktopUpdateInfo, DetectedEnvironment, DoctorReport, HealthStatus,
-    LoadedModelsSnapshot, LogEntry, ModelFileInfo, ProbeResult, ProfileRecord, ServerSnapshot,
-    ServerStatus, StartServerOptions,
+    LoadedModelsSnapshot, LocalModelEntry, LogEntry, ModelFileInfo, ProbeResult, ProfileRecord,
+    ServerSnapshot, ServerStatus, StartServerOptions,
 };
 use crate::process_manager::{self, HealthUpdate, ProcessManager};
 use crate::system_inspector::{self, SystemInspection, WorkspaceInitResult};
@@ -101,6 +103,53 @@ pub fn list_models(
         }
     }
     state.config.list_models_in_dirs(&all_dirs)
+}
+
+#[tauri::command]
+pub fn list_local_model_entries(
+    state: State<'_, AppState>,
+    dirs: Vec<String>,
+) -> Result<Vec<LocalModelEntry>, String> {
+    let mut all_dirs: Vec<PathBuf> = dirs
+        .into_iter()
+        .map(|d| d.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if let Ok(settings) = state.config.load_settings() {
+        let configured = settings.models_dir.trim();
+        if !configured.is_empty() {
+            all_dirs.push(PathBuf::from(configured));
+        }
+    }
+    state.config.list_local_model_entries_in_dirs(&all_dirs)
+}
+
+#[tauri::command]
+pub async fn delete_local_model(
+    state: State<'_, AppState>,
+    hf: State<'_, HfManager>,
+    path: String,
+    allowed_dirs: Option<Vec<String>>,
+) -> Result<(), String> {
+    let target = PathBuf::from(path.trim());
+    let mut dirs: Vec<PathBuf> = allowed_dirs
+        .unwrap_or_default()
+        .into_iter()
+        .map(|d| d.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if let Ok(settings) = state.config.load_settings() {
+        let configured = settings.models_dir.trim();
+        if !configured.is_empty() {
+            dirs.push(PathBuf::from(configured));
+        }
+    }
+    if hf.cancel_matching_path(&target).await {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    delete_local_model_file(&target, &dirs)
 }
 
 #[tauri::command]
@@ -208,17 +257,37 @@ pub async fn list_loaded_models(
     api_key: Option<String>,
 ) -> Result<LoadedModelsSnapshot, String> {
     let managed_pid = pm.snapshot().await.pid;
-    let status_res = healthcheck::fetch_v1_status(&host, port, api_key.as_deref(), None).await;
-    let (server_reachable, models, telemetry) = match status_res {
+    let timeout = Some(Duration::from_millis(1200));
+    let (status_res, metrics_res) = futures_util::join!(
+        healthcheck::fetch_v1_status(&host, port, api_key.as_deref(), timeout),
+        healthcheck::fetch_metrics_telemetry(&host, port, api_key.as_deref(), timeout),
+    );
+    let (server_reachable, models, status_tel) = match status_res {
         Ok((list, tel)) => (true, list, tel),
         Err(_) => (false, Vec::new(), None),
     };
-    let processes =
-        tokio::task::spawn_blocking(move || process_manager::list_basalt_processes(managed_pid))
-            .await
-            .unwrap_or_default();
+    let metrics_tel = metrics_res.ok().flatten();
+    let need_fallback = metrics_tel
+        .as_ref()
+        .is_none_or(|m| healthcheck::gpus_need_fallback(&m.gpus));
+    let (fallback_gpus, processes) = futures_util::join!(
+        async {
+            if need_fallback {
+                system_inspector::query_live_gpu_telemetry().await
+            } else {
+                Vec::new()
+            }
+        },
+        async {
+            tokio::task::spawn_blocking(move || process_manager::list_basalt_processes(managed_pid))
+                .await
+                .unwrap_or_default()
+        }
+    );
+    let telemetry = healthcheck::merge_telemetry(status_tel, metrics_tel, fallback_gpus);
     Ok(LoadedModelsSnapshot {
-        server_reachable,
+        server_reachable: server_reachable
+            || telemetry.as_ref().is_some_and(|t| t.live_state.is_some()),
         models,
         telemetry,
         processes,
@@ -429,52 +498,6 @@ pub async fn list_hf_basalt_files(
 }
 
 #[tauri::command]
-pub async fn list_hf_repo_files(
-    hf: State<'_, HfManager>,
-    repo_id: String,
-    dest_dir: Option<String>,
-    token: Option<String>,
-) -> Result<HfRepoFiles, String> {
-    hf_manager::list_repo_files(hf.client(), &repo_id, dest_dir.as_deref(), token.as_deref()).await
-}
-
-#[tauri::command]
-pub async fn download_hf_source_file(
-    app: AppHandle,
-    hf: State<'_, HfManager>,
-    repo_id: String,
-    file_path: String,
-    dest_dir: String,
-    token: Option<String>,
-    expected_sha256: Option<String>,
-) -> Result<HfDownloadProgress, String> {
-    hf.download_source_file(app, repo_id, file_path, dest_dir, token, expected_sha256)
-        .await
-}
-
-#[tauri::command]
-pub fn detect_convert_tool(
-    basalt_executable: String,
-    python_path: Option<String>,
-) -> ConvertToolInfo {
-    converter::inspect_convert_tool(&basalt_executable, python_path.as_deref())
-}
-
-#[tauri::command]
-pub async fn convert_to_basalt(
-    app: AppHandle,
-    conv: State<'_, ConvertManager>,
-    request: ConvertRequest,
-) -> Result<String, String> {
-    conv.run_conversion(app, request).await
-}
-
-#[tauri::command]
-pub async fn cancel_conversion(conv: State<'_, ConvertManager>) -> Result<bool, String> {
-    Ok(conv.cancel().await)
-}
-
-#[tauri::command]
 pub async fn download_hf_model(
     app: AppHandle,
     hf: State<'_, HfManager>,
@@ -499,6 +522,15 @@ pub async fn cancel_hf_download(
 #[tauri::command]
 pub fn detect_agents() -> Vec<DetectedAgent> {
     agents_manager::detect_installed_agents()
+}
+
+#[tauri::command]
+pub fn get_agent_config_preview(
+    state: State<'_, AppState>,
+    request: LaunchAgentRequest,
+) -> Result<LaunchAgentResult, String> {
+    let runtime_dir = state.config.base_dir().join("runtime");
+    agents_manager::preview_agent_launch(&runtime_dir, &request)
 }
 
 #[tauri::command]
@@ -547,6 +579,16 @@ pub async fn cancel_chat_stream(
 }
 
 #[tauri::command]
+pub async fn execute_chat_tool(request: ExecuteChatToolRequest) -> ExecuteChatToolResult {
+    agent_tools::execute_chat_tool(request).await
+}
+
+#[tauri::command]
+pub fn get_agent_environment() -> AgentEnvironmentInfo {
+    agent_tools::get_agent_environment()
+}
+
+#[tauri::command]
 pub async fn check_basalt_update(executable: String) -> Result<BasaltUpdateInfo, String> {
     updater::check_basalt_update(&executable).await
 }
@@ -564,6 +606,22 @@ pub async fn update_basalt_engine(
     request: UpdateBasaltRequest,
 ) -> Result<BasaltUpdateProgress, String> {
     updater::update_basalt_engine(&app, &state.config, &pm, request).await
+}
+
+#[tauri::command]
+pub async fn sync_python_env(project_dir: String) -> Result<(), String> {
+    let dir = PathBuf::from(project_dir.trim());
+    if project_dir.trim().is_empty() || !dir.is_dir() {
+        return Err(format!("la carpeta '{}' no existe", dir.display()));
+    }
+    if !dir.join("uv.lock").is_file()
+        || !(dir.join("pyproject.toml").is_file() || dir.join("CMakeLists.txt").is_file())
+    {
+        return Err(
+            "la carpeta indicada no parece un proyecto Basalt válido con uv.lock".to_string(),
+        );
+    }
+    updater::run_uv_sync(&dir).await
 }
 
 #[tauri::command]

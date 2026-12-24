@@ -128,7 +128,6 @@ export interface ProfileSlice {
   loadProfiles: () => Promise<void>;
   applyProfile: (profile: ProfileRecord) => void;
   createProfile: (name: string, description?: string, favorite?: boolean) => Promise<void>;
-  toggleFavoriteProfile: (id: string) => Promise<void>;
   saveCurrentToActiveProfile: () => Promise<void>;
   duplicateProfile: (sourceId: string, newName?: string) => Promise<void>;
   renameProfile: (id: string, newName: string) => Promise<void>;
@@ -160,7 +159,6 @@ export interface WizardSlice {
     profileId?: string;
     host: string;
     port: number;
-    markFavorite?: boolean;
     navigateTo?: AppSection;
   }) => Promise<void>;
 }

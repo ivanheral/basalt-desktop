@@ -11,10 +11,10 @@ import {
   Settings,
   SlidersHorizontal,
   Square,
-  Star,
   Stethoscope,
 } from "lucide-react";
 import { useI18n } from "@/i18n/useI18n";
+import { modKeyLabel } from "@/lib/utils";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 
 interface PaletteItem {
@@ -47,9 +47,8 @@ export function CommandPalette() {
       { id: "nav-chat", label: t.nav.chat, icon: MessageSquare, run: () => setActiveSection("chat") },
       { id: "nav-hf", label: t.nav.modelsHf, icon: Download, run: () => setActiveSection("models-hf") },
       { id: "nav-agents", label: t.nav.agents, icon: Bot, run: () => setActiveSection("agents") },
-      { id: "nav-profiles", label: t.nav.profiles, icon: FolderKanban, run: () => setActiveSection("profiles") },
       { id: "nav-monitor", label: t.nav.monitor, icon: Activity, run: () => setActiveSection("monitor") },
-      { id: "act-settings", label: t.extra.settingsBtn, hint: "Ctrl+,", icon: Settings, run: () => setSettingsOpen(true) },
+      { id: "act-settings", label: t.extra.settingsBtn, hint: `${modKeyLabel()},`, icon: Settings, run: () => setSettingsOpen(true) },
       { id: "act-doctor", label: t.diagnostics.runDoctor, icon: Stethoscope, run: () => { setActiveSection("monitor"); void runDoctor(); } },
       ...(serverRunning
         ? [
@@ -63,9 +62,12 @@ export function CommandPalette() {
       base.push({
         id: `prof-${p.id}`,
         label: p.name,
-        hint: p.favorite ? t.extra.favoritesLabel : t.nav.profiles,
-        icon: p.favorite ? Star : FolderKanban,
-        run: () => applyProfile(p),
+        hint: t.nav.profiles,
+        icon: FolderKanban,
+        run: () => {
+          applyProfile(p);
+          setActiveSection("configurator");
+        },
       });
     }
     return base;
@@ -91,7 +93,7 @@ export function CommandPalette() {
       role="dialog"
       aria-modal="true"
       aria-label={t.extra.cmdPaletteBtn}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-4 pt-24 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-background/75 px-4 pt-24 backdrop-blur-sm"
       onClick={() => setOpen(false)}
     >
       <div

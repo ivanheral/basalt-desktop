@@ -2,7 +2,6 @@ import { useState } from "react";
 import { AlertTriangle, ChevronDown, Copy, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -14,15 +13,18 @@ import {
   removeFlagFromConfig,
 } from "@/lib/modelSwitch";
 import { pickFile } from "@/lib/tauri";
+import { isMacPlatform, isWindowsPlatform } from "@/lib/utils";
 import { countGpus, formatBytes } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import {
+  InfoTooltip,
   NumberField,
   SectionTitle,
   SelectField,
   SwitchField,
   TextField,
 } from "./FormHelpers";
+import { PARAM_TOOLTIPS } from "./paramTooltips";
 
 const CONTEXT_PRESETS = [
   { label: "8K", value: 8192 },
@@ -33,11 +35,6 @@ const CONTEXT_PRESETS = [
   { label: "512K", value: 524288 },
   { label: "1M", value: 1048576 },
 ];
-
-function isWindowsPlatform(): boolean {
-  if (typeof navigator === "undefined") return false;
-  return navigator.userAgent.toLowerCase().includes("win");
-}
 
 export function ModelsTab() {
   const { t } = useI18n();
@@ -69,7 +66,8 @@ export function ModelsTab() {
     (inspection?.gpus.length ?? 0) >= 2 ||
     Boolean(current["gpu-mode"]) ||
     Boolean(current["gpu-share"]);
-  const showIdleSleep = !isWindowsPlatform() || current["idle-sleep"] !== undefined;
+  const showIdleSleep =
+    (!isWindowsPlatform() && !isMacPlatform()) || current["idle-sleep"] !== undefined;
   const hasAdvancedValues = Boolean(
     (current["max-running"] !== undefined && current["max-running"] !== 1) ||
       current["kv-pool"] !== undefined ||
@@ -149,19 +147,17 @@ export function ModelsTab() {
           >
             <Copy className="h-3.5 w-3.5" />
           </Button>
-          <ConfirmButton
+          <Button
             size="icon"
             variant="ghost"
             disabled={modelsConfig.length <= 1}
             className="text-muted-foreground hover:text-destructive"
             title={t.extra.modelsDelTitle}
             aria-label={t.extra.modelsDelTitle}
-            confirmLabel={t.extra.profileConfirmDelete}
-            cancelLabel={t.extra.profileCancel}
-            onConfirm={() => removeModel(safeIdx)}
+            onClick={() => removeModel(safeIdx)}
           >
             <Trash2 className="h-3.5 w-3.5" />
-          </ConfirmButton>
+          </Button>
         </div>
       </div>
 
@@ -173,8 +169,11 @@ export function ModelsTab() {
 
         <div className="grid gap-x-5 gap-y-4 md:grid-cols-2">
           <div className="space-y-1.5 md:col-span-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <Label htmlFor="model-path">{t.extra.modelsFile}</Label>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1">
+                <Label htmlFor="model-path">{t.extra.modelsFile}</Label>
+                <InfoTooltip text={PARAM_TOOLTIPS.model} label={t.extra.modelsFile} />
+              </div>
               <span className="font-mono text-[10px] text-muted-foreground">model *</span>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
@@ -286,8 +285,11 @@ export function ModelsTab() {
           />
 
           <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <Label htmlFor="model-max-context">{t.extra.modelsCtx}</Label>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1">
+                <Label htmlFor="model-max-context">{t.extra.modelsCtx}</Label>
+                <InfoTooltip text={PARAM_TOOLTIPS["max-context"]} label={t.extra.modelsCtx} />
+              </div>
               <span className="font-mono text-[10px] text-muted-foreground">max-context</span>
             </div>
             <Input

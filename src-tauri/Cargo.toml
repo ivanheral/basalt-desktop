@@ -1,6 +1,6 @@
 [package]
 name = "basalt-desktop"
-version = "0.5.2"
+version = "0.6.0"
 description = "Aplicación de escritorio multiplataforma para el motor de inferencia local Basalt"
 authors = ["Basalt Desktop Contributors"]
 license = "MIT"
@@ -39,3 +39,19 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Optimiza SHA-256 también en dev/debug para no tardar minutos verificando packs .basalt de >15 GiB.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
+[profile.dev.package.cpufeatures]
+opt-level = 3
+
+[profile.dev.package.block-buffer]
+opt-level = 3
+
+[profile.dev.package.crypto-common]
+opt-level = 3

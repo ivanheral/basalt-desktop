@@ -46,6 +46,10 @@ pub struct LaunchAgentResult {
     pub command_preview: String,
     pub config_path: Option<String>,
     pub config_preview: Option<String>,
+    #[serde(default)]
+    pub isolated_config: bool,
+    #[serde(default)]
+    pub untouched_global_path: Option<String>,
 }
 
 struct AgentSpec {
@@ -385,6 +389,67 @@ pub fn build_launch_plan(req: &LaunchAgentRequest) -> Result<LaunchPlan, String>
     })
 }
 
+/// Devuelve una vista previa exacta (sin escribir en disco ni abrir terminal) de cómo se lanzará el agente.
+pub fn preview_agent_launch(
+    runtime_dir: &Path,
+    req: &LaunchAgentRequest,
+) -> Result<LaunchAgentResult, String> {
+    let spec = AGENT_SPECS
+        .iter()
+        .find(|s| s.id == req.agent_id)
+        .ok_or_else(|| format!("agente desconocido: '{}'", req.agent_id))?;
+
+    let executable_path = find_agent_executable(spec.id, spec.bins)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| spec.bins[0].to_string());
+
+    let mut plan = build_launch_plan(req)?;
+    let (config_path, config_preview, isolated_config) =
+        if let Some(prepared) = build_agent_config_files(runtime_dir, req)? {
+            let preview_text = prepared
+                .files
+                .first()
+                .and_then(|(_, b)| String::from_utf8(b.clone()).ok());
+            plan.env.extend(prepared.extra_env);
+            plan.args.extend(prepared.extra_args);
+            (
+                Some(prepared.primary_path.to_string_lossy().into_owned()),
+                preview_text,
+                true,
+            )
+        } else {
+            (None, None, false)
+        };
+
+    let command_preview = format_preview(&executable_path, &plan.env, &plan.args);
+    let untouched_global_path = global_config_hint(spec.id);
+
+    Ok(LaunchAgentResult {
+        agent_id: spec.id.to_string(),
+        executable_path,
+        endpoint: plan.endpoint,
+        command_preview,
+        config_path,
+        config_preview,
+        isolated_config,
+        untouched_global_path,
+    })
+}
+
+fn global_config_hint(agent_id: &str) -> Option<String> {
+    match agent_id {
+        "claude" => Some("~/.claude/settings.json".to_string()),
+        "opencode" => Some("~/.config/opencode/opencode.json".to_string()),
+        "pi" => Some("~/.pi/agent/models.json".to_string()),
+        "hermes" => Some("~/.hermes/config.yaml".to_string()),
+        "codex" => Some("~/.codex/config.toml".to_string()),
+        "qwen" => Some("~/.qwen/settings.json".to_string()),
+        "aider" => Some("~/.aider.conf.yml".to_string()),
+        "goose" => Some("~/.config/goose/config.yaml".to_string()),
+        _ => None,
+    }
+}
+
 /// Abre una ventana de terminal nueva ejecutando el agente seleccionado apuntando a Basalt.
 pub fn launch_agent_in_terminal(
     runtime_dir: &Path,
@@ -400,7 +465,7 @@ pub fn launch_agent_in_terminal(
     let exe_str = executable.to_string_lossy().into_owned();
 
     let mut plan = build_launch_plan(req)?;
-    let (config_path, config_preview) =
+    let (config_path, config_preview, isolated_config) =
         if let Some(prepared) = build_agent_config_files(runtime_dir, req)? {
             let mut preview_text = None;
             for (path, bytes) in &prepared.files {
@@ -414,9 +479,10 @@ pub fn launch_agent_in_terminal(
             (
                 Some(prepared.primary_path.to_string_lossy().into_owned()),
                 preview_text,
+                true,
             )
         } else {
-            (None, None)
+            (None, None, false)
         };
 
     let working_dir = req
@@ -448,6 +514,8 @@ pub fn launch_agent_in_terminal(
         command_preview,
         config_path,
         config_preview,
+        isolated_config,
+        untouched_global_path: global_config_hint(spec.id),
     })
 }
 
@@ -474,8 +542,23 @@ fn find_agent_executable(agent_id: &str, bins: &[&str]) -> Option<PathBuf> {
         dirs.push(h.join(".pi").join("agent").join("bin"));
         dirs.push(h.join(".cargo").join("bin"));
         dirs.push(h.join(".npm-global").join("bin"));
+        dirs.push(h.join(".bun").join("bin"));
+        dirs.push(h.join(".opencode").join("bin"));
         if agent_id == "hermes" {
             dirs.push(h.join(".hermes").join("bin"));
+        }
+        #[cfg(unix)]
+        {
+            let nvm_node = h.join(".nvm").join("versions").join("node");
+            if let Ok(entries) = std::fs::read_dir(nvm_node) {
+                let mut versions: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path().join("bin"))
+                    .filter(|p| p.is_dir())
+                    .collect();
+                versions.sort_by(|a, b| b.cmp(a));
+                dirs.extend(versions);
+            }
         }
     }
     #[cfg(windows)]
@@ -493,6 +576,7 @@ fn find_agent_executable(agent_id: &str, bins: &[&str]) -> Option<PathBuf> {
     {
         dirs.push(PathBuf::from("/usr/local/bin"));
         dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/home/linuxbrew/.linuxbrew/bin"));
     }
 
     for dir in dirs {
@@ -575,7 +659,6 @@ fn build_windows_launch_script(
     script.into_bytes()
 }
 
-#[cfg(any(windows, test))]
 fn is_secret_env_var(key: &str) -> bool {
     key.contains("KEY") || key.contains("TOKEN")
 }
@@ -630,9 +713,67 @@ fn spawn_terminal_script(
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(any(unix, test))]
+fn build_unix_launch_script(
+    script_path: &Path,
+    exe: &str,
+    working_dir: &Path,
+    env: &[(String, String)],
+    args: &[String],
+    include_secrets: bool,
+) -> Vec<u8> {
+    let mut script = String::from("#!/usr/bin/env sh\n");
+    for (k, v) in env {
+        if !include_secrets && is_secret_env_var(k) {
+            continue;
+        }
+        script.push_str(&format!("export {k}={}\n", sh_quote(v)));
+    }
+    script.push_str(&format!(
+        "cd {} || exit 1\n",
+        sh_quote(&working_dir.to_string_lossy())
+    ));
+    script.push_str(&format!(
+        "rm -f -- {}\n",
+        sh_quote(&script_path.to_string_lossy())
+    ));
+    let mut cmd_line = sh_quote(exe);
+    for a in args {
+        cmd_line.push(' ');
+        cmd_line.push_str(&sh_quote(a));
+    }
+    script.push_str(&format!("{cmd_line}\nexec \"${{SHELL:-sh}}\"\n"));
+    script.into_bytes()
+}
+
+#[cfg(unix)]
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("no se pudo crear '{}': {e}", parent.display()))?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o700)
+        .open(path)
+        .map_err(|e| format!("no se pudo crear script temporal '{}': {e}", path.display()))?;
+    file.write_all(bytes).map_err(|e| {
+        format!(
+            "no se pudo escribir script temporal '{}': {e}",
+            path.display()
+        )
+    })?;
+    file.sync_all()
+        .map_err(|e| format!("no se pudo sincronizar '{}': {e}", path.display()))
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -651,33 +792,17 @@ fn spawn_terminal_script(
     env: &[(String, String)],
     args: &[String],
 ) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-
     let script_path = runtime_dir.join(format!(
         "launch-{agent_id}-{}.sh",
         &Uuid::new_v4().simple().to_string()[..8]
     ));
-    let mut script = String::from("#!/usr/bin/env sh\n");
-    for (k, v) in env {
-        script.push_str(&format!("export {k}={}\n", sh_quote(v)));
-    }
-    script.push_str(&format!(
-        "cd {} || exit 1\n",
-        sh_quote(&working_dir.to_string_lossy())
-    ));
-    script.push_str(&format!(
-        "rm -f -- {}\n",
-        sh_quote(&script_path.to_string_lossy())
-    ));
-    let mut cmd_line = sh_quote(exe);
-    for a in args {
-        cmd_line.push(' ');
-        cmd_line.push_str(&sh_quote(a));
-    }
-    script.push_str(&format!("{cmd_line}\nexec \"${{SHELL:-sh}}\"\n"));
-    write_atomic(&script_path, script.as_bytes())?;
-    let perms = std::fs::Permissions::from_mode(0o700);
-    let _ = std::fs::set_permissions(&script_path, perms);
+    // En macOS, `osascript` abre Terminal.app y no hereda `Command::env`, por lo que los secretos
+    // se exportan dentro de un script creado directamente con modo 0700 y borrado inmediato.
+    // En Linux se heredan por `Command::env` sin escribirlos en disco.
+    let include_secrets = cfg!(target_os = "macos");
+    let bytes =
+        build_unix_launch_script(&script_path, exe, working_dir, env, args, include_secrets);
+    write_private_file(&script_path, &bytes)?;
 
     let script_str = script_path.to_string_lossy().into_owned();
 
@@ -698,16 +823,21 @@ fn spawn_terminal_script(
     #[cfg(not(target_os = "macos"))]
     {
         for (term, flag) in [
-            ("x-terminal-emulator", "-e"),
             ("gnome-terminal", "--"),
+            ("xfce4-terminal", "--"),
             ("konsole", "-e"),
-            ("xfce4-terminal", "-e"),
             ("kitty", ""),
             ("alacritty", "-e"),
             ("xterm", "-e"),
+            ("x-terminal-emulator", "-e"),
         ] {
             if find_in_path(term).is_some() {
                 let mut cmd = Command::new(term);
+                for (k, v) in env {
+                    if is_secret_env_var(k) {
+                        cmd.env(k, v);
+                    }
+                }
                 if !flag.is_empty() {
                     cmd.arg(flag);
                 }
@@ -786,6 +916,39 @@ mod tests {
             applescript_quote(r#"sh '/tmp/a "b"\c.sh'"#),
             r#""sh '/tmp/a \"b\"\\c.sh'""#
         );
+    }
+
+    #[test]
+    fn unix_launch_script_omits_secrets_on_linux_and_quotes_safely() {
+        let env = vec![
+            ("OPENAI_BASE_URL".into(), "http://127.0.0.1:8080/v1".into()),
+            ("OPENAI_API_KEY".into(), "secret'val".into()),
+        ];
+        let linux_bytes = build_unix_launch_script(
+            Path::new("/tmp/launch-a.sh"),
+            "/opt/my app/bin",
+            Path::new("/home/john doe"),
+            &env,
+            &["-m".into(), "model'1".into()],
+            false,
+        );
+        let linux_text = String::from_utf8(linux_bytes).expect("utf8");
+        assert!(linux_text.contains("export OPENAI_BASE_URL='http://127.0.0.1:8080/v1'"));
+        assert!(!linux_text.contains("OPENAI_API_KEY"));
+        assert!(!linux_text.contains("secret"));
+        assert!(linux_text.contains("cd '/home/john doe' || exit 1"));
+        assert!(linux_text.contains("'/opt/my app/bin' '-m' 'model'\\''1'"));
+
+        let mac_bytes = build_unix_launch_script(
+            Path::new("/tmp/launch-a.sh"),
+            "/opt/homebrew/bin/claude",
+            Path::new("/Users/john"),
+            &env,
+            &[],
+            true,
+        );
+        let mac_text = String::from_utf8(mac_bytes).expect("utf8");
+        assert!(mac_text.contains("export OPENAI_API_KEY='secret'\\''val'"));
     }
 
     #[test]

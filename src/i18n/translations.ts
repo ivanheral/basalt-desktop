@@ -411,37 +411,57 @@ export interface TranslationDict {
     themeLight: string;
     densityNormal: string;
     densityCompact: string;
-    convTitle: string;
-    convReady: string;
-    convMissing: string;
-    convMissingDesc: string;
-    convFormatLabel: string;
-    convFormatGguf: string;
-    convFormatCheckpoint: string;
-    convAliasLabel: string;
-    convGgufPickLabel: string;
-    convMmprojPickLabel: string;
-    convSourceGguf: string;
-    convSourceCheckpoint: string;
-    convMmprojLabel: string;
-    convMmprojPh: string;
-    convDrafterLabel: string;
-    convDrafterPh: string;
-    convOutLabel: string;
-    convDownloadAndConvert: string;
-    convFilesUnit: string;
-    convConvertLocal: string;
-    convCancelDownload: string;
-    convCancel: string;
-    convUseModel: string;
-    convOutputLabel: string;
-    convDestWarn: string;
-    convMissingPathsWarn: string;
-    convUnsupportedArchTitle: string;
-    convUnsupportedArchDesc: string;
-    convSupportedGgufLabel: string;
-    convInspectBaseBtn: string;
-    convFusedExpertsHint: string;
+    modelsLocalTitle: string;
+    modelsLocalDesc: string;
+    modelsLocalEmpty: string;
+    modelsFilterAll: string;
+    modelsFilterComplete: string;
+    modelsFilterPartial: string;
+    modelsStatusComplete: string;
+    modelsStatusPartial: string;
+    modelsDeleteBtn: string;
+    modelsDeleteConfirm: string;
+    modelsDeleted: string;
+    modelsNoBasaltInRepo: string;
+    agentsIsolationTitle: string;
+    agentsIsolationDesc: string;
+    agentsCardJsonSafe: string;
+    agentsCardCliSafe: string;
+    agentsUntouched: string;
+    agentsPreviewCmd: string;
+    chatAgentToggle: string;
+    chatAgentHint: string;
+    chatAgentPickDir: string;
+    chatAgentActiveDesc: string;
+    chatAgentNoDirHint: string;
+    chatAgentMaxSteps: string;
+    chatToolApproveTitle: string;
+    chatToolRunning: string;
+    chatToolRejected: string;
+    chatToolAllow: string;
+    chatToolDeny: string;
+    chatNoImageGenNote: string;
+    errNoVisionTitle: string;
+    errNoVisionDesc: string;
+    errNoVisionFix: string;
+    errArchTitle: string;
+    errArchDesc: string;
+    errChangeBinary: string;
+    errOpenModels: string;
+    errUvTitle: string;
+    errUvFix: string;
+    errUvSyncing: string;
+    errMissingModelTitle: string;
+    errPortBusyTitle: string;
+    errPortBusyFix: string;
+    cfgSaveBtn: string;
+    cfgSaveAsBtn: string;
+    cfgSaveAsPlaceholder: string;
+    cfgSaveAsDescPlaceholder: string;
+    chatHistoryBtn: string;
+    chatHistoryEmpty: string;
+    chatDropImageHint: string;
+    profilesImportShort: string;
   };
 }
 
@@ -449,7 +469,7 @@ const es: TranslationDict = {
   nav: {
     configurator: "Configurador",
     chat: "Chat",
-    modelsHf: "Modelos HF",
+    modelsHf: "Modelos",
     agents: "Agentes",
     profiles: "Perfiles",
     diagnostics: "Entorno y Doctor",
@@ -483,7 +503,7 @@ const es: TranslationDict = {
     back: "Anterior",
     next: "Siguiente",
     finish: "Guardar y empezar",
-    finishHf: "Guardar e ir a Modelos HF",
+    finishHf: "Guardar e ir a Modelos",
     saving: "Guardando…",
     steps: {
       welcome: "Bienvenida",
@@ -723,7 +743,7 @@ const es: TranslationDict = {
     chartEmptyDesc: "Envía un mensaje en Chat o realiza una petición al servidor para graficar tok/s en vivo.",
     chartLeftAxis: "eje izq.",
     chartRightAxis: "eje der.",
-    chartSources: "Fuentes: /v1/status · logs · chat",
+    chartSources: "Fuentes: /metrics · /v1/status · logs · chat",
     chartStyleArea: "Área",
     chartStyleBars: "Barras",
     chartStyleLine: "Línea",
@@ -836,7 +856,7 @@ const es: TranslationDict = {
     oomLowerBtn: "Bajar contexto a",
     oomDisableVisionBtn: "Quitar visión y reintentar",
     modelsMissingWarn: "Esta ruta parece una plantilla o no existe entre tus modelos detectados.",
-    cmdPalettePlaceholder: "Ir a sección, perfil favorito o acción…",
+    cmdPalettePlaceholder: "Ir a sección, perfil o acción…",
     cmdPaletteEmpty: "Sin coincidencias.",
     cmdPaletteBtn: "Buscar (Ctrl+K)",
     appearanceTitle: "Apariencia",
@@ -844,37 +864,58 @@ const es: TranslationDict = {
     themeLight: "Claro",
     densityNormal: "Normal",
     densityCompact: "Compacta",
-    convTitle: "Convertir a .basalt (tools/convert/convert.py)",
-    convReady: "convert.py listo",
-    convMissing: "convert.py no encontrado",
-    convMissingDesc: "Requiere tools/convert/convert.py del repositorio de Basalt junto al binario.",
-    convFormatLabel: "Formato de origen",
-    convFormatGguf: "GGUF (.gguf)",
-    convFormatCheckpoint: "Checkpoint (safetensors)",
-    convAliasLabel: "Alias / nombre",
-    convGgufPickLabel: "Archivo .gguf (cuantización en HF)",
-    convMmprojPickLabel: "Proyector mmproj en HF",
-    convSourceGguf: "Archivo .gguf origen",
-    convSourceCheckpoint: "Carpeta checkpoint origen",
-    convMmprojLabel: "mmproj .gguf (opcional, visión)",
-    convMmprojPh: "Vacío = sin visión (--no-vision)",
-    convDrafterLabel: "Carpeta drafter (opcional)",
-    convDrafterPh: "Ej. DFlash 2 / assistant",
-    convOutLabel: "Archivo de salida .basalt",
-    convDownloadAndConvert: "Descargar y convertir",
-    convFilesUnit: "archivos",
-    convConvertLocal: "Convertir origen local",
-    convCancelDownload: "Cancelar descarga",
-    convCancel: "Cancelar",
-    convUseModel: "Usar en Configurador",
-    convOutputLabel: "Salida de convert.py",
-    convDestWarn: "Selecciona primero la carpeta de destino.",
-    convMissingPathsWarn: "Indica la ruta de origen y el archivo .basalt de salida.",
-    convUnsupportedArchTitle: "Arquitectura GGUF no soportada por convert.py",
-    convUnsupportedArchDesc: "Esta arquitectura no tiene regla en tools/convert/arch/ y fallaría al leer pesos fusionados. Usa el checkpoint oficial safetensors (--checkpoint).",
-    convSupportedGgufLabel: "GGUF soportados",
-    convInspectBaseBtn: "Inspeccionar checkpoint oficial",
-    convFusedExpertsHint: "Este GGUF parece almacenar gate/up fusionados (ffn_gate_up_exps) o usar una arquitectura sin regla --gguf. Prueba con su checkpoint oficial safetensors.",
+    modelsLocalTitle: "Modelos locales",
+    modelsLocalDesc: "Gestiona modelos .basalt completos y descargas incompletas (.part / .tmp).",
+    modelsLocalEmpty: "No hay archivos .basalt ni descargas parciales en la carpeta configurada.",
+    modelsFilterAll: "Todos",
+    modelsFilterComplete: "Completos",
+    modelsFilterPartial: "Incompletos",
+    modelsStatusComplete: "Completo",
+    modelsStatusPartial: "Incompleto",
+    modelsDeleteBtn: "Eliminar",
+    modelsDeleteConfirm: "¿Borrar?",
+    modelsDeleted: "Archivo eliminado",
+    modelsNoBasaltInRepo: "No se encontraron archivos .basalt en",
+    agentsIsolationTitle: "Configuración aislada: no se modifica tu JSON global",
+    agentsIsolationDesc:
+      "Basalt Desktop nunca sobrescribe de forma permanente los archivos de configuración de tus agentes (~/.claude, ~/.config/opencode, ~/.pi, etc.). Los agentes con JSON aislado usan un archivo propio en runtime/agents/<id>/ solo al lanzarlos desde aquí, y los CLI/env únicamente inyectan variables y flags temporales en esa ventana de terminal.",
+    agentsCardJsonSafe: "Usa JSON aislado en runtime/",
+    agentsCardCliSafe: "Solo env vars y flags temporales",
+    agentsUntouched: "intacto",
+    agentsPreviewCmd: "Ver comando",
+    chatAgentToggle: "Agente",
+    chatAgentHint: "Activa tool calling local (lectura/búsqueda automática; escritura y comandos piden permiso).",
+    chatAgentPickDir: "Elegir carpeta",
+    chatAgentActiveDesc: "Modo agente activo en",
+    chatAgentNoDirHint: "Modo agente completo activo (carpeta usuario / Escritorio por defecto). write_file y run_command siempre piden permiso.",
+    chatAgentMaxSteps: "Se alcanzó el límite de iteraciones del agente (8).",
+    chatToolApproveTitle: "Confirmación requerida",
+    chatToolRunning: "Ejecutando…",
+    chatToolRejected: "Rechazado",
+    chatToolAllow: "Permitir",
+    chatToolDeny: "Rechazar",
+    chatNoImageGenNote: "Basalt no soporta /v1/images (generación de imágenes); usa adjuntos Vision o modo Agente.",
+    errNoVisionTitle: "Este modelo no incluye proyector de visión",
+    errNoVisionDesc: "El archivo .basalt es solo texto (sin vision/mmproj), pero --vision está activado.",
+    errNoVisionFix: "Quitar --vision y reintentar",
+    errArchTitle: "Arquitectura no soportada por este binario",
+    errArchDesc: "El ejecutable Basalt actual no incluye dialecto/kernels para",
+    errChangeBinary: "Cambiar ejecutable",
+    errOpenModels: "Ir a Modelos",
+    errUvTitle: "Entorno Python incompatible con uv.lock",
+    errUvFix: "Ejecutar uv sync y reintentar",
+    errUvSyncing: "Sincronizando uv…",
+    errMissingModelTitle: "Archivo .basalt no encontrado",
+    errPortBusyTitle: "Puerto en uso por otro proceso",
+    errPortBusyFix: "Parar todos y reintentar",
+    cfgSaveBtn: "Guardar",
+    cfgSaveAsBtn: "Guardar como…",
+    cfgSaveAsPlaceholder: "Nombre del perfil…",
+    cfgSaveAsDescPlaceholder: "Descripción (opcional)",
+    chatHistoryBtn: "Historial",
+    chatHistoryEmpty: "Sin conversaciones guardadas.",
+    chatDropImageHint: "Suelta las imágenes para adjuntarlas",
+    profilesImportShort: "Importar JSON",
   },
 };
 

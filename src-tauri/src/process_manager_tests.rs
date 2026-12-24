@@ -94,6 +94,25 @@ fn resolve_python_prefers_sibling_venv_for_other_build() {
         Some(global_py.to_string_lossy().as_ref())
     );
 
+    // Si src-v010 y ../src tienen uv.lock distintos, ignora ../src/.venv y respeta el python configurado
+    // (incluso cuando un lock usa CRLF y el otro LF).
+    std::fs::write(
+        base.join("glimmer").join("src-v010").join("uv.lock"),
+        b"pillow==13.0.0\r\n",
+    )
+    .expect("root lock");
+    std::fs::write(
+        base.join("glimmer").join("src").join("uv.lock"),
+        b"pillow==12.3.0\n",
+    )
+    .expect("sib lock");
+    std::fs::write(base.join("main").join("uv.lock"), b"pillow==13.0.0\n").expect("global lock");
+    let kept_global = resolve_python_for_executable(&exe, Some(&global_py.to_string_lossy()));
+    assert_eq!(
+        kept_global.as_deref(),
+        Some(global_py.to_string_lossy().as_ref())
+    );
+
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -256,4 +275,16 @@ fn parse_unix_ps_output_filters_exact_basalt_binary() {
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].pid, 101);
     assert!(parsed[0].managed);
+}
+
+#[test]
+fn parse_unix_ps_output_handles_macos_paths_with_spaces() {
+    let raw = "\
+201 /Users/John Doe/basalt/bin/basalt /Users/John Doe/basalt/bin/basalt serve --config c.json
+202 /Users/John Doe/basalt-desktop /Users/John Doe/basalt-desktop
+";
+    let parsed = parse_unix_ps_output(raw, 999, None);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].pid, 201);
+    assert_eq!(parsed[0].name, "/Users/John Doe/basalt/bin/basalt");
 }

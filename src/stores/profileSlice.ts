@@ -56,7 +56,8 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         configDirty: false,
         needsRestart: running,
         preferredModel: "",
-        supportedFlags: cachedFlags ?? get().supportedFlags,
+        // Limpia flags cacheados del binario anterior para no ocultar incompatibilidades al cambiar de perfil.
+        supportedFlags: cachedFlags ?? [],
         settings: {
           ...prevSettings,
           basaltExecutable: nextExecutable,
@@ -91,25 +92,6 @@ export const createProfileSlice: StateCreator<BasaltStore, [], [], ProfileSlice>
         await get().persistSettings({ activeProfileId: saved.id });
         set({ configDirty: false });
         notify("success", `Perfil '${saved.name}' creado.`);
-      });
-    },
-
-    toggleFavoriteProfile: async (id) => {
-      const target = get().profiles.find((p) => p.id === id);
-      if (!target) return;
-      await runAction("Error al actualizar favorito", async () => {
-        const updated = await api.saveProfile({
-          ...target,
-          favorite: !target.favorite,
-          updatedAtMs: Date.now(),
-        });
-        await get().loadProfiles();
-        get().notify(
-          "success",
-          updated.favorite
-            ? `'${updated.name}' añadido a favoritos.`
-            : `'${updated.name}' quitado de favoritos.`,
-        );
       });
     },
 

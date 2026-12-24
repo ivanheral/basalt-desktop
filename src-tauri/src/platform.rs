@@ -74,13 +74,23 @@ pub async fn create_buffered_writer(path: &Path, append: bool) -> Result<BufWrit
 
 /// Calcula el digest SHA-256 en hexadecimal minúsculas de un archivo local sin cargarlo entero en RAM.
 pub fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    sha256_file_hex_with_progress(path, |_, _| true)
+}
+
+/// Calcula SHA-256 con buffer de 4 MiB reportando bytes leídos; devolver `false` en el callback cancela.
+pub fn sha256_file_hex_with_progress<F>(path: &Path, mut on_progress: F) -> Result<String, String>
+where
+    F: FnMut(u64, Option<u64>) -> bool,
+{
     use sha2::{Digest, Sha256};
     use std::io::Read;
 
     let mut file = std::fs::File::open(path)
         .map_err(|e| format!("no se pudo leer '{}': {e}", path.display()))?;
+    let total = file.metadata().ok().map(|m| m.len());
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = vec![0u8; 4 * 1024 * 1024];
+    let mut read_bytes: u64 = 0;
     loop {
         let n = file
             .read(&mut buf)
@@ -89,6 +99,10 @@ pub fn sha256_file_hex(path: &Path) -> Result<String, String> {
             break;
         }
         hasher.update(&buf[..n]);
+        read_bytes = read_bytes.saturating_add(n as u64);
+        if !on_progress(read_bytes, total) {
+            return Err("__cancelled__".to_string());
+        }
     }
     Ok(format!("{:x}", hasher.finalize()))
 }

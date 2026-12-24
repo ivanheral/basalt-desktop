@@ -5,35 +5,28 @@ import {
   Bot,
   Check,
   Copy,
-  Download,
   ExternalLink,
-  Pause,
-  Play,
-  RefreshCw,
-  Square,
+  Loader2,
   Stethoscope,
   Terminal,
-  Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ConfirmButton } from "@/components/ui/confirm-button";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { DiagnosticsView } from "@/features/diagnostics/DiagnosticsView";
 import { useI18n } from "@/i18n/useI18n";
 import {
+  extractStartupDiagnostics,
   extractUnknownArguments,
   extractVramOomContextError,
   stepDownContext,
 } from "@/lib/modelSwitch";
 import { SERVER_STATUS_META } from "@/lib/status";
-import { openExternalUrl, pickSavePath } from "@/lib/tauri";
+import { api, openExternalUrl } from "@/lib/tauri";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { extractServerEndpoint } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
-import type { LogLevel, LogStream } from "@/types/config";
+import type { LogLevel } from "@/types/config";
 import { ThroughputChart } from "./ThroughputChart";
 
 const MAX_RENDERED_LOGS = 500;
@@ -62,48 +55,30 @@ export function MonitorView() {
   const snapshot = useBasaltStore((s) => s.serverSnapshot);
   const health = useBasaltStore((s) => s.health);
   const loadedModels = useBasaltStore((s) => s.loadedModels);
-  const loadedModelsBusy = useBasaltStore((s) => s.loadedModelsBusy);
   const busyAction = useBasaltStore((s) => s.busyAction);
   const refreshLoadedModels = useBasaltStore((s) => s.refreshLoadedModels);
-  const unloadLoadedModel = useBasaltStore((s) => s.unloadLoadedModel);
-  const stopBasaltProcess = useBasaltStore((s) => s.stopBasaltProcess);
   const stopAllModels = useBasaltStore((s) => s.stopAllModels);
+  const startServer = useBasaltStore((s) => s.startServer);
   const removeFlagsAndRestart = useBasaltStore((s) => s.removeFlagsAndRestart);
   const lowerContextAndRestart = useBasaltStore((s) => s.lowerContextAndRestart);
   const config = useBasaltStore((s) => s.config);
   const logs = useBasaltStore((s) => s.logs);
-  const clearLogs = useBasaltStore((s) => s.clearLogs);
-  const exportLogs = useBasaltStore((s) => s.exportLogs);
   const setActiveSection = useBasaltStore((s) => s.setActiveSection);
+  const setSettingsOpen = useBasaltStore((s) => s.setSettingsOpen);
   const notify = useBasaltStore((s) => s.notify);
 
   const [subTab, setSubTab] = useState<"logs" | "environment">("logs");
-  const [query, setQuery] = useState("");
-  const [levelFilter, setLevelFilter] = useState<"all" | LogLevel>("all");
-  const [streamFilter, setStreamFilter] = useState<"all" | LogStream>("all");
-  const [autoScroll, setAutoScroll] = useState(true);
+  const [syncingUv, setSyncingUv] = useState(false);
   const { copied: copiedUrl, copy } = useCopyFeedback();
 
   const logContainerRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
   const endpoint = extractServerEndpoint(config);
   const meta = SERVER_STATUS_META[snapshot.status];
 
-  const filteredLogs = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return logs.filter((entry) => {
-      if (levelFilter !== "all" && entry.level !== levelFilter) return false;
-      if (streamFilter !== "all" && entry.stream !== streamFilter) return false;
-      if (q && !entry.message.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [logs, query, levelFilter, streamFilter]);
-
   const renderedLogs = useMemo(
-    () =>
-      filteredLogs.length > MAX_RENDERED_LOGS
-        ? filteredLogs.slice(-MAX_RENDERED_LOGS)
-        : filteredLogs,
-    [filteredLogs],
+    () => (logs.length > MAX_RENDERED_LOGS ? logs.slice(-MAX_RENDERED_LOGS) : logs),
+    [logs],
   );
 
   useEffect(() => {
@@ -111,47 +86,39 @@ export function MonitorView() {
   }, [refreshLoadedModels, snapshot.pid, snapshot.status]);
 
   useEffect(() => {
-    if (!autoScroll || !logContainerRef.current) return;
+    if (!stickToBottomRef.current || !logContainerRef.current) return;
     logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
-  }, [renderedLogs, autoScroll]);
+  }, [renderedLogs]);
 
-  const activeModelsList = loadedModels?.models ?? [];
-  const activeProcesses = loadedModels?.processes ?? [];
   const unknownArgs = useMemo(() => extractUnknownArguments(logs), [logs]);
+  const startupDiag = useMemo(() => extractStartupDiagnostics(logs), [logs]);
   const oomError = useMemo(() => extractVramOomContextError(logs), [logs]);
   const nextContextStep = oomError ? stepDownContext(oomError.context) : null;
   const hasVisionEnabled = Boolean(config.models[0]?.vision);
-  const canStopAny =
-    snapshot.pid !== null ||
-    activeProcesses.length > 0 ||
-    activeModelsList.some((m) => m.status === "loaded" || m.status === "loading");
+
+  const handleRunUvSync = async (projectDir: string) => {
+    setSyncingUv(true);
+    try {
+      await api.syncPythonEnv(projectDir);
+      notify("success", `uv sync completado en ${projectDir}`);
+      await startServer();
+    } catch (err) {
+      notify("error", String(err));
+    } finally {
+      setSyncingUv(false);
+    }
+  };
 
   const handleScroll = () => {
     const el = logContainerRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceFromBottom > 60 && autoScroll) {
-      setAutoScroll(false);
-    }
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   };
 
   const handleCopyApiUrl = async () => {
     if (await copy(endpoint.apiBaseUrl)) {
       notify("success", `URL copiada: ${endpoint.apiBaseUrl}`);
     }
-  };
-
-  const handleExportLogs = async () => {
-    const picked = await pickSavePath({
-      title: "Exportar logs de Basalt",
-      defaultPath: "basalt-logs.txt",
-      filters: [{ name: "Texto", extensions: ["txt", "log"] }],
-    });
-    if (!picked) return;
-    const text = filteredLogs
-      .map((l) => `[${formatTime(l.timestampMs, locale)}] [${l.stream}] [${l.level.toUpperCase()}] ${l.message}`)
-      .join("\n");
-    await exportLogs(picked, text);
   };
 
   return (
@@ -334,168 +301,288 @@ export function MonitorView() {
         </div>
       )}
 
-      {loadedModels?.telemetry && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle>{t.extra.telemetryTitle}</CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-4 text-xs sm:grid-cols-4">
+      {startupDiag.noVisionProjector && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
             <div>
-              <p className="text-[11px] text-muted-foreground">
-                {loadedModels.telemetry.gpu?.name ?? "GPU"}
-              </p>
-              <p className="mt-0.5 font-mono font-medium tabular-nums">
-                {loadedModels.telemetry.gpu?.usedMib != null && loadedModels.telemetry.gpu?.totalMib != null
-                  ? `${(loadedModels.telemetry.gpu.usedMib / 1024).toFixed(1)} / ${(loadedModels.telemetry.gpu.totalMib / 1024).toFixed(1)} GiB`
-                  : "—"}
-                {loadedModels.telemetry.gpu?.utilPct != null
-                  ? ` · ${loadedModels.telemetry.gpu.utilPct.toFixed(0)}%`
-                  : ""}
-              </p>
-              {(loadedModels.telemetry.gpu?.tempC != null || loadedModels.telemetry.gpu?.powerW != null) && (
-                <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {loadedModels.telemetry.gpu?.tempC != null ? `${Math.round(loadedModels.telemetry.gpu.tempC)} °C` : ""}
-                  {loadedModels.telemetry.gpu?.tempC != null && loadedModels.telemetry.gpu?.powerW != null ? " · " : ""}
-                  {loadedModels.telemetry.gpu?.powerW != null ? `${Math.round(loadedModels.telemetry.gpu.powerW)} W` : ""}
-                </p>
-              )}
+              <p className="font-medium text-foreground">{t.extra.errNoVisionTitle}</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">{t.extra.errNoVisionDesc}</p>
             </div>
-            <div>
-              <p className="text-[11px] text-muted-foreground">RAM</p>
-              <p className="mt-0.5 font-mono font-medium tabular-nums">
-                {loadedModels.telemetry.ram?.usedGib != null && loadedModels.telemetry.ram?.totalGib != null
-                  ? `${loadedModels.telemetry.ram.usedGib.toFixed(1)} / ${loadedModels.telemetry.ram.totalGib.toFixed(1)} GiB`
-                  : "—"}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-muted-foreground">{t.extra.telemetrySlots}</p>
-              <p className="mt-0.5 font-mono font-medium tabular-nums">
-                {loadedModels.telemetry.concurrency?.running ?? 0} running · {loadedModels.telemetry.concurrency?.queued ?? 0} queued
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-muted-foreground">{t.extra.telemetryUptime}</p>
-              <p className="mt-0.5 font-mono font-medium tabular-nums">
-                {formatUptime(loadedModels.telemetry.uptimeS)}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busyAction !== null}
+            onClick={() => void removeFlagsAndRestart(["vision", "vision-exe"])}
+          >
+            {t.extra.errNoVisionFix}
+          </Button>
+        </div>
       )}
 
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
-          <div>
-            <CardTitle>{t.extra.activeModelsTitle}</CardTitle>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              {t.extra.activeModelsDesc}
-            </p>
+      {startupDiag.unsupportedArch && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+            <div>
+              <p className="font-medium text-foreground">{t.extra.errArchTitle}</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {t.extra.errArchDesc}{" "}
+                <code className="font-mono text-destructive">{startupDiag.unsupportedArch}</code>
+              </p>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button size="sm" variant="secondary" onClick={() => setSettingsOpen(true)}>
+              {t.extra.errChangeBinary}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setActiveSection("models-hf")}
+            >
+              {t.extra.errOpenModels}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {startupDiag.uvSyncMismatch && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <div>
+              <p className="font-medium text-foreground">{t.extra.errUvTitle}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                {startupDiag.uvSyncMismatch.detail} → uv.lock: {startupDiag.uvSyncMismatch.expected} ·{" "}
+                {startupDiag.uvSyncMismatch.projectDir}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={syncingUv || busyAction !== null}
+              onClick={() => void handleRunUvSync(startupDiag.uvSyncMismatch!.projectDir)}
+            >
+              {syncingUv && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {syncingUv ? t.extra.errUvSyncing : t.extra.errUvFix}
+            </Button>
             <Button
               size="sm"
               variant="ghost"
-              disabled={loadedModelsBusy}
-              onClick={() => void refreshLoadedModels()}
+              onClick={() => {
+                const cmd = `cd "${startupDiag.uvSyncMismatch!.projectDir}" && uv sync`;
+                void copy(cmd).then((ok) => {
+                  if (ok) notify("success", t.extra.copiedLabel);
+                });
+              }}
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadedModelsBusy ? "animate-spin" : ""}`} />
-              {t.extra.activeModelsRefresh}
+              <Copy className="h-3.5 w-3.5" />
+              {t.extra.agentsCopyCmd}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {startupDiag.missingModelPath && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+            <div>
+              <p className="font-medium text-foreground">{t.extra.errMissingModelTitle}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                {startupDiag.missingModelPath}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setActiveSection("models-hf")}
+            >
+              {t.extra.errOpenModels}
             </Button>
             <Button
               size="sm"
-              variant="destructive"
-              disabled={!canStopAny || busyAction !== null}
-              onClick={() => void stopAllModels()}
+              variant="outline"
+              onClick={() => setActiveSection("configurator")}
             >
-              <Square className="h-3 w-3 fill-current" />
-              {t.extra.activeModelsStopAll}
+              {t.nav.configurator}
             </Button>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {activeModelsList.length === 0 && activeProcesses.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{t.extra.activeModelsEmpty}</p>
-          ) : (
-            <div className="divide-y divide-border/50">
-              {activeModelsList.map((m) => {
-                const isLoaded = m.status === "loaded" || m.status === "loading";
+        </div>
+      )}
+
+      {startupDiag.portInUse && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <div>
+              <p className="font-medium text-foreground">{t.extra.errPortBusyTitle}</p>
+              {startupDiag.portNumber !== null && (
+                <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                  :{startupDiag.portNumber}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busyAction !== null}
+              onClick={() => void stopAllModels().then(() => startServer())}
+            >
+              {t.extra.errPortBusyFix}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setActiveSection("configurator")}
+            >
+              {t.nav.configurator}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {loadedModels?.telemetry && (() => {
+        const tel = loadedModels.telemetry;
+        const gpus =
+          tel.gpus && tel.gpus.length > 0
+            ? tel.gpus
+            : tel.gpu
+              ? [tel.gpu]
+              : [];
+        const sysItems: Array<{ label: string; value: string }> = [
+          {
+            label: "RAM",
+            value:
+              tel.ram?.usedGib != null && tel.ram?.totalGib != null
+                ? `${tel.ram.usedGib.toFixed(1)}/${tel.ram.totalGib.toFixed(1)} GiB`
+                : "—",
+          },
+          {
+            label: "CPU",
+            value: tel.cpuPct != null ? `${tel.cpuPct.toFixed(1)}%` : "—",
+          },
+          ...(tel.diskReadMb != null
+            ? [{ label: "Disco", value: `${tel.diskReadMb.toFixed(1)} MB/s` }]
+            : []),
+          {
+            label: t.extra.telemetrySlots,
+            value: `${tel.concurrency?.running ?? 0}/${tel.concurrency?.queued ?? 0}`,
+          },
+          { label: t.extra.telemetryUptime, value: formatUptime(tel.uptimeS) },
+        ];
+        return (
+          <Card>
+            <CardContent className="space-y-2.5 p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">
+                  {t.extra.telemetryTitle}
+                </span>
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                  {tel.driver && <span>Driver {tel.driver}</span>}
+                  {tel.cuda && <span>CUDA {tel.cuda}</span>}
+                  {tel.liveState && (
+                    <span
+                      className={
+                        tel.liveState === "generating" || tel.liveState === "reading"
+                          ? "text-success"
+                          : "text-muted-foreground"
+                      }
+                    >
+                      {tel.liveState}
+                      {tel.liveTokS != null && tel.liveTokS > 0
+                        ? ` · ${tel.liveTokS.toFixed(1)} tok/s`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {gpus.map((gpu, idx) => {
+                const vramPct =
+                  gpu.usedMib != null && gpu.totalMib != null && gpu.totalMib > 0
+                    ? Math.min(100, Math.max(0, (gpu.usedMib / gpu.totalMib) * 100))
+                    : null;
                 return (
                   <div
-                    key={`model-${m.id}`}
-                    className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                    key={`gpu-${gpu.index ?? idx}-${gpu.bus ?? idx}`}
+                    className="space-y-1.5 border-t border-border/40 pt-2.5"
                   >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate font-mono text-xs font-medium text-foreground">
-                          {m.id}
-                        </span>
-                        <Badge variant={isLoaded ? "success" : "outline"}>
-                          {m.asleep ? "asleep" : m.status}
-                        </Badge>
-                        {m.contextLength ? (
-                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                            {m.contextLength.toLocaleString(locale)} ctx
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                      <span className="truncate font-medium text-foreground">
+                        {gpu.index != null ? `GPU ${gpu.index} · ` : ""}
+                        {gpu.name ?? "GPU"}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                        {gpu.utilPct != null && (
+                          <span className="text-foreground">{gpu.utilPct.toFixed(0)}%</span>
+                        )}
+                        {gpu.usedMib != null && gpu.totalMib != null && (
+                          <span className="text-foreground">
+                            {(gpu.usedMib / 1024).toFixed(1)}/{(gpu.totalMib / 1024).toFixed(1)} GiB
                           </span>
-                        ) : null}
+                        )}
+                        {gpu.tempC != null && <span>{Math.round(gpu.tempC)} °C</span>}
+                        {gpu.powerW != null && (
+                          <span>
+                            {Math.round(gpu.powerW)}
+                            {gpu.powerLimitW != null ? `/${Math.round(gpu.powerLimitW)}` : ""} W
+                          </span>
+                        )}
+                        {(gpu.smClockMhz != null || gpu.memClockMhz != null) && (
+                          <span>
+                            {gpu.smClockMhz ?? "—"}/{gpu.memClockMhz ?? "—"} MHz
+                          </span>
+                        )}
+                        {gpu.pcieGen != null && (
+                          <span>
+                            Gen{gpu.pcieGen}
+                            {gpu.pcieGenMax != null ? `/${gpu.pcieGenMax}` : ""}
+                            {gpu.pcieWidth != null ? `×${gpu.pcieWidth}` : ""}
+                          </span>
+                        )}
+                        {(gpu.pcieRxMb != null || gpu.pcieTxMb != null) && (
+                          <span>
+                            RX {gpu.pcieRxMb != null ? gpu.pcieRxMb.toFixed(0) : "—"} / TX{" "}
+                            {gpu.pcieTxMb != null ? gpu.pcieTxMb.toFixed(0) : "—"} MB/s
+                          </span>
+                        )}
+                        {gpu.h2dGbps != null && <span>H2D {gpu.h2dGbps.toFixed(1)} GB/s</span>}
+                        {gpu.throttle && <span className="text-warning">{gpu.throttle}</span>}
                       </div>
                     </div>
-                    {isLoaded && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busyAction !== null}
-                        onClick={() => void unloadLoadedModel(m.id)}
-                      >
-                        <Square className="h-3 w-3" />
-                        {t.extra.activeModelsUnload}
-                      </Button>
+                    {vramPct != null && (
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className="h-full bg-brand transition-all duration-300"
+                          style={{ width: `${vramPct}%` }}
+                        />
+                      </div>
                     )}
                   </div>
                 );
               })}
 
-              {activeProcesses.map((proc) => (
-                <div
-                  key={`proc-${proc.pid}`}
-                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-medium text-foreground tabular-nums">
-                        PID {proc.pid}
-                      </span>
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        {proc.name}
-                      </span>
-                      <Badge variant={proc.managed ? "secondary" : "warning"}>
-                        {proc.managed ? t.extra.activeModelsManaged : t.extra.activeModelsExternal}
-                      </Badge>
-                    </div>
-                    {proc.commandLine && (
-                      <p
-                        className="truncate font-mono text-[11px] text-muted-foreground/80"
-                        title={proc.commandLine}
-                      >
-                        {proc.commandLine}
-                      </p>
-                    )}
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    disabled={busyAction !== null}
-                    onClick={() => void stopBasaltProcess(proc.pid)}
-                  >
-                    <Square className="h-3 w-3 fill-current" />
-                    {t.extra.activeModelsStopProc}
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-border/40 pt-2.5 font-mono text-[11px] tabular-nums">
+                {sysItems.map((item) => (
+                  <span key={item.label} className="text-muted-foreground">
+                    <span className="font-sans">{item.label} </span>
+                    <span className="text-foreground">{item.value}</span>
+                  </span>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       <div
         role="tablist"
@@ -515,9 +602,6 @@ export function MonitorView() {
         >
           <Terminal className="h-3.5 w-3.5" />
           {t.monitor.logsTitle}
-          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-            {logs.length}
-          </span>
         </button>
         <button
           type="button"
@@ -538,107 +622,29 @@ export function MonitorView() {
       {subTab === "environment" ? (
         <DiagnosticsView />
       ) : (
-        <Card className="flex flex-col">
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
-          <div className="flex items-center gap-2">
-            <Terminal className="h-3.5 w-3.5 text-muted-foreground" />
-            <CardTitle>{t.monitor.logsTitle}</CardTitle>
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              {renderedLogs.length < filteredLogs.length
-                ? `${renderedLogs.length}/${filteredLogs.length} (${logs.length})`
-                : `${filteredLogs.length} / ${logs.length}`}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Input
-              className="h-7.5 w-40 text-xs"
-              placeholder={t.monitor.filterPlaceholder}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            <Select
-              className="h-8 w-auto min-w-[7.5rem] pr-2 text-xs"
-              aria-label={t.extra.monitorLevelAria}
-              value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value as "all" | LogLevel)}
-            >
-              <option value="all">{t.extra.monitorLevelAll}</option>
-              <option value="debug">debug</option>
-              <option value="info">info</option>
-              <option value="warn">warn</option>
-              <option value="error">error</option>
-            </Select>
-            <Select
-              className="h-8 w-auto min-w-[8.25rem] pr-2 text-xs"
-              aria-label={t.extra.monitorStreamAria}
-              value={streamFilter}
-              onChange={(e) => setStreamFilter(e.target.value as "all" | LogStream)}
-            >
-              <option value="all">{t.extra.monitorStreamAll}</option>
-              <option value="stdout">stdout</option>
-              <option value="stderr">stderr</option>
-              <option value="system">system</option>
-            </Select>
-            <Button
-              size="sm"
-              variant={autoScroll ? "secondary" : "ghost"}
-              aria-pressed={autoScroll}
-              onClick={() => setAutoScroll((v) => !v)}
-              title={t.extra.monitorAutoScrollAria}
-            >
-              {autoScroll ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-              {t.monitor.autoScroll}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void handleExportLogs()}
-              disabled={filteredLogs.length === 0}
-            >
-              <Download className="h-3 w-3" />
-              {t.monitor.exportLogs}
-            </Button>
-            <ConfirmButton
-              size="sm"
-              variant="ghost"
-              disabled={logs.length === 0}
-              confirmLabel={t.extra.monitorClearLogsConfirm}
-              cancelLabel={t.extra.profileCancel}
-              onConfirm={() => void clearLogs()}
-            >
-              <Trash2 className="h-3 w-3" />
-              {t.monitor.clearLogs}
-            </ConfirmButton>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div
-            ref={logContainerRef}
-            onScroll={handleScroll}
-            className="h-[440px] overflow-auto rounded-lg bg-[#08090c] p-3.5 font-mono text-xs leading-relaxed"
-          >
-            {filteredLogs.length === 0 ? (
-              <div className="flex h-full items-center justify-center text-muted-foreground">
-                {logs.length === 0
-                  ? t.monitor.noLogs
-                  : "—"}
+        <div
+          ref={logContainerRef}
+          onScroll={handleScroll}
+          className="h-[460px] overflow-auto rounded-xl border border-border/60 bg-background p-3.5 font-mono text-xs leading-relaxed"
+        >
+          {renderedLogs.length === 0 ? (
+            <div className="flex h-full items-center justify-center text-muted-foreground">
+              {t.monitor.noLogs}
+            </div>
+          ) : (
+            renderedLogs.map((entry) => (
+              <div key={entry.id} className="flex gap-2.5 whitespace-pre-wrap break-all">
+                <span className="shrink-0 select-none text-muted-foreground tabular-nums">
+                  {formatTime(entry.timestampMs, locale)}
+                </span>
+                <span className="w-10 shrink-0 select-none text-muted-foreground">
+                  {entry.stream === "system" ? "sys" : entry.stream === "stderr" ? "err" : "out"}
+                </span>
+                <span className={LEVEL_CLASS[entry.level]}>{entry.message}</span>
               </div>
-            ) : (
-              renderedLogs.map((entry) => (
-                <div key={entry.id} className="flex gap-2.5 whitespace-pre-wrap break-all">
-                  <span className="shrink-0 select-none text-muted-foreground tabular-nums">
-                    {formatTime(entry.timestampMs, locale)}
-                  </span>
-                  <span className="w-10 shrink-0 select-none text-muted-foreground">
-                    {entry.stream === "system" ? "sys" : entry.stream === "stderr" ? "err" : "out"}
-                  </span>
-                  <span className={LEVEL_CLASS[entry.level]}>{entry.message}</span>
-                </div>
-              ))
-            )}
-          </div>
-        </CardContent>
-      </Card>
+            ))
+          )}
+        </div>
       )}
     </div>
   );

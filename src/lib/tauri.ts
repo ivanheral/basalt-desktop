@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as dialogOpen, save as dialogSave } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
+  AgentEnvironmentInfo,
   AppInfo,
   AppSettings,
   BasaltConfigV2,
@@ -11,21 +12,20 @@ import type {
   ChatMetrics,
   ChatStreamEvent,
   ChatStreamRequest,
-  ConvertEvent,
-  ConvertRequest,
-  ConvertToolInfo,
   DesktopUpdateInfo,
   DetectedAgent,
   DetectedEnvironment,
   DoctorReport,
+  ExecuteChatToolRequest,
+  ExecuteChatToolResult,
   HealthStatus,
   HfBasaltFile,
   HfDownloadProgress,
-  HfRepoFiles,
   HfRepoSummary,
   LaunchAgentRequest,
   LaunchAgentResult,
   LoadedModelsSnapshot,
+  LocalModelEntry,
   LogEntry,
   ModelFileInfo,
   ProbeResult,
@@ -56,6 +56,10 @@ export const api = {
   setMinimizeToTray: (enabled: boolean) => call<void>("set_minimize_to_tray", { enabled }),
   detectEnvironment: () => call<DetectedEnvironment>("detect_environment"),
   listModels: (dirs: string[]) => call<ModelFileInfo[]>("list_models", { dir: null, dirs }),
+  listLocalModelEntries: (dirs: string[]) =>
+    call<LocalModelEntry[]>("list_local_model_entries", { dirs }),
+  deleteLocalModel: (path: string, allowedDirs?: string[]) =>
+    call<void>("delete_local_model", { path, allowedDirs: allowedDirs ?? null }),
   getRuntimeConfigPath: () => call<string>("get_runtime_config_path"),
   readConfigFile: (path: string) => call<BasaltConfigV2>("read_config_file", { path }),
   writeConfigFile: (path: string, config: BasaltConfigV2) =>
@@ -146,12 +150,6 @@ export const api = {
       destDir: destDir || null,
       token: token || null,
     }),
-  listHfRepoFiles: (repoId: string, destDir?: string, token?: string) =>
-    call<HfRepoFiles>("list_hf_repo_files", {
-      repoId,
-      destDir: destDir || null,
-      token: token || null,
-    }),
   downloadHfModel: (params: {
     repoId: string;
     filePath: string;
@@ -166,31 +164,11 @@ export const api = {
       token: params.token || null,
       expectedSha256: params.expectedSha256 || null,
     }),
-  downloadHfSourceFile: (params: {
-    repoId: string;
-    filePath: string;
-    destDir: string;
-    token?: string;
-    expectedSha256?: string | null;
-  }) =>
-    call<HfDownloadProgress>("download_hf_source_file", {
-      repoId: params.repoId,
-      filePath: params.filePath,
-      destDir: params.destDir,
-      token: params.token || null,
-      expectedSha256: params.expectedSha256 || null,
-    }),
-  detectConvertTool: (basaltExecutable: string, pythonPath?: string) =>
-    call<ConvertToolInfo>("detect_convert_tool", {
-      basaltExecutable,
-      pythonPath: pythonPath || null,
-    }),
-  convertToBasalt: (request: ConvertRequest) =>
-    call<string>("convert_to_basalt", { request }),
-  cancelConversion: () => call<boolean>("cancel_conversion"),
   cancelHfDownload: (downloadId: string) =>
     call<boolean>("cancel_hf_download", { downloadId }),
   detectAgents: () => call<DetectedAgent[]>("detect_agents"),
+  getAgentConfigPreview: (request: LaunchAgentRequest) =>
+    call<LaunchAgentResult>("get_agent_config_preview", { request }),
   launchAgent: (request: LaunchAgentRequest) =>
     call<LaunchAgentResult>("launch_agent", { request }),
   inspectSystem: (params?: {
@@ -209,6 +187,10 @@ export const api = {
     call<ChatMetrics>("chat_stream", { request }),
   cancelChatStream: (requestId: string) =>
     call<boolean>("cancel_chat_stream", { requestId }),
+  executeChatTool: (request: ExecuteChatToolRequest) =>
+    call<ExecuteChatToolResult>("execute_chat_tool", { request }),
+  getAgentEnvironment: () => call<AgentEnvironmentInfo>("get_agent_environment"),
+  syncPythonEnv: (projectDir: string) => call<void>("sync_python_env", { projectDir }),
   checkBasaltUpdate: (executable: string) =>
     call<BasaltUpdateInfo>("check_basalt_update", { executable }),
   checkDesktopUpdate: () => call<DesktopUpdateInfo>("check_desktop_update"),
@@ -217,15 +199,6 @@ export const api = {
   setAppLanguage: (language: string) =>
     call<void>("set_app_language", { language }),
 };
-
-export async function listenConvertEvents(
-  handler: (event: ConvertEvent) => void,
-): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) return () => {};
-  return listen<ConvertEvent>("basalt://convert-event", (event) =>
-    handler(event.payload),
-  );
-}
 
 export async function listenUpdateProgressEvents(
   handler: (progress: BasaltUpdateProgress) => void,

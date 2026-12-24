@@ -71,14 +71,6 @@ export const createWizardSlice: StateCreator<BasaltStore, [], [], WizardSlice> =
 
     if (profile) {
       get().applyProfile(profile);
-      if (options.markFavorite && !profile.favorite && isTauriRuntime()) {
-        try {
-          await api.saveProfile({ ...profile, favorite: true, updatedAtMs: Date.now() });
-          await get().loadProfiles();
-        } catch {
-          // No bloqueamos el cierre del asistente por el estado de favorito.
-        }
-      }
     }
 
     get().setServerField("host", options.host.trim() || "127.0.0.1");

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_BASALT_CONFIG } from "@/schemas/basaltConfig";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import App from "./App";
 
@@ -10,26 +11,48 @@ describe("App (Fase 3)", () => {
       updateInfo: null,
       updatingBasalt: false,
       updateProgress: null,
+      profiles: [
+        {
+          id: "perf-1",
+          name: "Perfil Demo",
+          description: "Perfil de prueba",
+          favorite: true,
+          executable: null,
+          createdAtMs: 1,
+          updatedAtMs: 1,
+          config: DEFAULT_BASALT_CONFIG,
+          extraArgs: [],
+        },
+      ],
       settings: {
         ...useBasaltStore.getState().settings,
         language: "es",
+        activeProfileId: "perf-1",
       },
     });
   });
 
-  it("renderiza la barra de control, el configurador y permite cambiar de sección", async () => {
+  it("renderiza la barra de control, perfiles en el lateral y permite cambiar de sección", async () => {
     render(<App />);
     expect(screen.getByText("Basalt Desktop")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Configurador" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Guardar como…" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Comando CLI" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dividir" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "JSON" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ayuda: Contexto máximo" })).toBeInTheDocument();
     expect(screen.getByText("Lanzar")).toBeInTheDocument();
+    // Sin sección dedicada de Perfiles ni Favoritos: los perfiles aparecen directamente en el lateral.
+    expect(screen.queryByRole("button", { name: "Perfiles" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Favoritos")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Perfil Demo" }).length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Chat" }));
     expect(
       await screen.findByRole("textbox", { name: "Mensaje para el modelo" }, { timeout: 5000 }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Modelos HF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Modelos" }));
     expect(
       await screen.findByText("Instalar modelos .basalt desde Hugging Face", {}, { timeout: 5000 }),
     ).toBeInTheDocument();
@@ -37,11 +60,6 @@ describe("App (Fase 3)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Agentes" }));
     expect(
       await screen.findByText("Agentes de programación conectados a Basalt", {}, { timeout: 5000 }),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Perfiles" }));
-    expect(
-      await screen.findByRole("button", { name: "Nuevo perfil" }, { timeout: 5000 }),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Monitor y Entorno" }));

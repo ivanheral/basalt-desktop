@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  extractStartupDiagnostics,
   extractUnknownArguments,
   extractVramOomContextError,
   findMatchingProfileForModel,
@@ -106,5 +107,60 @@ describe("modelSwitch", () => {
     expect(stepDownContext(262144)).toBe(131072);
     expect(stepDownContext(131072)).toBe(65536);
     expect(stepDownContext(8192)).toBeNull();
+  });
+
+  it("detecta --flag is not an engine flag y errores accionables de arranque", () => {
+    const logs: LogEntry[] = [
+      { id: 1, timestampMs: 1, stream: "system", level: "info", message: "Lanzando (PID 500): basalt.exe" },
+      {
+        id: 2,
+        timestampMs: 2,
+        stream: "stderr",
+        level: "error",
+        message: "[server] error: model 'n': --config c.json: --kv is not an engine flag",
+      },
+      {
+        id: 3,
+        timestampMs: 3,
+        stream: "stderr",
+        level: "error",
+        message: "this model file has no vision projector (vision/mmproj); drop --vision",
+      },
+      {
+        id: 4,
+        timestampMs: 4,
+        stream: "stderr",
+        level: "error",
+        message: "no dialect for architecture 'nemotron_h_moe'",
+      },
+      {
+        id: 5,
+        timestampMs: 5,
+        stream: "stderr",
+        level: "error",
+        message:
+          "basalt serve: error: the Python environment of C:\\py\\python.exe has pillow 12.3.0 (uv.lock: 13.0.0): run `uv sync` in C:\\basalt-src",
+      },
+      {
+        id: 6,
+        timestampMs: 6,
+        stream: "stderr",
+        level: "error",
+        message: "port 8080 on 127.0.0.1 is already in use",
+      },
+    ];
+
+    expect(extractUnknownArguments(logs)).toEqual(["kv"]);
+    const diag = extractStartupDiagnostics(logs);
+    expect(diag.noVisionProjector).toBe(true);
+    expect(diag.unsupportedArch).toBe("nemotron_h_moe");
+    expect(diag.uvSyncMismatch).toEqual({
+      pythonPath: "C:\\py\\python.exe",
+      detail: "pillow 12.3.0",
+      expected: "13.0.0",
+      projectDir: "C:\\basalt-src",
+    });
+    expect(diag.portInUse).toBe(true);
+    expect(diag.portNumber).toBe(8080);
   });
 });

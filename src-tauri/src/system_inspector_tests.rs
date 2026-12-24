@@ -32,6 +32,13 @@ fn parse_nvidia_smi_cuda_version_extracts_header() {
         parse_nvidia_smi_cuda_version(header).as_deref(),
         Some("13.3")
     );
+
+    let umd_header =
+        "| NVIDIA-SMI 621.47                 KMD Version: 621.47        CUDA UMD Version: 13.5     |";
+    assert_eq!(
+        parse_nvidia_smi_cuda_version(umd_header).as_deref(),
+        Some("13.5")
+    );
 }
 
 #[test]
@@ -72,4 +79,38 @@ fn prepare_install_workspace_creates_expected_layout_and_blocks_traversal() {
     assert!(prepare_install_workspace(&format!("{}/../escape", base.display())).is_err());
 
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn parse_nvidia_smi_live_telemetry_parses_all_fields() {
+    let sample = "0, NVIDIA GeForce RTX 5090, 00000000:01:00.0, 92, 22000, 32607, 67, 450.5, 575.0, 2805, 14001, 5, 5, 16\n";
+    let gpus = parse_nvidia_smi_live_telemetry(sample);
+    assert_eq!(gpus.len(), 1);
+    let g = &gpus[0];
+    assert_eq!(g.index, Some(0));
+    assert_eq!(g.name.as_deref(), Some("NVIDIA GeForce RTX 5090"));
+    assert_eq!(g.util_pct, Some(92.0));
+    assert_eq!(g.used_mib, Some(22000));
+    assert_eq!(g.total_mib, Some(32607));
+    assert_eq!(g.temp_c, Some(67.0));
+    assert_eq!(g.power_w, Some(450.5));
+    assert_eq!(g.power_limit_w, Some(575.0));
+    assert_eq!(g.sm_clock_mhz, Some(2805));
+    assert_eq!(g.mem_clock_mhz, Some(14001));
+    assert_eq!(g.pcie_gen, Some(5));
+    assert_eq!(g.pcie_width, Some(16));
+    assert_eq!(g.source.as_deref(), Some("nvidia-smi"));
+}
+
+#[test]
+fn parse_macos_vm_stat_available_mib_reads_pages() {
+    let sample = "\
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               10240.
+Pages active:                            400000.
+Pages inactive:                           20480.
+Pages speculative:                         2048.
+";
+    // (10240 + 20480 + 2048) * 16384 / 1048576 = 512 MiB
+    assert_eq!(parse_macos_vm_stat_available_mib(sample), Some(512));
 }

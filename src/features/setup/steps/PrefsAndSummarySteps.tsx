@@ -1,4 +1,4 @@
-import { Bot, Star } from "lucide-react";
+import { Bot } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -118,25 +118,6 @@ export function PreferencesStep({
             aria-label="Minimizar a la bandeja del sistema"
           />
         </div>
-
-        {form.profileId && (
-          <div className="flex items-center justify-between gap-4 px-4 py-3">
-            <div className="flex items-center gap-2">
-              <Star className="h-3.5 w-3.5 text-brand" />
-              <div>
-                <p className="text-xs font-medium text-foreground">Fijar perfil en ★ Favoritos</p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Aparecerá en la barra superior para cambiar en 1 clic.
-                </p>
-              </div>
-            </div>
-            <Switch
-              checked={form.markFavorite}
-              onCheckedChange={(checked) => onChange({ markFavorite: checked })}
-              aria-label="Fijar perfil en favoritos"
-            />
-          </div>
-        )}
       </div>
 
       <div className="rounded-lg border border-border/60 bg-background/50 px-4 py-3">
@@ -247,7 +228,7 @@ export function SummaryStep({
 
       <div className="rounded-lg border border-brand/25 bg-brand/10 px-4 py-3 text-[11px] leading-relaxed text-foreground/90">
         Si todavía no tienes un modelo <code className="font-mono">.basalt</code>, pulsa{" "}
-        <strong>Guardar e ir a Modelos HF</strong> para descargarlo directamente desde Hugging Face
+        <strong>Guardar e ir a Modelos</strong> para descargarlo directamente desde Hugging Face
         con reanudación automática.
       </div>
     </div>

@@ -11,7 +11,6 @@ export interface WizardFormState {
   host: string;
   port: number;
   minimizeToTray: boolean;
-  markFavorite: boolean;
 }
 
 export function StatusIcon({ status }: { status: string }) {
@@ -23,9 +22,9 @@ export function StatusIcon({ status }: { status: string }) {
 export function CommandChip({ command, onCopied }: { command: string; onCopied: () => void }) {
   const { copied, copy } = useCopyFeedback();
   return (
-    <div className="flex items-center gap-2 rounded-md bg-[#08090c] px-2.5 py-1.5 ring-1 ring-border/70">
+    <div className="flex items-center gap-2 rounded-md bg-background px-2.5 py-1.5 ring-1 ring-border/70">
       <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[11px] text-zinc-100">
+      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[11px] text-foreground">
         {command}
       </code>
       <button

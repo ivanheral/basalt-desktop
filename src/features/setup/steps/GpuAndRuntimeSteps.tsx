@@ -242,9 +242,13 @@ export function RuntimeStep({
                 </Badge>
               </div>
               <p className="font-mono text-xs text-foreground/90">
-                {inspection.cuda.driverCudaVersion
-                  ? `Driver CUDA ${inspection.cuda.driverCudaVersion}`
-                  : "Driver no detectado"}
+                {inspection.cuda.driverVersion && inspection.cuda.driverCudaVersion
+                  ? `Driver ${inspection.cuda.driverVersion} (CUDA ${inspection.cuda.driverCudaVersion})`
+                  : inspection.cuda.driverCudaVersion
+                    ? `Driver CUDA ${inspection.cuda.driverCudaVersion}`
+                    : inspection.cuda.driverVersion
+                      ? `Driver ${inspection.cuda.driverVersion} (CUDA N/D)`
+                      : "Driver no detectado"}
                 {inspection.cuda.nvccVersion ? ` · nvcc ${inspection.cuda.nvccVersion}` : ""}
               </p>
               <p className="text-[11px] leading-snug text-muted-foreground">

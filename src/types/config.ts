@@ -82,6 +82,16 @@ export interface ModelFileInfo {
   sizeBytes: number;
 }
 
+/** Modelo local completo (`.basalt`) o descarga incompleta (`.part`/`.tmp`). */
+export interface LocalModelEntry {
+  name: string;
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  complete: boolean;
+  modifiedAtMs: number | null;
+}
+
 /** Perfil (preset) reutilizable de configuración. */
 export interface ProfileRecord {
   id: string;
@@ -214,17 +224,37 @@ export interface BasaltProcessInfo {
 }
 
 export interface GpuTelemetry {
+  index?: number | null;
   name: string | null;
+  bus?: string | null;
   usedMib: number | null;
   totalMib: number | null;
+  peakMib?: number | null;
   utilPct: number | null;
   tempC: number | null;
   powerW: number | null;
+  powerLimitW?: number | null;
+  pcieGen?: number | null;
+  pcieGenMax?: number | null;
+  pcieWidth?: number | null;
+  pcieRxMb?: number | null;
+  pcieTxMb?: number | null;
+  smClockMhz?: number | null;
+  memClockMhz?: number | null;
+  throttle?: string | null;
+  expertSlots?: number | null;
+  h2dGbps?: number | null;
+  vramExpertsMib?: number | null;
+  vramKvMib?: number | null;
+  vramOtherMib?: number | null;
+  source?: string | null;
 }
 
 export interface RamTelemetry {
   usedGib: number | null;
   totalGib: number | null;
+  expertsGib?: number | null;
+  pageCacheGib?: number | null;
 }
 
 export interface ConcurrencyTelemetry {
@@ -244,7 +274,15 @@ export interface LastTimings {
 export interface ServerTelemetry {
   uptimeS: number | null;
   gpu: GpuTelemetry | null;
+  gpus?: GpuTelemetry[];
   ram: RamTelemetry | null;
+  cpuPct?: number | null;
+  diskReadMb?: number | null;
+  driver?: string | null;
+  cuda?: string | null;
+  liveState?: string | null;
+  liveTokS?: number | null;
+  livePrefillTokS?: number | null;
   concurrency: ConcurrencyTelemetry | null;
   lastTimings: LastTimings | null;
 }
@@ -303,52 +341,12 @@ export interface HfBasaltFile {
   sha256?: string | null;
 }
 
-export interface HfRepoFiles {
-  repoId: string;
-  repoKind: "basalt" | "gguf" | "checkpoint" | "mixed" | "unknown" | string;
-  basaltFiles: HfBasaltFile[];
-  convertibleFiles: HfBasaltFile[];
-  ggufArchitecture?: string | null;
-  baseModel?: string | null;
-}
-
-export interface ConvertToolInfo {
-  available: boolean;
-  scriptPath: string | null;
-  pythonPath: string | null;
-  supportedGgufArches?: string[];
-  supportedCheckpointArches?: string[];
-}
-
-export interface ConvertRequest {
-  basaltExecutable: string;
-  pythonPath?: string;
-  mode: "gguf" | "checkpoint";
-  sourcePath: string;
-  outputPath: string;
-  mmprojPath?: string;
-  drafterDir?: string;
-  sectionsFrom?: string;
-  modelName?: string;
-  noVision: boolean;
-  mlpNvfp4?: boolean;
-  force: boolean;
-  dryRun: boolean;
-}
-
-export interface ConvertEvent {
-  kind: "started" | "log" | "done" | "cancelled" | "error";
-  message: string;
-  outputPath: string | null;
-  exitCode: number | null;
-}
-
 export interface HfDownloadProgress {
   downloadId: string;
   repoId: string;
   fileName: string;
   destPath: string;
-  status: "starting" | "downloading" | "completed" | "cancelled" | "error";
+  status: "starting" | "downloading" | "verifying" | "completed" | "cancelled" | "error";
   downloadedBytes: number;
   totalBytes: number | null;
   percent: number | null;
@@ -382,6 +380,8 @@ export interface LaunchAgentResult {
   commandPreview: string;
   configPath?: string | null;
   configPreview?: string | null;
+  isolatedConfig?: boolean;
+  untouchedGlobalPath?: string | null;
 }
 
 export interface GpuInfo {
@@ -469,10 +469,26 @@ export interface WorkspaceInitResult {
   createdDirs: string[];
 }
 
+export interface ChatToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export interface ChatToolCallDelta {
+  index: number;
+  id: string | null;
+  name: string | null;
+  argumentsDelta: string | null;
+}
+
 export interface ChatMessageInput {
-  role: "system" | "user" | "assistant";
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
   images?: string[];
+  toolCalls?: ChatToolCall[];
+  toolCallId?: string;
+  name?: string;
 }
 
 export interface ChatMetrics {
@@ -500,6 +516,8 @@ export interface ChatStreamRequest {
   topP?: number;
   maxTokens?: number;
   reasoningEffort?: string;
+  tools?: Array<Record<string, unknown>>;
+  toolChoice?: string | Record<string, unknown>;
 }
 
 export interface ChatStreamEvent {
@@ -507,8 +525,30 @@ export interface ChatStreamEvent {
   kind: "started" | "delta" | "done" | "cancelled" | "error";
   contentDelta: string | null;
   reasoningDelta: string | null;
+  toolCallDeltas?: ChatToolCallDelta[];
   metrics: ChatMetrics;
   error: string | null;
+}
+
+export interface ExecuteChatToolRequest {
+  toolName: string;
+  argumentsJson: string;
+  workspaceDir?: string;
+  host?: string;
+  port?: number;
+  apiKey?: string;
+}
+
+export interface ExecuteChatToolResult {
+  ok: boolean;
+  output: string;
+}
+
+export interface AgentEnvironmentInfo {
+  os: string;
+  homeDir: string | null;
+  desktopDir: string | null;
+  documentsDir: string | null;
 }
 
 export interface BasaltUpdateInfo {
@@ -559,5 +599,4 @@ export type AppSection =
   | "chat"
   | "models-hf"
   | "agents"
-  | "profiles"
   | "monitor";

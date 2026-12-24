@@ -203,7 +203,7 @@ export function DiagnosticsView() {
                     <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
                       {t.extra.diagRawOutput}
                     </summary>
-                    <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-[#08090c] p-3 font-mono text-[11px] text-muted-foreground">
+                    <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-background p-3 font-mono text-[11px] text-muted-foreground">
                       {doctorReport.rawOutput}
                     </pre>
                   </details>
@@ -247,7 +247,7 @@ export function DiagnosticsView() {
                   </div>
                   <p className="text-muted-foreground">{probeResult.message}</p>
                   {probeResult.rawOutput && (
-                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-[#08090c] p-2 font-mono text-[10px] text-muted-foreground">
+                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-background p-2 font-mono text-[10px] text-muted-foreground">
                       {probeResult.rawOutput}
                     </pre>
                   )}
@@ -271,7 +271,7 @@ export function DiagnosticsView() {
                 {t.extra.diagFlagsBtn}
               </Button>
               {supportedFlags.length > 0 && (
-                <div className="max-h-44 overflow-auto rounded-md bg-[#08090c] p-2.5 font-mono text-[11px] text-muted-foreground">
+                <div className="max-h-44 overflow-auto rounded-md bg-background p-2.5 font-mono text-[11px] text-muted-foreground">
                   {supportedFlags.map((flag) => (
                     <div key={flag}>{flag}</div>
                   ))}

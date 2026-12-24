@@ -16,6 +16,25 @@ use crate::platform::{format_host_port, normalize_connect_host, APP_USER_AGENT};
 pub const EVENT_CHAT: &str = "basalt://chat-event";
 const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 
+/// Llamada a herramienta emitida por el modelo (formato OpenAI `tool_calls`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+/// Delta incremental de `tool_calls` recibido por streaming SSE.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatToolCallDelta {
+    pub index: usize,
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub arguments_delta: Option<String>,
+}
+
 /// Mensaje de conversación enviado al endpoint OpenAI-compatible de Basalt.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +43,12 @@ pub struct ChatMessageInput {
     pub content: String,
     #[serde(default)]
     pub images: Vec<String>,
+    #[serde(default)]
+    pub tool_calls: Vec<ChatToolCall>,
+    #[serde(default)]
+    pub tool_call_id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// Petición de chat en streaming desde el frontend.
@@ -45,6 +70,10 @@ pub struct ChatStreamRequest {
     pub max_tokens: Option<u32>,
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub tools: Option<Vec<Value>>,
+    #[serde(default)]
+    pub tool_choice: Option<Value>,
 }
 
 /// Métricas de rendimiento (prefill / TTFT, decode tok/s y tokens).
@@ -73,6 +102,8 @@ pub struct ChatStreamEvent {
     pub kind: String,
     pub content_delta: Option<String>,
     pub reasoning_delta: Option<String>,
+    #[serde(default)]
+    pub tool_call_deltas: Vec<ChatToolCallDelta>,
     pub metrics: ChatMetrics,
     pub error: Option<String>,
 }
@@ -83,6 +114,7 @@ pub struct SseParsedChunk {
     pub is_done: bool,
     pub content_delta: Option<String>,
     pub reasoning_delta: Option<String>,
+    pub tool_call_deltas: Vec<ChatToolCallDelta>,
     pub finish_reason: Option<String>,
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
@@ -170,6 +202,46 @@ fn build_request_body(req: &ChatStreamRequest) -> Value {
         .messages
         .iter()
         .map(|m| {
+            if m.role == "tool" {
+                let mut obj = serde_json::Map::new();
+                obj.insert("role".into(), json!("tool"));
+                if let Some(id) = m.tool_call_id.as_deref() {
+                    obj.insert("tool_call_id".into(), json!(id));
+                }
+                if let Some(name) = m.name.as_deref() {
+                    obj.insert("name".into(), json!(name));
+                }
+                obj.insert("content".into(), json!(m.content));
+                return Value::Object(obj);
+            }
+            if m.role == "assistant" && !m.tool_calls.is_empty() {
+                let tcs: Vec<Value> = m
+                    .tool_calls
+                    .iter()
+                    .map(|tc| {
+                        json!({
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.name,
+                                "arguments": tc.arguments,
+                            }
+                        })
+                    })
+                    .collect();
+                let mut obj = serde_json::Map::new();
+                obj.insert("role".into(), json!("assistant"));
+                obj.insert(
+                    "content".into(),
+                    if m.content.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(m.content)
+                    },
+                );
+                obj.insert("tool_calls".into(), Value::Array(tcs));
+                return Value::Object(obj);
+            }
             let valid_images: Vec<&String> = m
                 .images
                 .iter()
@@ -216,6 +288,12 @@ fn build_request_body(req: &ChatStreamRequest) -> Value {
     {
         body.insert("reasoning_effort".into(), json!(effort));
     }
+    if let Some(tools) = req.tools.as_ref().filter(|t| !t.is_empty()) {
+        body.insert("tools".into(), Value::Array(tools.clone()));
+        if let Some(choice) = req.tool_choice.as_ref() {
+            body.insert("tool_choice".into(), choice.clone());
+        }
+    }
 
     Value::Object(body)
 }
@@ -232,7 +310,16 @@ async fn run_chat_stream(
     let started_at = Instant::now();
     let mut metrics = ChatMetrics::default();
 
-    emit_event(app, request_id, "started", None, None, &metrics, None);
+    emit_event(
+        app,
+        request_id,
+        "started",
+        None,
+        None,
+        Vec::new(),
+        &metrics,
+        None,
+    );
 
     let mut http_req = client
         .post(&url)
@@ -260,6 +347,7 @@ async fn run_chat_stream(
                 "error",
                 None,
                 None,
+                Vec::new(),
                 &metrics,
                 Some(msg.clone()),
             );
@@ -284,6 +372,7 @@ async fn run_chat_stream(
             "error",
             None,
             None,
+            Vec::new(),
             &metrics,
             Some(msg.clone()),
         );
@@ -299,7 +388,16 @@ async fn run_chat_stream(
     while let Some(chunk_res) = stream.next().await {
         if cancel_flag.load(Ordering::SeqCst) {
             finalize_metrics(&mut metrics, started_at, first_token_at);
-            emit_event(app, request_id, "cancelled", None, None, &metrics, None);
+            emit_event(
+                app,
+                request_id,
+                "cancelled",
+                None,
+                None,
+                Vec::new(),
+                &metrics,
+                None,
+            );
             return Ok(metrics);
         }
 
@@ -314,6 +412,7 @@ async fn run_chat_stream(
                     "error",
                     None,
                     None,
+                    Vec::new(),
                     &metrics,
                     Some(msg.clone()),
                 );
@@ -331,6 +430,7 @@ async fn run_chat_stream(
                 "error",
                 None,
                 None,
+                Vec::new(),
                 &metrics,
                 Some(msg.clone()),
             );
@@ -353,7 +453,8 @@ async fn run_chat_stream(
                     || parsed
                         .reasoning_delta
                         .as_deref()
-                        .is_some_and(|s| !s.is_empty());
+                        .is_some_and(|s| !s.is_empty())
+                    || !parsed.tool_call_deltas.is_empty();
 
                 if has_text {
                     if first_token_at.is_none() {
@@ -378,6 +479,7 @@ async fn run_chat_stream(
                         "delta",
                         parsed.content_delta,
                         parsed.reasoning_delta,
+                        parsed.tool_call_deltas,
                         &metrics,
                         None,
                     );
@@ -405,6 +507,7 @@ async fn run_chat_stream(
                         .reasoning_delta
                         .as_deref()
                         .is_some_and(|s| !s.is_empty())
+                    || !parsed.tool_call_deltas.is_empty()
                 {
                     if first_token_at.is_none() {
                         first_token_at = Some(Instant::now());
@@ -416,6 +519,7 @@ async fn run_chat_stream(
                         "delta",
                         parsed.content_delta,
                         parsed.reasoning_delta,
+                        parsed.tool_call_deltas,
                         &metrics,
                         None,
                     );
@@ -425,16 +529,27 @@ async fn run_chat_stream(
     }
 
     finalize_metrics(&mut metrics, started_at, first_token_at);
-    emit_event(app, request_id, "done", None, None, &metrics, None);
+    emit_event(
+        app,
+        request_id,
+        "done",
+        None,
+        None,
+        Vec::new(),
+        &metrics,
+        None,
+    );
     Ok(metrics)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_event(
     app: &AppHandle,
     request_id: &str,
     kind: &str,
     content_delta: Option<String>,
     reasoning_delta: Option<String>,
+    tool_call_deltas: Vec<ChatToolCallDelta>,
     metrics: &ChatMetrics,
     error: Option<String>,
 ) {
@@ -443,6 +558,7 @@ fn emit_event(
         kind: kind.to_string(),
         content_delta,
         reasoning_delta,
+        tool_call_deltas,
         metrics: metrics.clone(),
         error,
     };
@@ -573,6 +689,39 @@ pub fn parse_sse_line(line: &str) -> Option<SseParsedChunk> {
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
+            if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
+                for (pos, tc) in tcs.iter().enumerate() {
+                    let index = tc
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize)
+                        .unwrap_or(pos);
+                    let id = tc
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned);
+                    let func = tc.get("function");
+                    let name = func
+                        .and_then(|f| f.get("name"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned);
+                    let arguments_delta = func
+                        .and_then(|f| f.get("arguments"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned);
+                    if id.is_some() || name.is_some() || arguments_delta.is_some() {
+                        chunk.tool_call_deltas.push(ChatToolCallDelta {
+                            index,
+                            id,
+                            name,
+                            arguments_delta,
+                        });
+                    }
+                }
+            }
         }
         chunk.finish_reason = choice
             .get("finish_reason")

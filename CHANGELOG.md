@@ -4,6 +4,38 @@ Todos los cambios notables de **Basalt Desktop** se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.6.0] - 2026-12-24
+
+### Añadido
+
+- **Chat agéntico y renderizado SVG:** nuevo modo **Agente** con *tool calling* local (`get_system_status`, `list_files`, `read_file`, `search_text`, `write_file`, `run_command`), confirmación explícita del usuario antes de escribir archivos o ejecutar comandos, visualización directa de rutas/resultados y renderizado inline de bloques ` ```svg ` descargables.
+- **Drag & drop nativo de imágenes en Chat:** desactivado `dragDropEnabled` en Tauri v2 (`tauri.conf.json`) para habilitar HTML5 drag & drop desde explorador/navegador en Windows, macOS y Linux, con respaldo por extensión de imagen y protección global para evitar navegación accidental a `file:///`.
+- **Tooltips en el Configurador:** nuevo componente accesible `InfoTooltip` sin dependencias y diccionario `paramTooltips.ts` documentando los **93 parámetros** de las 5 pestañas (`Modelos`, `Hardware`, `Servidor`, `Muestreo` y `Avanzado`).
+- **Guardar y Guardar como… en Configurador:** creación inline de perfiles nuevos desde el propio configurador (aparecen al instante en el menú lateral).
+- **Gestión de modelos locales y progreso SHA-256 en vivo:** listado y borrado confirmado de modelos `.basalt` completos e incompletos (`.part`/`.tmp`), hash SHA-256 optimizado en dev (`opt-level = 3`, búfer de 4 MiB) con progreso en tiempo real (`%`, MB/s) y protección frente a falsos `HTTP 416` (`Content-Range` / `X-Linked-Size` / `GET Range: bytes=0-0`).
+- **Diagnósticos accionables al arrancar:** detección de modelos sin proyector de visión (`--vision`), arquitecturas no soportadas por el binario, incompatibilidades de `uv.lock` (con nuevo comando seguro `sync_python_env` para ejecutar `uv sync` y reintentar), rutas `.basalt` ausentes y puerto ocupado.
+- **Emparejamiento inteligente de `.venv` por `uv.lock`:** `resolve_python_for_executable` normaliza CRLF/LF y selecciona automáticamente el entorno Python compatible entre el árbol propio, hermanos y rutas conocidas; `updater.rs` ejecuta `uv sync` si cambia `uv.lock` y protege checkouts `.git`.
+- **Compatibilidad reforzada en macOS y Linux:** rutas adicionales de binarios de agentes (`bun`, `opencode`, `nvm`, Homebrew), scripts Unix `0o700` sin secretos en disco en Linux, soporte XDG `user-dirs.dirs`, `ps` con espacios y `SIGTERM` a grupo `-pgid`, `vm_stat` en macOS, `Info.plist` (`NSAppleEventsUsageDescription`), `unzip` de respaldo y atajos `⌘K` / `⌘,`.
+
+### Cambiado
+
+- **Nuevo diseño minimalista con la paleta oficial de Basalt:** icono oficial hexagonal (`basalt-mark.svg`) y paleta exclusiva de piedra volcánica y núcleo brasa (`#0E1114`, `#222A31`, `#2C353E`, `#3A4550`, `#6B7782`, `#7C8893`, `#8E9AA5`, `#FFC566`, `#F2662B`, `#C9461C`) en `index.css`, componentes base, `ThroughputChart`, `AppShell`, `ChatView`, `MonitorView` y todas las vistas secundarias.
+- **Interfaz mucho más ligera y sencilla:**
+  - **Configurador** solo en modo formulario (eliminados los modos Dividir / JSON y `JsonHighlightEditor.tsx`).
+  - **Perfiles** integrados directamente en la barra lateral (eliminadas la sección dedicada `ProfilesView` y la función de **★ Favoritos**).
+  - **Chat** simplificado a solo **Agente** y **Parámetros** en la barra superior; persistencia `localStorage` con truncado de salidas largas y recuperación automática ante errores de cuota.
+  - **Modelos** (antes *Modelos HF*) centrado exclusivamente en descarga y gestión local.
+  - **Monitor y Entorno**: gráfico `tok/s` únicamente de **área**, solo en memoria (se reinicia al cerrar la app y permanece visible vacío al limpiarlo), **Telemetría en vivo** compacta y **Consola de logs en vivo** minimalista solo con el log.
+  - Limpieza en 1 clic sin confirmación en todas las acciones de limpiar/quitar en memoria.
+- **Eliminado `zod`:** sustituido por validación TypeScript pura sin dependencias en `basaltConfig.ts`, reduciendo el bundle principal de `~502 kB` a `~464 kB` (eliminando el aviso de chunks `> 500 kB`).
+
+### Eliminado
+
+- Convertidor `tools/convert/convert.py` (`converter.rs` y `ConvertPanel.tsx`).
+- Sección dedicada de Perfiles (`ProfilesView.tsx`) y barra de Favoritos.
+- Editor JSON / modo dividido (`JsonHighlightEditor.tsx`).
+- Sección «Modelos y procesos activos» y barra de filtros/herramientas en la consola de logs.
+
 ## [0.5.2] - 2026-12-23
 
 ### Cambiado

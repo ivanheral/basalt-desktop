@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Download,
   ExternalLink,
+  FolderOpen,
+  HardDrive,
   KeyRound,
   PackageCheck,
+  RefreshCw,
   Search,
   Square,
+  Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,17 +21,26 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PathField } from "@/components/ui/path-field";
 import { useI18n } from "@/i18n/useI18n";
 import { getUnsupportedConfigFlags, removeFlagFromConfig } from "@/lib/modelSwitch";
 import { modelAliasFromPath } from "@/lib/status";
-import { api, openExternalUrl, pickDirectory } from "@/lib/tauri";
+import {
+  api,
+  isTauriRuntime,
+  openExternalUrl,
+  pickDirectory,
+  revealPathInFolder,
+} from "@/lib/tauri";
 import { formatBytes } from "@/schemas/basaltConfig";
+import { isWindowsPlatform } from "@/lib/utils";
 import { useBasaltStore } from "@/stores/useBasaltStore";
-import type { HfBasaltFile, HfRepoSummary } from "@/types/config";
-import { ConvertPanel } from "./ConvertPanel";
+import type { HfBasaltFile, HfRepoSummary, LocalModelEntry } from "@/types/config";
+
+type LocalFilter = "all" | "complete" | "partial";
 
 function formatSpeed(bytesPerSec: number): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return "0 MB/s";
@@ -39,10 +52,21 @@ function looksLikeRepoSlugOrUrl(raw: string): boolean {
   return /^https?:\/\/huggingface\.co\//i.test(s) || /^[\w.-]+\/[\w.-]+$/.test(s);
 }
 
+function joinPath(dir: string, fileName: string): string {
+  const base = dir.replace(/[\\/]+$/, "");
+  const sep = base.includes("\\") ? "\\" : "/";
+  return `${base}${sep}${fileName}`;
+}
+
+function pathKey(path: string): string {
+  return isWindowsPlatform() ? path.toLowerCase() : path;
+}
+
 export function HuggingFaceView() {
   const { locale, t } = useI18n();
   const settings = useBasaltStore((s) => s.settings);
   const hfDownloads = useBasaltStore((s) => s.hfDownloads);
+  const upsertHfDownload = useBasaltStore((s) => s.upsertHfDownload);
   const refreshModels = useBasaltStore((s) => s.refreshModels);
   const config = useBasaltStore((s) => s.config);
   const supportedFlags = useBasaltStore((s) => s.supportedFlags);
@@ -51,26 +75,75 @@ export function HuggingFaceView() {
   const notify = useBasaltStore((s) => s.notify);
 
   const [query, setQuery] = useState("");
-  const [basaltOnly, setBasaltOnly] = useState(false);
+  const [basaltOnly, setBasaltOnly] = useState(true);
   const [searchResults, setSearchResults] = useState<HfRepoSummary[]>([]);
   const [searching, setSearching] = useState(false);
 
   const [selectedRepo, setSelectedRepo] = useState("");
-  const [repoKind, setRepoKind] = useState<string>("unknown");
-  const [ggufArch, setGgufArch] = useState<string | null>(null);
-  const [baseModel, setBaseModel] = useState<string | null>(null);
   const [hfToken, setHfToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [destDir, setDestDir] = useState(settings.modelsDir);
   const [files, setFiles] = useState<HfBasaltFile[]>([]);
-  const [convertibleFiles, setConvertibleFiles] = useState<HfBasaltFile[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
+
+  const [localEntries, setLocalEntries] = useState<LocalModelEntry[]>([]);
+  const [loadingLocal, setLoadingLocal] = useState(false);
+  const [localFilter, setLocalFilter] = useState<LocalFilter>("all");
+  const [deletingPath, setDeletingPath] = useState<string | null>(null);
 
   useEffect(() => {
     if (!destDir && settings.modelsDir) {
       setDestDir(settings.modelsDir);
     }
   }, [settings.modelsDir, destDir]);
+
+  const targetDirs = useMemo(
+    () =>
+      Array.from(
+        new Set([destDir, settings.modelsDir].map((d) => d.trim()).filter(Boolean)),
+      ),
+    [destDir, settings.modelsDir],
+  );
+
+  const refreshLocalEntries = useCallback(async () => {
+    if (!isTauriRuntime() || targetDirs.length === 0) {
+      setLocalEntries([]);
+      return;
+    }
+    setLoadingLocal(true);
+    try {
+      setLocalEntries(await api.listLocalModelEntries(targetDirs));
+    } catch (err) {
+      notify("warn", String(err));
+    } finally {
+      setLoadingLocal(false);
+    }
+  }, [targetDirs, notify]);
+
+  useEffect(() => {
+    void refreshLocalEntries();
+  }, [refreshLocalEntries]);
+
+  const completedDownloadIds = useMemo(
+    () =>
+      Object.values(hfDownloads)
+        .filter((d) => d.status === "completed")
+        .map((d) => d.downloadId)
+        .sort()
+        .join("|"),
+    [hfDownloads],
+  );
+
+  useEffect(() => {
+    if (!completedDownloadIds) return;
+    void refreshLocalEntries();
+    void refreshModels(destDir || undefined);
+  }, [completedDownloadIds, refreshLocalEntries, refreshModels, destDir]);
+
+  const localCompletePaths = useMemo(
+    () => new Set(localEntries.filter((e) => e.complete).map((e) => pathKey(e.path))),
+    [localEntries],
+  );
 
   const handleBrowseDest = async () => {
     const picked = await pickDirectory(t.hf.destLabel);
@@ -83,25 +156,17 @@ export function HuggingFaceView() {
     setSelectedRepo(target);
     setLoadingFiles(true);
     try {
-      const info = await api.listHfRepoFiles(
+      const list = await api.listHfBasaltFiles(
         target,
         destDir || settings.modelsDir || undefined,
         hfToken || undefined,
       );
-      setFiles(info.basaltFiles);
-      setConvertibleFiles(info.convertibleFiles);
-      setRepoKind(info.repoKind);
-      setGgufArch(info.ggufArchitecture ?? null);
-      setBaseModel(info.baseModel ?? null);
-      if (info.basaltFiles.length === 0 && info.convertibleFiles.length === 0) {
-        notify("warn", `No .basalt / .gguf / .safetensors files in '${target}'.`);
+      setFiles(list);
+      if (list.length === 0) {
+        notify("warn", `${t.extra.modelsNoBasaltInRepo}: ${target}`);
       }
     } catch (err) {
       setFiles([]);
-      setConvertibleFiles([]);
-      setRepoKind("unknown");
-      setGgufArch(null);
-      setBaseModel(null);
       notify("error", String(err));
     } finally {
       setLoadingFiles(false);
@@ -143,16 +208,44 @@ export function HuggingFaceView() {
         token: hfToken || undefined,
         expectedSha256: file.sha256 ?? undefined,
       });
+      // Sincroniza el estado terminal en el store aunque el último evento IPC llegue con retraso.
+      upsertHfDownload(res);
       if (res.status === "completed") {
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.repoId === file.repoId && f.path === file.path
+              ? { ...f, alreadyInstalled: true, partialBytes: 0 }
+              : f,
+          ),
+        );
+        if (localFilter === "partial") {
+          setLocalFilter("all");
+        }
         notify("success", `${t.extra.hfCompleted}: ${res.fileName}`);
-        await refreshModels();
-        await handleInspectRepo(file.repoId);
       } else if (res.status === "cancelled") {
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.repoId === file.repoId && f.path === file.path
+              ? { ...f, partialBytes: res.downloadedBytes }
+              : f,
+          ),
+        );
         notify("info", `${t.extra.hfPaused}: ${res.fileName}`);
-        await handleInspectRepo(file.repoId);
+      }
+      await Promise.all([refreshModels(targetDir), refreshLocalEntries()]);
+      try {
+        const refreshed = await api.listHfBasaltFiles(
+          file.repoId,
+          targetDir,
+          hfToken || undefined,
+        );
+        setFiles(refreshed);
+      } catch {
+        // Conserva la lista ya actualizada en memoria si falla el refresco remoto.
       }
     } catch (err) {
       notify("error", String(err));
+      await refreshLocalEntries();
     }
   };
 
@@ -161,6 +254,22 @@ export function HuggingFaceView() {
       await api.cancelHfDownload(downloadId);
     } catch (err) {
       notify("error", String(err));
+    }
+  };
+
+  const handleDeleteLocal = async (filePath: string, label: string) => {
+    setDeletingPath(filePath);
+    try {
+      await api.deleteLocalModel(filePath, targetDirs);
+      notify("success", `${t.extra.modelsDeleted}: ${label}`);
+      await Promise.all([refreshModels(), refreshLocalEntries()]);
+      if (selectedRepo) {
+        await handleInspectRepo(selectedRepo);
+      }
+    } catch (err) {
+      notify("error", String(err));
+    } finally {
+      setDeletingPath(null);
     }
   };
 
@@ -184,8 +293,147 @@ export function HuggingFaceView() {
   const activeDownloads = Object.values(hfDownloads);
   const queryIsRepo = looksLikeRepoSlugOrUrl(query);
 
+  const completeCount = useMemo(
+    () => localEntries.filter((e) => e.complete).length,
+    [localEntries],
+  );
+  const partialCount = localEntries.length - completeCount;
+  const totalBytes = useMemo(
+    () => localEntries.reduce((acc, e) => acc + e.sizeBytes, 0),
+    [localEntries],
+  );
+  const filteredLocal = useMemo(() => {
+    if (localFilter === "complete") return localEntries.filter((e) => e.complete);
+    if (localFilter === "partial") return localEntries.filter((e) => !e.complete);
+    return localEntries;
+  }, [localEntries, localFilter]);
+
   return (
     <div className="space-y-5">
+      {/* Modelos locales (completos e incompletos) */}
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0 pb-3">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <HardDrive className="h-3.5 w-3.5 text-muted-foreground" />
+              {t.extra.modelsLocalTitle}
+            </CardTitle>
+            <CardDescription className="mt-1">
+              {t.extra.modelsLocalDesc}
+              {localEntries.length > 0 && (
+                <span className="ml-2 font-mono text-[11px] text-foreground/80 tabular-nums">
+                  {completeCount} {t.extra.modelsFilterComplete.toLowerCase()} · {partialCount}{" "}
+                  {t.extra.modelsFilterPartial.toLowerCase()} · {formatBytes(totalBytes)}
+                </span>
+              )}
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-background/60 p-0.5">
+              {(
+                [
+                  { id: "all", label: `${t.extra.modelsFilterAll} (${localEntries.length})` },
+                  { id: "complete", label: `${t.extra.modelsFilterComplete} (${completeCount})` },
+                  { id: "partial", label: `${t.extra.modelsFilterPartial} (${partialCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={localFilter === tab.id}
+                  onClick={() => setLocalFilter(tab.id)}
+                  className={`h-7 cursor-pointer rounded-md px-2 text-[11px] font-medium transition-colors ${
+                    localFilter === tab.id
+                      ? "bg-secondary text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={loadingLocal}
+              onClick={() => void refreshLocalEntries()}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingLocal ? "animate-spin" : ""}`} />
+              {t.extra.activeModelsRefresh}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {filteredLocal.length === 0 ? (
+            <p className="py-5 text-center text-xs text-muted-foreground">
+              {t.extra.modelsLocalEmpty}
+            </p>
+          ) : (
+            <div className="divide-y divide-border/40">
+              {filteredLocal.map((entry) => (
+                <div
+                  key={entry.path}
+                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate font-mono text-xs font-medium text-foreground">
+                        {entry.fileName}
+                      </span>
+                      <Badge variant={entry.complete ? "success" : "warning"}>
+                        {entry.complete ? t.extra.modelsStatusComplete : t.extra.modelsStatusPartial}
+                      </Badge>
+                    </div>
+                    <p
+                      className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground tabular-nums"
+                      title={entry.path}
+                    >
+                      {formatBytes(entry.sizeBytes)} · {entry.path}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {entry.complete && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleUseModel(entry.path)}
+                      >
+                        <PackageCheck className="h-3.5 w-3.5" />
+                        {t.hf.use}
+                      </Button>
+                    )}
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={t.extra.agentsOpenFolder}
+                      title={t.extra.agentsOpenFolder}
+                      onClick={() => {
+                        void revealPathInFolder(entry.path).catch((err) =>
+                          notify("error", String(err)),
+                        );
+                      }}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                    </Button>
+                    <ConfirmButton
+                      size="sm"
+                      variant="ghost"
+                      disabled={deletingPath === entry.path}
+                      confirmLabel={t.extra.modelsDeleteConfirm}
+                      cancelLabel={t.extra.profileCancel}
+                      onConfirm={() => void handleDeleteLocal(entry.path, entry.fileName)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                      {t.extra.modelsDeleteBtn}
+                    </ConfirmButton>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {activeDownloads.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
@@ -194,7 +442,11 @@ export function HuggingFaceView() {
           <CardContent className="divide-y divide-border/50">
             {activeDownloads.map((dl) => {
               const pct = dl.percent ?? 0;
-              const isActive = dl.status === "starting" || dl.status === "downloading";
+              const isVerifying = dl.status === "verifying";
+              const isActive =
+                dl.status === "starting" || dl.status === "downloading" || isVerifying;
+              const targetFile =
+                dl.status === "completed" ? dl.destPath : `${dl.destPath}.part`;
               return (
                 <div key={dl.downloadId} className="space-y-2 py-3 text-xs first:pt-1 last:pb-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -217,15 +469,17 @@ export function HuggingFaceView() {
                       >
                         {dl.status === "downloading"
                           ? `${pct.toFixed(1)}% · ${formatSpeed(dl.speedBytesPerSec)}`
-                          : dl.status === "starting"
-                            ? t.extra.hfConnecting
-                            : dl.status === "completed"
-                              ? t.extra.hfCompleted
-                              : dl.status === "cancelled"
-                                ? t.extra.hfPaused
-                                : t.status.error}
+                          : dl.status === "verifying"
+                            ? `SHA-256 · ${pct.toFixed(1)}%${dl.speedBytesPerSec > 0 ? ` · ${formatSpeed(dl.speedBytesPerSec)}` : ""}`
+                            : dl.status === "starting"
+                              ? t.extra.hfConnecting
+                              : dl.status === "completed"
+                                ? t.extra.hfCompleted
+                                : dl.status === "cancelled"
+                                  ? t.extra.hfPaused
+                                  : t.status.error}
                       </Badge>
-                      {isActive && (
+                      {isActive && !isVerifying && (
                         <Button
                           size="sm"
                           variant="ghost"
@@ -240,6 +494,17 @@ export function HuggingFaceView() {
                           {t.extra.hfUseConfigurator}
                         </Button>
                       )}
+                      {!isActive && (
+                        <ConfirmButton
+                          size="sm"
+                          variant="ghost"
+                          confirmLabel={t.extra.modelsDeleteConfirm}
+                          cancelLabel={t.extra.profileCancel}
+                          onConfirm={() => void handleDeleteLocal(targetFile, dl.fileName)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                        </ConfirmButton>
+                      )}
                     </div>
                   </div>
                   <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
@@ -249,7 +514,9 @@ export function HuggingFaceView() {
                           ? "bg-success"
                           : dl.status === "error"
                             ? "bg-destructive"
-                            : "bg-brand"
+                            : isVerifying
+                              ? "animate-pulse bg-brand"
+                              : "bg-brand"
                       }`}
                       style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
                     />
@@ -291,7 +558,7 @@ export function HuggingFaceView() {
               onClick={() => setBasaltOnly((v) => !v)}
               className={`h-8 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors ${
                 basaltOnly
-                  ? "bg-brand/20 text-[#f29a66] ring-1 ring-brand/45"
+                  ? "bg-brand/20 text-brand-light ring-1 ring-brand/45"
                   : "bg-secondary/50 text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -349,7 +616,7 @@ export function HuggingFaceView() {
         </CardContent>
       </Card>
 
-      {searchResults.length === 0 && files.length === 0 && convertibleFiles.length === 0 ? (
+      {searchResults.length === 0 && files.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-xs text-muted-foreground">
             {t.extra.hfEmptyHint}
@@ -423,7 +690,20 @@ export function HuggingFaceView() {
                     const id = `${file.repoId}::${file.path}`;
                     const dl = hfDownloads[id];
                     const isDownloading =
-                      dl?.status === "starting" || dl?.status === "downloading";
+                      dl?.status === "starting" ||
+                      dl?.status === "downloading" ||
+                      dl?.status === "verifying";
+                    const baseDir = (destDir || settings.modelsDir).trim();
+                    const fullPath = baseDir ? joinPath(baseDir, file.fileName) : "";
+                    const isInstalled =
+                      file.alreadyInstalled ||
+                      dl?.status === "completed" ||
+                      (Boolean(fullPath) && localCompletePaths.has(pathKey(fullPath)));
+                    const effectivePartialBytes = isInstalled
+                      ? 0
+                      : dl && dl.status !== "completed"
+                        ? Math.max(file.partialBytes, dl.downloadedBytes)
+                        : file.partialBytes;
 
                     return (
                       <div
@@ -435,15 +715,15 @@ export function HuggingFaceView() {
                             <span className="truncate font-mono text-xs font-medium">
                               {file.fileName}
                             </span>
-                            {file.alreadyInstalled && (
+                            {isInstalled && (
                               <Badge variant="success" className="gap-1">
                                 <CheckCircle2 className="h-3 w-3" />
                                 {t.hf.installed}
                               </Badge>
                             )}
-                            {!file.alreadyInstalled && file.partialBytes > 0 && (
+                            {!isInstalled && effectivePartialBytes > 0 && (
                               <Badge variant="warning" className="tabular-nums">
-                                {t.extra.hfPartial} · {formatBytes(file.partialBytes)}
+                                {t.extra.hfPartial} · {formatBytes(effectivePartialBytes)}
                               </Badge>
                             )}
                           </div>
@@ -454,33 +734,61 @@ export function HuggingFaceView() {
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
-                          {file.alreadyInstalled ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => {
-                                const base = (destDir || settings.modelsDir).replace(/[\\/]+$/, "");
-                                const sep = base.includes("\\") ? "\\" : "/";
-                                handleUseModel(`${base}${sep}${file.fileName}`);
-                              }}
-                            >
-                              <PackageCheck className="h-3.5 w-3.5" />
-                              {t.hf.use}
-                            </Button>
+                          {isInstalled ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => handleUseModel(fullPath)}
+                              >
+                                <PackageCheck className="h-3.5 w-3.5" />
+                                {t.hf.use}
+                              </Button>
+                              {fullPath && (
+                                <ConfirmButton
+                                  size="sm"
+                                  variant="ghost"
+                                  confirmLabel={t.extra.modelsDeleteConfirm}
+                                  cancelLabel={t.extra.profileCancel}
+                                  onConfirm={() => void handleDeleteLocal(fullPath, file.fileName)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                                </ConfirmButton>
+                              )}
+                            </>
                           ) : isDownloading ? (
                             <Button
                               size="sm"
                               variant="ghost"
+                              disabled={dl?.status === "verifying"}
                               onClick={() => void handleCancel(id)}
                             >
                               <Square className="h-3 w-3 fill-current" />
-                              {t.extra.hfPause}
+                              {dl?.status === "verifying" ? "SHA-256…" : t.extra.hfPause}
                             </Button>
                           ) : (
-                            <Button size="sm" onClick={() => void handleDownload(file)}>
-                              <Download className="h-3.5 w-3.5" />
-                              {file.partialBytes > 0 ? t.hf.resume : t.hf.download}
-                            </Button>
+                            <>
+                              <Button size="sm" onClick={() => void handleDownload(file)}>
+                                <Download className="h-3.5 w-3.5" />
+                                {effectivePartialBytes > 0 ? t.hf.resume : t.hf.download}
+                              </Button>
+                              {effectivePartialBytes > 0 && fullPath && (
+                                <ConfirmButton
+                                  size="sm"
+                                  variant="ghost"
+                                  confirmLabel={t.extra.modelsDeleteConfirm}
+                                  cancelLabel={t.extra.profileCancel}
+                                  onConfirm={() =>
+                                    void handleDeleteLocal(
+                                      `${fullPath}.part`,
+                                      `${file.fileName}.part`,
+                                    )
+                                  }
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                                </ConfirmButton>
+                              )}
+                            </>
                           )}
                         </div>
                       </div>
@@ -492,21 +800,6 @@ export function HuggingFaceView() {
           )}
         </div>
       )}
-
-      <ConvertPanel
-        repoId={selectedRepo}
-        repoKind={repoKind}
-        ggufArchitecture={ggufArch}
-        baseModel={baseModel}
-        convertibleFiles={convertibleFiles}
-        destDir={destDir}
-        hfToken={hfToken}
-        onInspectRepo={(nextRepo) => {
-          setQuery(nextRepo);
-          void handleInspectRepo(nextRepo);
-        }}
-        onUseModel={handleUseModel}
-      />
     </div>
   );
 }

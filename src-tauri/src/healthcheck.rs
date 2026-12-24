@@ -231,7 +231,7 @@ pub async fn fetch_v1_status(
 ) -> Result<(Vec<LoadedModelInfo>, Option<ServerTelemetry>), String> {
     let connect_host = normalize_connect_host(host);
     let url = format!("http://{}/v1/status", format_host_port(&connect_host, port));
-    let client = build_http_client(Some(timeout.unwrap_or(Duration::from_millis(2000))));
+    let client = build_http_client(Some(timeout.unwrap_or(Duration::from_millis(1200))));
     let mut req = client.get(&url);
     if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
         req = req.bearer_auth(key);
@@ -251,24 +251,342 @@ pub async fn fetch_v1_status(
     Ok((parse_v1_status_models(&body), parse_v1_telemetry(&body)))
 }
 
+/// Consulta `GET /metrics` de Basalt (hardware completo multi-GPU, PCIe, relojes, CPU, RAM y live tok/s).
+pub async fn fetch_metrics_telemetry(
+    host: &str,
+    port: u16,
+    api_key: Option<&str>,
+    timeout: Option<Duration>,
+) -> Result<Option<ServerTelemetry>, String> {
+    let connect_host = normalize_connect_host(host);
+    let url = format!("http://{}/metrics", format_host_port(&connect_host, port));
+    let client = build_http_client(Some(timeout.unwrap_or(Duration::from_millis(1200))));
+    let mut req = client.get(&url);
+    if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("no se pudo consultar /metrics: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "GET /metrics devolvió HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("respuesta inválida de /metrics: {e}"))?;
+    Ok(parse_metrics_telemetry(&body))
+}
+
+fn bytes_to_mib(v: Option<&Value>) -> Option<u64> {
+    v.and_then(Value::as_f64)
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .map(|n| (n / (1024.0 * 1024.0)).round() as u64)
+}
+
+fn bytes_to_gib(v: Option<&Value>) -> Option<f64> {
+    v.and_then(Value::as_f64)
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .map(|n| (n / (1024.0 * 1024.0 * 1024.0) * 10.0).round() / 10.0)
+}
+
+/// Parsea `GET /metrics` de Basalt devolviendo métricas completas de GPU/CPU/RAM/disco y tok/s en vivo.
+pub fn parse_metrics_telemetry(val: &Value) -> Option<ServerTelemetry> {
+    let hw = val.get("hardware");
+    let hw_static = val.get("hardware_static");
+    let live = val.get("live");
+
+    let mut static_names: std::collections::HashMap<u32, (Option<String>, Option<String>)> =
+        std::collections::HashMap::new();
+    if let Some(arr) = hw_static
+        .and_then(|s| s.get("gpus"))
+        .and_then(Value::as_array)
+    {
+        for item in arr {
+            if let Some(idx) = item.get("index").and_then(Value::as_u64).map(|n| n as u32) {
+                let name = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+                let bus = item
+                    .get("bus")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+                static_names.insert(idx, (name, bus));
+            }
+        }
+    }
+
+    let mut gpus = Vec::new();
+    if let Some(arr) = hw.and_then(|h| h.get("gpus")).and_then(Value::as_array) {
+        for g in arr {
+            let index = g.get("index").and_then(Value::as_u64).map(|n| n as u32);
+            let (static_name, static_bus) = index
+                .and_then(|i| static_names.get(&i).cloned())
+                .unwrap_or((None, None));
+            let vram_parts = g.get("vram_parts");
+            let throttle = g
+                .get("throttle")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            gpus.push(GpuTelemetry {
+                index,
+                name: static_name
+                    .or_else(|| g.get("name").and_then(Value::as_str).map(ToOwned::to_owned)),
+                bus: static_bus,
+                used_mib: bytes_to_mib(g.get("mem_used")),
+                total_mib: bytes_to_mib(g.get("mem_total")),
+                peak_mib: bytes_to_mib(g.get("mem_used_peak")),
+                util_pct: g.get("util").and_then(Value::as_f64),
+                temp_c: g.get("temp").and_then(Value::as_f64),
+                power_w: g.get("power").and_then(Value::as_f64),
+                power_limit_w: g.get("power_limit").and_then(Value::as_f64),
+                pcie_gen: g.get("pcie_gen").and_then(Value::as_u64).map(|n| n as u32),
+                pcie_gen_max: g
+                    .get("pcie_gen_max")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as u32),
+                pcie_width: g
+                    .get("pcie_width")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as u32),
+                pcie_rx_mb: g.get("pcie_rx_mb").and_then(Value::as_f64),
+                pcie_tx_mb: g.get("pcie_tx_mb").and_then(Value::as_f64),
+                sm_clock_mhz: g.get("sm_clock").and_then(Value::as_u64).map(|n| n as u32),
+                mem_clock_mhz: g.get("mem_clock").and_then(Value::as_u64).map(|n| n as u32),
+                throttle,
+                expert_slots: g.get("expert_slots").and_then(Value::as_u64),
+                h2d_gbps: g.get("h2d_gbps").and_then(Value::as_f64),
+                vram_experts_mib: bytes_to_mib(vram_parts.and_then(|p| p.get("experts"))),
+                vram_kv_mib: bytes_to_mib(vram_parts.and_then(|p| p.get("kv"))),
+                vram_other_mib: bytes_to_mib(vram_parts.and_then(|p| p.get("other"))),
+                source: Some("metrics".to_string()),
+            });
+        }
+    }
+
+    let ram = hw.and_then(|h| {
+        let used_gib = bytes_to_gib(h.get("ram_used"));
+        let total_gib = bytes_to_gib(h.get("ram_total"));
+        let parts = h.get("ram_parts");
+        let experts_gib = bytes_to_gib(parts.and_then(|p| p.get("experts")));
+        let page_cache_gib = bytes_to_gib(parts.and_then(|p| p.get("page_cache")));
+        (used_gib.is_some() || total_gib.is_some()).then_some(RamTelemetry {
+            used_gib,
+            total_gib,
+            experts_gib,
+            page_cache_gib,
+        })
+    });
+
+    let cpu_pct = hw.and_then(|h| h.get("cpu")).and_then(Value::as_f64);
+    let disk_read_mb = hw
+        .and_then(|h| h.get("disk_read_mb"))
+        .and_then(Value::as_f64);
+    let driver = hw_static
+        .and_then(|s| s.get("driver"))
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let cuda = hw_static
+        .and_then(|s| s.get("cuda"))
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let live_state = live
+        .and_then(|l| l.get("state"))
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let live_tok_s = live.and_then(|l| l.get("tok_s")).and_then(Value::as_f64);
+    let live_prefill_tok_s = live
+        .and_then(|l| l.get("prefill_tok_s_mean"))
+        .and_then(Value::as_f64);
+    let concurrency = live.and_then(|l| {
+        let running = l
+            .get("slots")
+            .and_then(|s| s.get("active"))
+            .and_then(Value::as_u64);
+        let queued = l.get("queued").and_then(Value::as_u64);
+        (running.is_some() || queued.is_some()).then_some(ConcurrencyTelemetry { running, queued })
+    });
+
+    if gpus.is_empty()
+        && ram.is_none()
+        && cpu_pct.is_none()
+        && disk_read_mb.is_none()
+        && live_state.is_none()
+    {
+        return None;
+    }
+
+    let gpu = gpus.first().cloned();
+    Some(ServerTelemetry {
+        uptime_s: None,
+        gpu,
+        gpus,
+        ram,
+        cpu_pct,
+        disk_read_mb,
+        driver,
+        cuda,
+        live_state,
+        live_tok_s,
+        live_prefill_tok_s,
+        concurrency,
+        last_timings: None,
+    })
+}
+
+/// Combina la telemetría de `/v1/status` con los datos ricos de `/metrics` y/o fallback `nvidia-smi`.
+pub fn merge_telemetry(
+    status_tel: Option<ServerTelemetry>,
+    metrics_tel: Option<ServerTelemetry>,
+    fallback_gpus: Vec<GpuTelemetry>,
+) -> Option<ServerTelemetry> {
+    if status_tel.is_none() && metrics_tel.is_none() && fallback_gpus.is_empty() {
+        return None;
+    }
+    let st = status_tel.unwrap_or_default();
+    let mt = metrics_tel.unwrap_or_default();
+
+    let used_fallback_directly = mt.gpus.is_empty() && !fallback_gpus.is_empty();
+    let mut gpus = if !mt.gpus.is_empty() {
+        mt.gpus
+    } else if !fallback_gpus.is_empty() {
+        fallback_gpus.clone()
+    } else if let Some(g) = st.gpu.clone() {
+        vec![g]
+    } else {
+        Vec::new()
+    };
+
+    // Si /metrics trajo GPUs pero faltan campos básicos que sí tiene fallback_gpus, completarlos.
+    if !used_fallback_directly && !gpus.is_empty() && !fallback_gpus.is_empty() {
+        for gpu in &mut gpus {
+            let matching = fallback_gpus
+                .iter()
+                .find(|fg| fg.index.is_some() && fg.index == gpu.index)
+                .or_else(|| {
+                    (gpu.index.is_none())
+                        .then(|| fallback_gpus.first())
+                        .flatten()
+                });
+            if let Some(fg) = matching {
+                if gpu.name.is_none() {
+                    gpu.name = fg.name.clone();
+                }
+                if gpu.bus.is_none() {
+                    gpu.bus = fg.bus.clone();
+                }
+                if gpu.used_mib.is_none() {
+                    gpu.used_mib = fg.used_mib;
+                }
+                if gpu.total_mib.is_none() {
+                    gpu.total_mib = fg.total_mib;
+                }
+                if gpu.util_pct.is_none() {
+                    gpu.util_pct = fg.util_pct;
+                }
+                if gpu.temp_c.is_none() {
+                    gpu.temp_c = fg.temp_c;
+                }
+                if gpu.power_w.is_none() {
+                    gpu.power_w = fg.power_w;
+                }
+                if gpu.power_limit_w.is_none() {
+                    gpu.power_limit_w = fg.power_limit_w;
+                }
+                if gpu.sm_clock_mhz.is_none() {
+                    gpu.sm_clock_mhz = fg.sm_clock_mhz;
+                }
+                if gpu.mem_clock_mhz.is_none() {
+                    gpu.mem_clock_mhz = fg.mem_clock_mhz;
+                }
+                if gpu.pcie_gen.is_none() {
+                    gpu.pcie_gen = fg.pcie_gen;
+                }
+                if gpu.pcie_gen_max.is_none() {
+                    gpu.pcie_gen_max = fg.pcie_gen_max;
+                }
+                if gpu.pcie_width.is_none() {
+                    gpu.pcie_width = fg.pcie_width;
+                }
+            }
+        }
+    }
+
+    let ram = match (mt.ram, st.ram) {
+        (Some(m), Some(s)) => Some(RamTelemetry {
+            used_gib: m.used_gib.or(s.used_gib),
+            total_gib: m.total_gib.or(s.total_gib),
+            experts_gib: m.experts_gib,
+            page_cache_gib: m.page_cache_gib,
+        }),
+        (Some(m), None) => Some(m),
+        (None, Some(s)) => Some(s),
+        (None, None) => None,
+    };
+
+    let gpu = gpus.first().cloned().or(st.gpu);
+    Some(ServerTelemetry {
+        uptime_s: st.uptime_s,
+        gpu,
+        gpus,
+        ram,
+        cpu_pct: mt.cpu_pct,
+        disk_read_mb: mt.disk_read_mb,
+        driver: mt.driver,
+        cuda: mt.cuda,
+        live_state: mt.live_state,
+        live_tok_s: mt.live_tok_s,
+        live_prefill_tok_s: mt.live_prefill_tok_s,
+        concurrency: st.concurrency.or(mt.concurrency),
+        last_timings: st.last_timings,
+    })
+}
+
+/// Indica si una lista de GPUs necesita completarse con `nvidia-smi`.
+pub fn gpus_need_fallback(gpus: &[GpuTelemetry]) -> bool {
+    if gpus.is_empty() {
+        return true;
+    }
+    gpus.iter().any(|g| {
+        g.total_mib.is_none()
+            || g.temp_c.is_none()
+            || g.power_w.is_none()
+            || g.sm_clock_mhz.is_none()
+            || g.pcie_gen.is_none()
+    })
+}
+
 /// Extrae métricas en vivo (GPU, RAM, concurrencia, uptime) de `GET /v1/status`.
 pub fn parse_v1_telemetry(val: &Value) -> Option<ServerTelemetry> {
     let uptime_s = val.get("uptime_s").and_then(Value::as_u64);
     let machine = val.get("machine");
     let gpu = machine.and_then(|m| m.get("gpu")).and_then(|g| {
         g.is_object().then(|| GpuTelemetry {
+            index: Some(0),
             name: g.get("name").and_then(Value::as_str).map(ToOwned::to_owned),
             used_mib: g.get("used_mib").and_then(Value::as_u64),
             total_mib: g.get("total_mib").and_then(Value::as_u64),
             util_pct: g.get("util_pct").and_then(Value::as_f64),
             temp_c: g.get("temp_c").and_then(Value::as_f64),
             power_w: g.get("power_w").and_then(Value::as_f64),
+            source: Some("v1/status".to_string()),
+            ..Default::default()
         })
     });
+    let gpus = gpu.clone().into_iter().collect::<Vec<_>>();
     let ram = machine.and_then(|m| m.get("ram")).and_then(|r| {
         r.is_object().then(|| RamTelemetry {
             used_gib: r.get("used_gib").and_then(Value::as_f64),
             total_gib: r.get("total_gib").and_then(Value::as_f64),
+            experts_gib: None,
+            page_cache_gib: None,
         })
     });
     let concurrency = val.get("concurrency").and_then(|c| {
@@ -298,9 +616,11 @@ pub fn parse_v1_telemetry(val: &Value) -> Option<ServerTelemetry> {
         Some(ServerTelemetry {
             uptime_s,
             gpu,
+            gpus,
             ram,
             concurrency,
             last_timings,
+            ..Default::default()
         })
     }
 }
@@ -584,5 +904,75 @@ mod tests {
             Some(48.2)
         );
         assert_eq!(tel.last_timings.as_ref().and_then(|t| t.cache_n), Some(128));
+    }
+
+    #[test]
+    fn parse_metrics_telemetry_reads_all_gpu_fields_and_live_rates() {
+        let payload = serde_json::json!({
+            "live": {
+                "state": "generating",
+                "tok_s": 54.3,
+                "prefill_tok_s_mean": 1820.5,
+                "queued": 1,
+                "slots": { "active": 2, "total": 4 }
+            },
+            "hardware_static": {
+                "driver": "580.12",
+                "cuda": "13.1",
+                "gpus": [
+                    { "index": 0, "name": "NVIDIA GeForce RTX 5090", "bus": "0000:01:00.0" },
+                    { "index": 1, "name": "NVIDIA GeForce RTX 5090", "bus": "0000:02:00.0" }
+                ]
+            },
+            "hardware": {
+                "cpu": 34.5,
+                "disk_read_mb": 128.4,
+                "ram_used": 17_179_869_184_u64,
+                "ram_total": 68_719_476_736_u64,
+                "ram_parts": { "experts": 4_294_967_296_u64, "page_cache": 2_147_483_648_u64 },
+                "gpus": [
+                    {
+                        "index": 0,
+                        "util": 96.0,
+                        "mem_used": 21_474_836_480_u64,
+                        "mem_total": 34_359_738_368_u64,
+                        "mem_used_peak": 25_769_803_776_u64,
+                        "temp": 68.0,
+                        "power": 465.2,
+                        "power_limit": 575.0,
+                        "pcie_gen": 5,
+                        "pcie_gen_max": 5,
+                        "pcie_width": 16,
+                        "pcie_rx_mb": 1240.5,
+                        "pcie_tx_mb": 420.1,
+                        "sm_clock": 2820,
+                        "mem_clock": 14001,
+                        "throttle": "power cap",
+                        "expert_slots": 512,
+                        "h2d_gbps": 48.7,
+                        "vram_parts": {
+                            "experts": 10_737_418_240_u64,
+                            "kv": 4_294_967_296_u64,
+                            "other": 6_442_450_944_u64
+                        }
+                    }
+                ]
+            }
+        });
+        let tel = parse_metrics_telemetry(&payload).expect("metrics válidos");
+        assert_eq!(tel.gpus.len(), 1);
+        let g = &tel.gpus[0];
+        assert_eq!(g.name.as_deref(), Some("NVIDIA GeForce RTX 5090"));
+        assert_eq!(g.bus.as_deref(), Some("0000:01:00.0"));
+        assert_eq!(g.used_mib, Some(20480));
+        assert_eq!(g.peak_mib, Some(24576));
+        assert_eq!(g.power_limit_w, Some(575.0));
+        assert_eq!(g.pcie_gen, Some(5));
+        assert_eq!(g.sm_clock_mhz, Some(2820));
+        assert_eq!(g.throttle.as_deref(), Some("power cap"));
+        assert_eq!(g.vram_experts_mib, Some(10240));
+        assert_eq!(tel.cpu_pct, Some(34.5));
+        assert_eq!(tel.live_tok_s, Some(54.3));
+        assert_eq!(tel.cuda.as_deref(), Some("13.1"));
     }
 }

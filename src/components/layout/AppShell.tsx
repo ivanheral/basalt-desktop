@@ -16,13 +16,16 @@ import {
   Settings,
   SlidersHorizontal,
   Square,
-  Star,
+  Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { useI18n } from "@/i18n/useI18n";
-import { openExternalUrl } from "@/lib/tauri";
+import { openExternalUrl, pickFile } from "@/lib/tauri";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { modKeyLabel } from "@/lib/utils";
 import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { AppSection } from "@/types/config";
 
@@ -40,7 +43,7 @@ function readSidebarCollapsed(): boolean {
   }
 }
 
-/** Shell principal con barra lateral colapsable, favoritos en 1 clic y barra superior minimalista. */
+/** Shell principal con barra lateral colapsable, lista de perfiles y barra superior minimalista. */
 export function AppShell({ children }: AppShellProps) {
   const { t } = useI18n();
   const activeSection = useBasaltStore((s) => s.activeSection);
@@ -61,6 +64,8 @@ export function AppShell({ children }: AppShellProps) {
   const activeProfileId = useBasaltStore((s) => s.settings.activeProfileId);
   const profiles = useBasaltStore((s) => s.profiles);
   const applyProfile = useBasaltStore((s) => s.applyProfile);
+  const importProfile = useBasaltStore((s) => s.importProfile);
+  const deleteProfile = useBasaltStore((s) => s.deleteProfile);
   const updateInfo = useBasaltStore((s) => s.updateInfo);
   const updateProgress = useBasaltStore((s) => s.updateProgress);
   const updatingBasalt = useBasaltStore((s) => s.updatingBasalt);
@@ -91,8 +96,18 @@ export function AppShell({ children }: AppShellProps) {
     (Boolean(health?.reachable) || (loadedModels?.processes.length ?? 0) > 0);
   const statusLabel = t.status[snapshot.status];
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
-  const favoriteProfiles = profiles.filter((p) => p.favorite);
   const showUpdateButton = Boolean(updateInfo?.updateAvailable || updatingBasalt);
+
+  const handleImportProfile = async () => {
+    const picked = await pickFile({
+      title: t.extra.profilesImportShort,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (picked) {
+      await importProfile(picked);
+      setActiveSection("configurator");
+    }
+  };
 
   const navItems: Array<{
     id: AppSection;
@@ -103,7 +118,6 @@ export function AppShell({ children }: AppShellProps) {
     { id: "chat", label: t.nav.chat, icon: MessageSquare },
     { id: "models-hf", label: t.nav.modelsHf, icon: Download },
     { id: "agents", label: t.nav.agents, icon: Bot },
-    { id: "profiles", label: t.nav.profiles, icon: FolderKanban },
     { id: "monitor", label: t.nav.monitor, icon: Activity },
   ];
 
@@ -125,7 +139,7 @@ export function AppShell({ children }: AppShellProps) {
     <div className="flex min-h-screen bg-background text-foreground">
       {/* Barra lateral colapsable */}
       <aside
-        className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-border/70 bg-[#0d1015] transition-[width] duration-150 ${
+        className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-border/60 bg-background transition-[width] duration-150 ${
           collapsed ? "w-14" : "w-52"
         }`}
       >
@@ -163,8 +177,8 @@ export function AppShell({ children }: AppShellProps) {
                     collapsed ? "justify-center px-0" : "gap-2.5 px-2.5"
                   } ${
                     active
-                      ? "bg-[#1c2129] text-foreground"
-                      : "text-muted-foreground hover:bg-[#1c2129]/60 hover:text-foreground"
+                      ? "bg-secondary text-foreground"
+                      : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
                   }`}
                 >
                   {active && (
@@ -179,43 +193,111 @@ export function AppShell({ children }: AppShellProps) {
             })}
           </nav>
 
-          {favoriteProfiles.length > 0 && (
-            <div className="space-y-1 border-t border-border/50 pt-3">
-              {!collapsed && (
-                <p className="flex items-center gap-1.5 px-2.5 pb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  <Star className="h-3 w-3 fill-brand/85 text-brand/85" />
-                  {t.extra.favoritesLabel}
+          <div className="space-y-1 border-t border-border/50 pt-3">
+            {!collapsed ? (
+              <div className="flex items-center justify-between gap-1 px-2.5 pb-1">
+                <p className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <FolderKanban className="h-3 w-3 opacity-80" />
+                  {t.nav.profiles}
                 </p>
-              )}
-              {favoriteProfiles.map((fav) => {
-                const active = fav.id === activeProfileId;
-                return (
+                <button
+                  type="button"
+                  onClick={() => void handleImportProfile()}
+                  title={t.extra.profilesImportShort}
+                  aria-label={t.extra.profilesImportShort}
+                  className="cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <Upload className="h-3 w-3" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleImportProfile()}
+                title={t.extra.profilesImportShort}
+                aria-label={t.extra.profilesImportShort}
+                className="flex h-8 w-full cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+              >
+                <Upload className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {profiles.length === 0 ? (
+              !collapsed && (
+                <p className="px-2.5 py-1 text-[11px] text-muted-foreground/75">
+                  {t.extra.profilesEmptyNone}
+                </p>
+              )
+            ) : (
+              profiles.map((profile) => {
+                const active = profile.id === activeProfileId;
+                return collapsed ? (
                   <button
-                    key={fav.id}
+                    key={profile.id}
                     type="button"
                     aria-pressed={active}
-                    aria-label={fav.name}
-                    title={fav.description ? `${fav.name} — ${fav.description}` : fav.name}
-                    onClick={() => applyProfile(fav)}
-                    className={`flex h-8 w-full cursor-pointer items-center rounded-md text-[11px] font-medium transition-colors ${
-                      collapsed ? "justify-center px-0" : "gap-2 px-2.5"
-                    } ${
+                    aria-label={profile.name}
+                    title={profile.description ? `${profile.name} — ${profile.description}` : profile.name}
+                    onClick={() => {
+                      applyProfile(profile);
+                      setActiveSection("configurator");
+                    }}
+                    className={`relative flex h-8 w-full cursor-pointer items-center justify-center rounded-md transition-colors ${
                       active
-                        ? "bg-brand/15 text-[#f29a66] ring-1 ring-brand/40"
-                        : "text-muted-foreground hover:bg-[#1c2129]/60 hover:text-foreground"
+                        ? "bg-brand/15 text-brand-light ring-1 ring-brand/40"
+                        : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
                     }`}
                   >
-                    <Star
-                      className={`h-3 w-3 shrink-0 ${
-                        active ? "fill-brand text-brand" : "fill-brand/60 text-brand/60"
-                      }`}
-                    />
-                    {!collapsed && <span className="truncate">{fav.name}</span>}
+                    <FolderKanban className="h-3.5 w-3.5 shrink-0" />
+                    {active && configDirty && (
+                      <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-warning" />
+                    )}
                   </button>
+                ) : (
+                  <div
+                    key={profile.id}
+                    className={`group flex h-8 items-center gap-1 rounded-md px-1.5 transition-colors ${
+                      active
+                        ? "bg-brand/15 text-brand-light ring-1 ring-brand/35"
+                        : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      aria-label={profile.name}
+                      title={profile.description ? `${profile.name} — ${profile.description}` : profile.name}
+                      onClick={() => {
+                        applyProfile(profile);
+                        setActiveSection("configurator");
+                      }}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-1 text-left text-[11px] font-medium"
+                    >
+                      <span className="truncate">{profile.name}</span>
+                      {active && configDirty && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning"
+                          aria-label={t.extra.profilesUnsavedBadge}
+                        />
+                      )}
+                    </button>
+                    <ConfirmButton
+                      size="icon"
+                      variant="ghost"
+                      className="h-6 w-6 shrink-0 text-muted-foreground/70 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
+                      aria-label={`${t.extra.profilesDeleteAria} ${profile.name}`}
+                      title={t.extra.profilesDeleteAria}
+                      confirmLabel={t.extra.profileConfirmDelete}
+                      cancelLabel={t.extra.profileCancel}
+                      onConfirm={() => void deleteProfile(profile.id)}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </ConfirmButton>
+                  </div>
                 );
-              })}
-            </div>
-          )}
+              })
+            )}
+          </div>
         </div>
       </aside>
 
@@ -241,7 +323,7 @@ export function AppShell({ children }: AppShellProps) {
             {activeProfile && (
               <button
                 type="button"
-                onClick={() => setActiveSection("profiles")}
+                onClick={() => setActiveSection("configurator")}
                 title={
                   configDirty
                     ? `${activeProfile.name} (${t.extra.profilesUnsavedBadge})`
@@ -391,7 +473,7 @@ export function AppShell({ children }: AppShellProps) {
               size="icon"
               variant="ghost"
               aria-label={t.extra.cmdPaletteBtn}
-              title={t.extra.cmdPaletteBtn}
+              title={t.extra.cmdPaletteBtn.replace("Ctrl+", modKeyLabel())}
               onClick={() => setCommandPaletteOpen(true)}
             >
               <Search className="h-4 w-4" />
@@ -401,7 +483,7 @@ export function AppShell({ children }: AppShellProps) {
               size="icon"
               variant="ghost"
               aria-label={t.extra.settingsBtn}
-              title={`${t.extra.settingsBtn} (Ctrl+,)`}
+              title={`${t.extra.settingsBtn} (${modKeyLabel()},)`}
               onClick={() => setSettingsOpen(true)}
             >
               <Settings className="h-4 w-4" />

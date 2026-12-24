@@ -8,6 +8,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  ShieldCheck,
   Terminal,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +31,16 @@ import { useBasaltStore } from "@/stores/useBasaltStore";
 import type { DetectedAgent, LaunchAgentResult } from "@/types/config";
 
 const JSON_CONFIG_AGENTS = new Set(["claude", "opencode", "pi"]);
+const GLOBAL_CONFIG_HINTS: Record<string, string> = {
+  claude: "~/.claude/settings.json",
+  opencode: "~/.config/opencode/opencode.json",
+  pi: "~/.pi/agent/models.json",
+  hermes: "~/.hermes/config.yaml",
+  codex: "~/.codex/config.toml",
+  qwen: "~/.qwen/settings.json",
+  aider: "~/.aider.conf.yml",
+  goose: "~/.config/goose/config.yaml",
+};
 const WORKDIRS_STORAGE_KEY = "basalt-desktop-agent-workdirs";
 
 function readWorkdirs(): Record<string, string> {
@@ -57,6 +68,7 @@ export function AgentsView() {
   const [scanning, setScanning] = useState(false);
   const [workdirs, setWorkdirs] = useState<Record<string, string>>(readWorkdirs);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [pendingOfflineAgent, setPendingOfflineAgent] = useState<DetectedAgent | null>(null);
   const [lastLaunch, setLastLaunch] = useState<LaunchAgentResult | null>(null);
   const [showJsonPreview, setShowJsonPreview] = useState(false);
@@ -159,6 +171,32 @@ export function AgentsView() {
     }
   };
 
+  const handlePreviewAgent = async (agent: DetectedAgent) => {
+    if (!isTauriRuntime()) {
+      notify("info", t.extra.agentsTauriOnly);
+      return;
+    }
+    setPreviewingId(agent.id);
+    const chosenDir = (workdirs[agent.id] || workingDir || "").trim() || undefined;
+    try {
+      const preview = await api.getAgentConfigPreview({
+        agentId: agent.id,
+        host: targetHost,
+        port: targetPort,
+        model: activeModel,
+        maxContext: activeContext,
+        apiKey: extractCliApiKey(extraArgsRaw),
+        workingDir: chosenDir,
+      });
+      setLastLaunch(preview);
+      setShowJsonPreview(Boolean(preview.configPreview));
+    } catch (err) {
+      notify("error", String(err));
+    } finally {
+      setPreviewingId(null);
+    }
+  };
+
   const handleLaunchClick = (agent: DetectedAgent) => {
     if (!serverOnline) {
       setPendingOfflineAgent(agent);
@@ -238,6 +276,16 @@ export function AgentsView() {
           </div>
         </CardContent>
       </Card>
+
+      <div className="flex items-start gap-2.5 rounded-xl border border-success/30 bg-success/[0.07] px-4 py-3 text-xs">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+        <div className="space-y-0.5">
+          <p className="font-medium text-foreground">{t.extra.agentsIsolationTitle}</p>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {t.extra.agentsIsolationDesc}
+          </p>
+        </div>
+      </div>
 
       {!serverOnline && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/[0.08] px-4 py-2.5 text-xs">
@@ -364,7 +412,7 @@ export function AgentsView() {
                 </Button>
               </div>
               {showJsonPreview && lastLaunch.configPreview && (
-                <pre className="max-h-60 overflow-auto rounded-lg bg-[#08090c] p-3 font-mono text-[11px] text-zinc-200">
+                <pre className="max-h-60 overflow-auto rounded-lg bg-background p-3 font-mono text-[11px] text-foreground/90">
                   {lastLaunch.configPreview}
                 </pre>
               )}
@@ -393,6 +441,7 @@ export function AgentsView() {
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {installedAgents.map((agent) => {
             const usesJson = JSON_CONFIG_AGENTS.has(agent.id);
+            const globalHint = GLOBAL_CONFIG_HINTS[agent.id];
             return (
               <Card key={agent.id} className="border-border/80">
                 <CardHeader className="space-y-1.5 pb-3">
@@ -411,10 +460,20 @@ export function AgentsView() {
                   >
                     {agent.executablePath}
                   </p>
+                  <p className="text-[11px] leading-snug text-muted-foreground">
+                    {usesJson
+                      ? t.extra.agentsCardJsonSafe
+                      : t.extra.agentsCardCliSafe}
+                    {globalHint ? (
+                      <span className="ml-1 font-mono text-[10px] text-foreground/75">
+                        ({globalHint} {t.extra.agentsUntouched})
+                      </span>
+                    ) : null}
+                  </p>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="flex items-center gap-2">
                   <Button
-                    className="w-full"
+                    className="flex-1"
                     size="sm"
                     variant="secondary"
                     disabled={launchingId !== null}
@@ -422,6 +481,22 @@ export function AgentsView() {
                   >
                     <Play className="h-3 w-3 fill-current" />
                     {launchingId === agent.id ? "…" : `${t.agents.launchPrefix} ${agent.name}`}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={previewingId === agent.id}
+                    onClick={() => void handlePreviewAgent(agent)}
+                    title={usesJson ? t.extra.agentsViewJson : t.extra.agentsPreviewCmd}
+                  >
+                    {usesJson ? (
+                      <FileJson className="h-3.5 w-3.5" />
+                    ) : (
+                      <Terminal className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden xl:inline">
+                      {usesJson ? t.extra.agentsViewJson : t.extra.agentsPreviewCmd}
+                    </span>
                   </Button>
                 </CardContent>
               </Card>

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::config_manager::{find_in_path, home_dir};
+use crate::models::GpuTelemetry;
 use crate::platform::apply_no_window;
 
 const CMD_TIMEOUT: Duration = Duration::from_secs(5);
@@ -370,6 +371,70 @@ async fn probe_macos_gpu() -> Vec<GpuInfo> {
     }
 }
 
+/// Consulta métricas en vivo multi-GPU mediante `nvidia-smi` como respaldo de `GET /metrics`.
+pub async fn query_live_gpu_telemetry() -> Vec<GpuTelemetry> {
+    let Some(smi) = find_nvidia_smi() else {
+        return Vec::new();
+    };
+    let res = run_probe_cmd(
+        &smi,
+        &[
+            "--query-gpu=index,name,pci.bus_id,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.sm,clocks.mem,pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current",
+            "--format=csv,noheader,nounits",
+        ],
+    )
+    .await;
+    match res {
+        Some((stdout, _, true)) => parse_nvidia_smi_live_telemetry(&stdout),
+        _ => Vec::new(),
+    }
+}
+
+fn parse_optional_f64(raw: &str) -> Option<f64> {
+    parse_optional_field(raw)?.parse::<f64>().ok()
+}
+
+fn parse_optional_u32(raw: &str) -> Option<u32> {
+    parse_optional_field(raw)?.parse::<u32>().ok()
+}
+
+/// Parsea telemetría GPU completa desde `nvidia-smi --format=csv,noheader,nounits`.
+pub fn parse_nvidia_smi_live_telemetry(output: &str) -> Vec<GpuTelemetry> {
+    let mut out = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split(',').map(str::trim).collect();
+        if cols.len() < 14 {
+            continue;
+        }
+        let Ok(index) = cols[0].parse::<u32>() else {
+            continue;
+        };
+        out.push(GpuTelemetry {
+            index: Some(index),
+            name: parse_optional_field(cols[1]),
+            bus: parse_optional_field(cols[2]),
+            util_pct: parse_optional_f64(cols[3]),
+            used_mib: parse_optional_u64(cols[4]),
+            total_mib: parse_optional_u64(cols[5]),
+            temp_c: parse_optional_f64(cols[6]),
+            power_w: parse_optional_f64(cols[7]),
+            power_limit_w: parse_optional_f64(cols[8]),
+            sm_clock_mhz: parse_optional_u32(cols[9]),
+            mem_clock_mhz: parse_optional_u32(cols[10]),
+            pcie_gen: parse_optional_u32(cols[11]),
+            pcie_gen_max: parse_optional_u32(cols[12]),
+            pcie_width: parse_optional_u32(cols[13]),
+            source: Some("nvidia-smi".to_string()),
+            ..Default::default()
+        });
+    }
+    out
+}
+
 /// Parsea la salida CSV de `nvidia-smi --query-gpu=index,name,memory.total,driver_version,compute_cap`.
 pub fn parse_nvidia_smi_gpus(output: &str) -> Vec<GpuInfo> {
     let mut gpus = Vec::new();
@@ -448,15 +513,26 @@ pub fn classify_nvidia_arch(compute_cap: &str) -> (Option<String>, bool) {
 }
 
 /// Extrae la versión de CUDA desde la cabecera de `nvidia-smi`.
+/// Soporta tanto el formato clásico (`CUDA Version: 13.3`) como drivers nuevos (`CUDA UMD Version: 13.5`).
 pub fn parse_nvidia_smi_cuda_version(output: &str) -> Option<String> {
-    let idx = output.find("CUDA Version:")?;
-    let tail = &output[idx + "CUDA Version:".len()..];
-    let token: String = tail
-        .trim_start()
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.')
-        .collect();
-    (!token.is_empty()).then_some(token)
+    for label in [
+        "CUDA Version:",
+        "CUDA UMD Version:",
+        "CUDA Runtime Version:",
+    ] {
+        if let Some(idx) = output.find(label) {
+            let tail = &output[idx + label.len()..];
+            let token: String = tail
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            if !token.is_empty() {
+                return Some(token);
+            }
+        }
+    }
+    None
 }
 
 async fn inspect_python(
@@ -511,7 +587,7 @@ async fn inspect_python(
         if !candidate.is_file() {
             continue;
         }
-        let key = candidate.to_string_lossy().to_lowercase();
+        let key = crate::config_manager::path_dedup_key(&candidate.to_string_lossy());
         if !seen.insert(key) {
             continue;
         }
@@ -627,6 +703,7 @@ async fn inspect_cuda(
     let cublas_path = find_cublas_13(basalt_executable, python_executable);
     let cublas_found = cublas_path.is_some();
     let driver_supports_13 = driver_cuda_major.is_some_and(|m| m >= 13);
+    let driver_cuda_unknown = has_nvidia_gpu && nvidia_smi_found && driver_cuda_major.is_none();
     let cublas_13_ready = cublas_found && (driver_supports_13 || !nvidia_smi_found);
 
     let needs_driver = has_nvidia_gpu && (!nvidia_smi_found || !driver_supports_13);
@@ -638,6 +715,14 @@ async fn inspect_cuda(
                 .to_string()
         } else {
             "No se detectó GPU NVIDIA. Verifica el driver NVIDIA si este equipo cuenta con una tarjeta compatible."
+                .to_string()
+        }
+    } else if driver_cuda_unknown {
+        if cublas_found {
+            "Driver NVIDIA y cuBLAS 13 detectados, pero no se pudo leer la versión CUDA en la cabecera de nvidia-smi."
+                .to_string()
+        } else {
+            "Driver NVIDIA detectado, pero no se pudo leer la versión CUDA en nvidia-smi ni se localizó cuBLAS 13."
                 .to_string()
         }
     } else if !driver_supports_13 {
@@ -751,6 +836,10 @@ fn find_cublas_13(
             search_dirs.extend(std::env::split_paths(&ld));
         }
         search_dirs.push(PathBuf::from("/usr/local/cuda/lib64"));
+        search_dirs.push(PathBuf::from("/usr/local/cuda/targets/x86_64-linux/lib"));
+        search_dirs.push(PathBuf::from("/usr/local/cuda/targets/sbsa-linux/lib"));
+        search_dirs.push(PathBuf::from("/opt/cuda/lib64"));
+        search_dirs.push(PathBuf::from("/usr/lib64"));
         search_dirs.push(PathBuf::from("/usr/lib/x86_64-linux-gnu"));
         search_dirs.push(PathBuf::from("/usr/lib/aarch64-linux-gnu"));
         if let Ok(entries) = fs::read_dir("/usr/local") {
@@ -871,11 +960,19 @@ fn build_install_suggestions(
             "linux" => Some("sudo ubuntu-drivers install".into()),
             _ => None,
         };
+        let summary = if os == "linux" {
+            format!(
+                "{} (En Ubuntu/Debian: ubuntu-drivers; en Fedora/Arch usa tu gestor de paquetes o la descarga oficial NVIDIA.)",
+                cuda.recommendation
+            )
+        } else {
+            cuda.recommendation.clone()
+        };
         items.push(InstallSuggestion {
             id: "driver".into(),
             title: "Driver NVIDIA para CUDA 13".into(),
             status: "missing".into(),
-            summary: cuda.recommendation.clone(),
+            summary,
             command: cmd,
             url: Some("https://www.nvidia.com/drivers".into()),
         });
@@ -912,6 +1009,14 @@ fn build_install_suggestions(
             "macos" => Some("brew install python@3.12".into()),
             _ => Some("sudo apt-get update && sudo apt-get install -y python3 python3-venv".into()),
         };
+        let summary = if os == "linux" {
+            format!(
+                "{} (En Fedora usa dnf install python3; en Arch usa pacman -S python.)",
+                python.recommendation
+            )
+        } else {
+            python.recommendation.clone()
+        };
         items.push(InstallSuggestion {
             id: "python".into(),
             title: "Python 3.10+ (recomendado 3.12)".into(),
@@ -920,7 +1025,7 @@ fn build_install_suggestions(
             } else {
                 "missing".into()
             },
-            summary: python.recommendation.clone(),
+            summary,
             command: cmd,
             url: Some("https://www.python.org/downloads/".into()),
         });
@@ -994,6 +1099,46 @@ fn query_system_memory() -> MemoryInfo {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_vm_stat_available_mib(output: &str) -> Option<u64> {
+    let mut page_size: Option<u64> = None;
+    let mut free_pages: u64 = 0;
+    let mut inactive_pages: u64 = 0;
+    let mut speculative_pages: u64 = 0;
+
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(idx) = trimmed.find("page size of ") {
+            let tail = &trimmed[idx + "page size of ".len()..];
+            let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+            page_size = digits.parse::<u64>().ok();
+        } else if let Some(rest) = trimmed.strip_prefix("Pages free:") {
+            free_pages = parse_vm_stat_pages(rest);
+        } else if let Some(rest) = trimmed.strip_prefix("Pages inactive:") {
+            inactive_pages = parse_vm_stat_pages(rest);
+        } else if let Some(rest) = trimmed.strip_prefix("Pages speculative:") {
+            speculative_pages = parse_vm_stat_pages(rest);
+        }
+    }
+
+    let size = page_size?;
+    let avail_pages = free_pages
+        .saturating_add(inactive_pages)
+        .saturating_add(speculative_pages);
+    (avail_pages > 0).then(|| avail_pages.saturating_mul(size) / (1024 * 1024))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_vm_stat_pages(raw: &str) -> u64 {
+    let digits: String = raw
+        .trim()
+        .trim_end_matches('.')
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse::<u64>().unwrap_or(0)
+}
+
 #[cfg(unix)]
 fn query_system_memory() -> MemoryInfo {
     if let Ok(meminfo) = fs::read_to_string("/proc/meminfo") {
@@ -1034,9 +1179,19 @@ fn query_system_memory() -> MemoryInfo {
             )
         };
         if rc == 0 && total_bytes > 0 {
+            let available_mib = std::process::Command::new("vm_stat")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| {
+                    parse_macos_vm_stat_available_mib(&String::from_utf8_lossy(&o.stdout))
+                });
             return MemoryInfo {
                 total_mib: Some(total_bytes / (1024 * 1024)),
-                available_mib: None,
+                available_mib,
             };
         }
     }

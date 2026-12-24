@@ -188,6 +188,7 @@ export function SamplingTab() {
               key={key}
               id={`srv-${key}`}
               label={label}
+              keyName={key}
               value={server[key]}
               step={0.05}
               integer={false}

@@ -135,11 +135,7 @@ export function getUnsupportedConfigFlags(
   return unsupported;
 }
 
-/**
- * Detecta `unknown argument: --xxx` en los logs del último arranque de Basalt.
- * Funciona con cualquier modelo presente o futuro sin depender de listas estáticas.
- */
-export function extractUnknownArguments(logs: LogEntry[]): string[] {
+function getLatestLaunchLogs(logs: LogEntry[]): LogEntry[] {
   let startIdx = 0;
   for (let i = logs.length - 1; i >= 0; i--) {
     if (logs[i].stream === "system" && logs[i].message.includes("Lanzando (PID")) {
@@ -147,18 +143,33 @@ export function extractUnknownArguments(logs: LogEntry[]): string[] {
       break;
     }
   }
+  return logs.slice(startIdx);
+}
+
+/**
+ * Detecta flags rechazadas en los logs del último arranque de Basalt:
+ * `unknown argument: --xxx` y `--xxx is not an engine flag`.
+ * Funciona con cualquier modelo presente o futuro sin depender de listas estáticas.
+ */
+export function extractUnknownArguments(logs: LogEntry[]): string[] {
+  const recent = getLatestLaunchLogs(logs);
   const found: string[] = [];
   const seen = new Set<string>();
-  const re = /unknown argument:\s*--([a-z0-9][a-z0-9-]*)/gi;
-  for (let i = startIdx; i < logs.length; i++) {
-    const msg = logs[i].message;
-    let match: RegExpExecArray | null;
-    re.lastIndex = 0;
-    while ((match = re.exec(msg)) !== null) {
-      const flag = match[1].toLowerCase();
-      if (!seen.has(flag)) {
-        seen.add(flag);
-        found.push(flag);
+  const patterns = [
+    /unknown argument:\s*--([a-z0-9][a-z0-9-]*)/gi,
+    /--([a-z0-9][a-z0-9-]*)\s+is not an engine flag/gi,
+  ];
+  for (const entry of recent) {
+    const msg = entry.message;
+    for (const re of patterns) {
+      let match: RegExpExecArray | null;
+      re.lastIndex = 0;
+      while ((match = re.exec(msg)) !== null) {
+        const flag = match[1].toLowerCase();
+        if (!seen.has(flag)) {
+          seen.add(flag);
+          found.push(flag);
+        }
       }
     }
   }
@@ -250,21 +261,95 @@ export function stepDownContext(currentContext: number): number | null {
   return null;
 }
 
+export interface UvSyncMismatchError {
+  pythonPath: string;
+  detail: string;
+  expected: string;
+  projectDir: string;
+}
+
+export interface StartupDiagnostics {
+  noVisionProjector: boolean;
+  unsupportedArch: string | null;
+  uvSyncMismatch: UvSyncMismatchError | null;
+  missingModelPath: string | null;
+  portInUse: boolean;
+  portNumber: number | null;
+}
+
+/**
+ * Extrae errores accionables de carga del último arranque de Basalt
+ * (sin vision projector, arquitectura no soportada, uv.lock incompatible, .basalt faltante, puerto ocupado).
+ */
+export function extractStartupDiagnostics(logs: LogEntry[]): StartupDiagnostics {
+  const recent = getLatestLaunchLogs(logs);
+  let noVisionProjector = false;
+  let unsupportedArch: string | null = null;
+  let uvSyncMismatch: UvSyncMismatchError | null = null;
+  let missingModelPath: string | null = null;
+  let portInUse = false;
+  let portNumber: number | null = null;
+
+  const archRe = /no dialect for architecture\s+['"]?([a-z0-9_.-]+)['"]?/i;
+  const uvRe =
+    /the Python environment of\s+(.+?)\s+has\s+(.+?)\s*\(uv\.lock:\s*([^)]+)\):\s*run\s+`?uv sync`?\s+in\s+([^\r\n(]+)/i;
+  const missingRe =
+    /archivo \.basalt no encontrado:\s*(.+?)(?:\s*\(|$)|no such file or directory.*?([A-Za-z]:\\[^\r\n]+\.basalt|\/[^\r\n]+\.basalt)/i;
+  const portRe =
+    /port\s+(\d+)\s+(?:on\s+\S+\s+)?is\s+(?:already\s+)?in\s+use|address already in use|only one usage of each socket address/i;
+
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const msg = recent[i].message;
+    if (!noVisionProjector && /no vision projector|drop --vision/i.test(msg)) {
+      noVisionProjector = true;
+    }
+    if (!unsupportedArch) {
+      const m = archRe.exec(msg);
+      if (m) unsupportedArch = m[1];
+    }
+    if (!uvSyncMismatch) {
+      const m = uvRe.exec(msg);
+      if (m) {
+        uvSyncMismatch = {
+          pythonPath: m[1].trim(),
+          detail: m[2].trim(),
+          expected: m[3].trim(),
+          projectDir: m[4].trim().replace(/[`'"]+$/g, ""),
+        };
+      }
+    }
+    if (!missingModelPath) {
+      const m = missingRe.exec(msg);
+      if (m) missingModelPath = (m[1] || m[2] || "").trim();
+    }
+    if (!portInUse) {
+      const m = portRe.exec(msg);
+      if (m) {
+        portInUse = true;
+        if (m[1]) portNumber = Number(m[1]);
+      }
+    }
+  }
+
+  return {
+    noVisionProjector,
+    unsupportedArch,
+    uvSyncMismatch,
+    missingModelPath,
+    portInUse,
+    portNumber,
+  };
+}
+
 /**
  * Detecta el error real de Basalt cuando `--max-context` no cabe en VRAM:
  * `--max-context 131072 needs 2480 MiB, 0 MiB available; lower --max-context`.
  */
 export function extractVramOomContextError(logs: LogEntry[]): VramOomError | null {
-  let startIdx = 0;
-  for (let i = logs.length - 1; i >= 0; i--) {
-    if (logs[i].stream === "system" && logs[i].message.includes("Lanzando (PID")) {
-      startIdx = i;
-      break;
-    }
-  }
+  const recent = getLatestLaunchLogs(logs);
   const re = /--max-context\s+(\d+)\s+needs\s+(\d+)\s*MiB,\s*(\d+)\s*MiB\s+available/i;
-  for (let i = logs.length - 1; i >= startIdx; i--) {
-    const match = re.exec(logs[i].message);
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const match = re.exec(recent[i].message);
     if (match) {
       return {
         context: Number(match[1]),

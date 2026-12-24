@@ -6,7 +6,8 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useBasaltStore } from "@/stores/useBasaltStore";
-import { SectionTitle } from "./FormHelpers";
+import { InfoTooltip, SectionTitle } from "./FormHelpers";
+import { PARAM_TOOLTIPS } from "./paramTooltips";
 
 type JsonScope = "engine" | "server" | "model" | "root";
 type ValueType = "string" | "number" | "boolean" | "json";
@@ -106,6 +107,10 @@ export function AdvancedTab() {
         />
 
         <div className="space-y-2">
+          <div className="flex items-center gap-1">
+            <Label htmlFor="extra-cli-args">Flags extra</Label>
+            <InfoTooltip text={PARAM_TOOLTIPS["extra-cli-args"]} label="Flags extra" />
+          </div>
           <Textarea
             id="extra-cli-args"
             aria-label="Flags extra"
@@ -141,7 +146,10 @@ export function AdvancedTab() {
 
         <form onSubmit={handleAddField} className="grid gap-3 md:grid-cols-12">
           <div className="space-y-1.5 md:col-span-2">
-            <Label htmlFor="custom-scope">Sección</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="custom-scope">Sección</Label>
+              <InfoTooltip text={PARAM_TOOLTIPS["custom-scope"]} label="Sección" />
+            </div>
             <Select
               id="custom-scope"
               className="text-xs"
@@ -156,7 +164,10 @@ export function AdvancedTab() {
           </div>
 
           <div className="space-y-1.5 md:col-span-3">
-            <Label htmlFor="custom-key">Clave</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="custom-key">Clave</Label>
+              <InfoTooltip text={PARAM_TOOLTIPS["custom-key"]} label="Clave" />
+            </div>
             <Input
               id="custom-key"
               className="font-mono text-xs"
@@ -167,7 +178,10 @@ export function AdvancedTab() {
           </div>
 
           <div className="space-y-1.5 md:col-span-2">
-            <Label htmlFor="custom-type">Tipo</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="custom-type">Tipo</Label>
+              <InfoTooltip text={PARAM_TOOLTIPS["custom-type"]} label="Tipo" />
+            </div>
             <Select
               id="custom-type"
               className="text-xs"
@@ -182,7 +196,10 @@ export function AdvancedTab() {
           </div>
 
           <div className="space-y-1.5 md:col-span-3">
-            <Label htmlFor="custom-value">Valor</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="custom-value">Valor</Label>
+              <InfoTooltip text={PARAM_TOOLTIPS["custom-value"]} label="Valor" />
+            </div>
             <Input
               id="custom-value"
               className="font-mono text-xs"
@@ -219,9 +236,9 @@ export function AdvancedTab() {
                   className="flex items-center justify-between gap-3 py-1.5 font-mono text-xs transition-colors hover:bg-secondary/25 px-1"
                 >
                   <div className="min-w-0 flex-1 truncate">
-                    <span className="text-zinc-200">{k}</span>
+                    <span className="text-foreground">{k}</span>
                     <span className="text-muted-foreground/50"> : </span>
-                    <span className="text-emerald-300/80">{JSON.stringify(v)}</span>
+                    <span className="text-brand-light">{JSON.stringify(v)}</span>
                   </div>
                   <Button
                     type="button"

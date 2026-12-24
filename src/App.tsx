@@ -29,9 +29,6 @@ const HuggingFaceView = lazy(() =>
 const MonitorView = lazy(() =>
   import("@/features/monitor/MonitorView").then((m) => ({ default: m.MonitorView })),
 );
-const ProfilesView = lazy(() =>
-  import("@/features/profiles/ProfilesView").then((m) => ({ default: m.ProfilesView })),
-);
 const SetupWizard = lazy(() =>
   import("@/features/setup/SetupWizard").then((m) => ({ default: m.SetupWizard })),
 );
@@ -41,7 +38,6 @@ const SHORTCUT_SECTIONS: AppSection[] = [
   "chat",
   "models-hf",
   "agents",
-  "profiles",
   "monitor",
 ];
 
@@ -58,6 +54,7 @@ export default function App() {
   const saveCurrentToActiveProfile = useBasaltStore((s) => s.saveCurrentToActiveProfile);
   const activeProfileId = useBasaltStore((s) => s.settings.activeProfileId);
   const serverPid = useBasaltStore((s) => s.serverSnapshot.pid);
+  const healthReachable = useBasaltStore((s) => Boolean(s.health?.reachable));
   const bootstrap = useBasaltStore((s) => s.bootstrap);
   const appendLogs = useBasaltStore((s) => s.appendLogs);
   const setServerSnapshot = useBasaltStore((s) => s.setServerSnapshot);
@@ -120,7 +117,22 @@ export default function App() {
     };
   }, [bootstrap, appendLogs, setServerSnapshot, upsertHfDownload, applyChatEvent, setUpdateProgress]);
 
-  // Atajos globales: Ctrl+K (paleta), Ctrl+1..6 (vistas), Ctrl+, (Ajustes), Ctrl+S (guardar perfil), Esc.
+  // Evita que soltar un archivo fuera del chat navegue el WebView hacia file:///.
+  useEffect(() => {
+    const preventFileNav = (e: DragEvent) => {
+      if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("dragover", preventFileNav);
+    window.addEventListener("drop", preventFileNav);
+    return () => {
+      window.removeEventListener("dragover", preventFileNav);
+      window.removeEventListener("drop", preventFileNav);
+    };
+  }, []);
+
+  // Atajos globales: Ctrl+K (paleta), Ctrl+1..5 (vistas), Ctrl+, (Ajustes), Ctrl+S (guardar perfil), Esc.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -162,12 +174,13 @@ export default function App() {
     activeProfileId,
   ]);
 
-  // Polling ligero de /health y telemetría en vivo; se pausa cuando la ventana está oculta.
+  // Polling de /health y telemetría en vivo (1 s en Monitor con servidor gestionado o externo); se pausa al ocultar.
   useEffect(() => {
+    const serverLive = serverPid !== null || healthReachable;
     const runTick = () => {
       if (document.hidden) return;
       void pollHealth();
-      if (activeSection === "monitor" && serverPid !== null) {
+      if (activeSection === "monitor") {
         void refreshLoadedModels();
       }
     };
@@ -175,14 +188,21 @@ export default function App() {
       if (!document.hidden) runTick();
     };
     runTick();
-    const intervalMs = serverPid !== null ? 2500 : 8000;
+    const intervalMs =
+      activeSection === "monitor" && serverLive
+        ? 1000
+        : activeSection === "monitor"
+          ? 2500
+          : serverLive
+            ? 2500
+            : 5000;
     const timer = window.setInterval(runTick, intervalMs);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [serverPid, activeSection, pollHealth, refreshLoadedModels]);
+  }, [serverPid, healthReachable, activeSection, pollHealth, refreshLoadedModels]);
 
   // Los avisos informativos se cierran solos; los errores permanecen hasta leerlos o copiarlos.
   useEffect(() => {
@@ -203,7 +223,6 @@ export default function App() {
         {activeSection === "chat" && <ChatView />}
         {activeSection === "models-hf" && <HuggingFaceView />}
         {activeSection === "agents" && <AgentsView />}
-        {activeSection === "profiles" && <ProfilesView />}
         {activeSection === "monitor" && <MonitorView />}
         {wizardOpen && <SetupWizard />}
       </Suspense>

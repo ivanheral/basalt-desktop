@@ -87,7 +87,7 @@ export function HardwareTab() {
             id="eng-vram-reserve"
             label="Reserva VRAM (MiB)"
             keyName="vram-reserve-mib"
-            hint="700 en Windows/WSL2 para Flash-Next y Qwen4-35B."
+            hint="700 en Windows/WSL2 y Linux para Flash-Next y Qwen4-35B."
             value={engine["vram-reserve-mib"]}
             min={0}
             placeholder="auto"

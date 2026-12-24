@@ -162,7 +162,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
         .icon(icon)
         .tooltip(format!("Basalt Desktop — {}", labels.stopped))
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(cfg!(target_os = "linux"))
         .on_menu_event(|app, event| match event.id.as_ref() {
             MENU_SHOW => show_main_window(app),
             MENU_STOP => {

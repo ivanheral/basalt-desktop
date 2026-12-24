@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::models::{now_epoch_ms, AppSettings, DetectedEnvironment, ModelFileInfo, ProfileRecord};
+use crate::models::{
+    now_epoch_ms, AppSettings, DetectedEnvironment, LocalModelEntry, ModelFileInfo, ProfileRecord,
+};
 
 const SETTINGS_FILE: &str = "settings.json";
 const PROFILES_DIR: &str = "profiles";
@@ -104,7 +106,7 @@ impl ConfigManager {
             let mut batch = Vec::new();
             collect_basalt_models(dir, 0, 2, &mut batch)?;
             for m in batch {
-                let key = m.path.to_lowercase();
+                let key = path_dedup_key(&m.path);
                 if seen.insert(key) {
                     models.push(m);
                 }
@@ -112,6 +114,30 @@ impl ConfigManager {
         }
         models.sort_by_key(|a| a.file_name.to_lowercase());
         Ok(models)
+    }
+
+    /// Lista modelos completos (`.basalt`) e incompletos (`.part` / `.basalt.part`) dentro de `dirs`.
+    pub fn list_local_model_entries_in_dirs(
+        &self,
+        dirs: &[PathBuf],
+    ) -> Result<Vec<LocalModelEntry>, String> {
+        let mut items = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for dir in dirs {
+            if !dir.is_dir() {
+                continue;
+            }
+            let mut batch = Vec::new();
+            collect_local_model_entries(dir, 0, 2, &mut batch)?;
+            for item in batch {
+                let key = path_dedup_key(&item.path);
+                if seen.insert(key) {
+                    items.push(item);
+                }
+            }
+        }
+        items.sort_by_key(|a| (!a.complete, a.file_name.to_lowercase()));
+        Ok(items)
     }
 
     /// Crea perfiles iniciales si todavía no existe ninguno.
@@ -337,7 +363,7 @@ pub fn detect_environment(current: &AppSettings) -> DetectedEnvironment {
     let mut push_exe = |p: PathBuf| {
         if p.is_file() {
             let s = p.to_string_lossy().into_owned();
-            if seen_exe.insert(s.to_lowercase()) {
+            if seen_exe.insert(path_dedup_key(&s)) {
                 executables.push(s);
             }
         }
@@ -363,7 +389,7 @@ pub fn detect_environment(current: &AppSettings) -> DetectedEnvironment {
     let mut push_dir = |p: PathBuf| {
         if p.is_dir() {
             let s = p.to_string_lossy().into_owned();
-            if seen_dirs.insert(s.to_lowercase()) {
+            if seen_dirs.insert(path_dedup_key(&s)) {
                 models_dirs.push(s);
             }
         }
@@ -402,7 +428,7 @@ pub fn detect_environment(current: &AppSettings) -> DetectedEnvironment {
             dirs_with_models.push(dir_str.clone());
         }
         for model in batch {
-            if seen_models.insert(model.path.to_lowercase()) {
+            if seen_models.insert(path_dedup_key(&model.path)) {
                 discovered_models.push(model);
             }
         }
@@ -492,14 +518,32 @@ fn find_all_common_basalt_executables(binary_name: &str) -> Vec<PathBuf> {
     found
 }
 
-/// Devuelve el directorio home del usuario de forma multiplataforma.
-pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
+/// Clave de deduplicación de rutas: insensible a mayúsculas en Windows y sensible en Unix.
+pub fn path_dedup_key(raw: &str) -> String {
+    if cfg!(windows) {
+        raw.to_lowercase()
+    } else {
+        raw.to_string()
+    }
 }
 
-fn collect_candidate_home_roots() -> Vec<PathBuf> {
+/// Devuelve el directorio home del usuario de forma multiplataforma.
+pub fn home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+    }
+}
+
+pub(crate) fn collect_candidate_home_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(home_path) = home_dir() {
         roots.push(home_path.join("basalt"));
@@ -555,7 +599,7 @@ fn collect_basalt_roots(executables: &[String]) -> Vec<PathBuf> {
         if !root.is_dir() {
             continue;
         }
-        let key = root.to_string_lossy().to_lowercase();
+        let key = path_dedup_key(&root.to_string_lossy());
         if seen.insert(key) {
             out.push(root);
         }
@@ -703,6 +747,117 @@ fn collect_basalt_models(
         }
     }
     Ok(())
+}
+
+fn collect_local_model_entries(
+    dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    out: &mut Vec<LocalModelEntry>,
+) -> Result<(), String> {
+    let entries =
+        fs::read_dir(dir).map_err(|e| format!("no se pudo listar '{}': {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() && depth < max_depth {
+            collect_local_model_entries(&path, depth + 1, max_depth, out)?;
+        } else if meta.is_file() {
+            let file_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let lower = file_name.to_lowercase();
+            let complete = lower.ends_with(".basalt");
+            let partial = lower.ends_with(".part") || lower.ends_with(".tmp");
+            if !complete && !partial {
+                continue;
+            }
+            let name = if complete {
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&file_name)
+                    .to_string()
+            } else {
+                file_name
+                    .trim_end_matches(".part")
+                    .trim_end_matches(".PART")
+                    .trim_end_matches(".tmp")
+                    .trim_end_matches(".TMP")
+                    .trim_end_matches(".basalt")
+                    .trim_end_matches(".BASALT")
+                    .to_string()
+            };
+            let modified_at_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64);
+            out.push(LocalModelEntry {
+                name,
+                file_name,
+                path: path.to_string_lossy().into_owned(),
+                size_bytes: meta.len(),
+                complete,
+                modified_at_ms,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Elimina de forma segura un archivo de modelo `.basalt` o descarga incompleta (`.part`/`.tmp`)
+/// verificando que esté dentro de una de las carpetas de modelos permitidas.
+pub fn delete_local_model_file(path: &Path, allowed_dirs: &[PathBuf]) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("el archivo '{}' no existe", path.display()));
+    }
+    let sym_meta = fs::symlink_metadata(path)
+        .map_err(|e| format!("no se pudo inspeccionar '{}': {e}", path.display()))?;
+    if sym_meta.file_type().is_symlink() {
+        return Err("no se permite eliminar enlaces simbólicos por seguridad".to_string());
+    }
+    if !sym_meta.is_file() {
+        return Err("solo se permite eliminar archivos individuales de modelo".to_string());
+    }
+    let lower_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    if !(lower_name.ends_with(".basalt")
+        || lower_name.ends_with(".part")
+        || lower_name.ends_with(".tmp"))
+    {
+        return Err(
+            "solo se permite eliminar archivos de modelo (.basalt) o parciales (.part / .tmp)"
+                .to_string(),
+        );
+    }
+
+    let canon_target = fs::canonicalize(path)
+        .map_err(|e| format!("no se pudo resolver la ruta real '{}': {e}", path.display()))?;
+    let mut inside_allowed = false;
+    for dir in allowed_dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        if let Ok(canon_dir) = fs::canonicalize(dir) {
+            if canon_target.starts_with(&canon_dir) {
+                inside_allowed = true;
+                break;
+            }
+        }
+    }
+    if !inside_allowed {
+        return Err("el archivo está fuera de las carpetas de modelos configuradas".to_string());
+    }
+
+    fs::remove_file(&canon_target)
+        .map_err(|e| format!("no se pudo eliminar '{}': {e}", path.display()))
 }
 
 /// Valida que el ID de perfil contenga solo caracteres seguros (evita path traversal).

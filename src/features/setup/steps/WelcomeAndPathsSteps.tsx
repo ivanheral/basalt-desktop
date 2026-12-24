@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/select";
 import { LOCALE_OPTIONS, type Locale } from "@/i18n/translations";
 import { useI18n } from "@/i18n/useI18n";
 import { openExternalUrl } from "@/lib/tauri";
+import { isWindowsPlatform, pathsEqual } from "@/lib/utils";
 import { formatBytes } from "@/schemas/basaltConfig";
 import type { SystemInspection } from "@/types/config";
 import type { WizardFormState } from "./shared";
@@ -154,7 +155,10 @@ export function PathsStep({
           id="wiz-install-root"
           label="Carpeta base de instalación / workspace"
           value={form.installRoot}
-          placeholder={inspection?.defaultInstallRoot || "C:\\Users\\...\\basalt"}
+          placeholder={
+            inspection?.defaultInstallRoot ||
+            (isWindowsPlatform() ? "C:\\Users\\...\\basalt" : "~/basalt")
+          }
           browseTitle="Seleccionar carpeta base"
           onChange={(v) => onChange({ installRoot: v })}
           onBrowse={() =>
@@ -223,7 +227,7 @@ export function PathsStep({
               {detectedExecutables.length > 1 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {detectedExecutables.map((exe) => {
-                    const selected = exe.toLowerCase() === form.basaltExecutable.toLowerCase();
+                    const selected = pathsEqual(exe, form.basaltExecutable);
                     return (
                       <button
                         key={exe}

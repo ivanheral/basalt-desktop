@@ -25,6 +25,15 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-brand: var(--brand);
+  --color-brand-light: var(--brand-light);
+  --color-brand-deep: var(--brand-deep);
+  --color-stone-950: #0e1114;
+  --color-stone-800: #222a31;
+  --color-stone-700: #2c353e;
+  --color-stone-600: #3a4550;
+  --color-stone-500: #6b7782;
+  --color-stone-400: #7c8893;
+  --color-stone-300: #8e9aa5;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -33,32 +42,38 @@
   --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, monospace;
 }
 
+/* Paleta oficial del logo Basalt (basalt-mark.svg + favicon.svg):
+ * Piedra volcánica: #0E1114 · #222A31 · #2C353E · #3A4550 · #6B7782 · #7C8893 · #8E9AA5
+ * Núcleo brasa:     #FFC566 · #F2662B · #C9461C
+ */
 :root,
 .dark {
   color-scheme: dark;
   --radius: 0.5rem;
-  --background: #09090b;
-  --foreground: #f4f4f5;
-  --card: #0e0f12;
-  --card-foreground: #f4f4f5;
-  --popover: #111216;
-  --popover-foreground: #f4f4f5;
-  --primary: #f4f4f5;
-  --primary-foreground: #09090b;
-  --secondary: #18191e;
-  --secondary-foreground: #d4d4d8;
-  --muted: #141519;
-  --muted-foreground: #9499a6;
-  --accent: #1c1e24;
-  --accent-foreground: #f4f4f5;
-  --destructive: #ef4444;
-  --destructive-foreground: #fafafa;
-  --success: #34d399;
-  --warning: #fbbf24;
-  --brand: #e07a42;
-  --border: #1e2027;
-  --input: #23252d;
-  --ring: #52525b;
+  --background: #0e1114;
+  --foreground: #e8ecef;
+  --card: color-mix(in srgb, #222a31 44%, #0e1114);
+  --card-foreground: #e8ecef;
+  --popover: color-mix(in srgb, #222a31 86%, #0e1114);
+  --popover-foreground: #e8ecef;
+  --primary: #f2662b;
+  --primary-foreground: #0e1114;
+  --secondary: #222a31;
+  --secondary-foreground: #e8ecef;
+  --muted: #222a31;
+  --muted-foreground: #8e9aa5;
+  --accent: #2c353e;
+  --accent-foreground: #e8ecef;
+  --destructive: #c9461c;
+  --destructive-foreground: #e8ecef;
+  --success: #ffc566;
+  --warning: #f2662b;
+  --brand: #f2662b;
+  --brand-light: #ffc566;
+  --brand-deep: #c9461c;
+  --border: #2c353e;
+  --input: #3a4550;
+  --ring: #f2662b;
 }
 
 @layer base {
@@ -73,10 +88,10 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  /* Barras de desplazamiento sutiles */
+  /* Barras de desplazamiento discretas con tonos de piedra volcánica */
   * {
     scrollbar-width: thin;
-    scrollbar-color: #27272a transparent;
+    scrollbar-color: #2c353e transparent;
   }
 
   *::-webkit-scrollbar {
@@ -89,45 +104,47 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #27272a;
+    background-color: #2c353e;
     border-radius: 9999px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #3f3f46;
+    background-color: #3a4550;
   }
 
   ::selection {
-    background-color: color-mix(in srgb, var(--brand) 28%, transparent);
+    background-color: color-mix(in srgb, #f2662b 28%, transparent);
     color: var(--foreground);
   }
 }
 
-/* Tema claro opcional */
+/* Tema claro derivado del favicon oficial (favicon.svg) */
 .light {
   color-scheme: light;
-  --background: #f5f6f8;
-  --foreground: #111419;
-  --card: #ffffff;
-  --card-foreground: #111419;
-  --popover: #ffffff;
-  --popover-foreground: #111419;
-  --primary: #111419;
-  --primary-foreground: #f8fafc;
-  --secondary: #e9ecf1;
-  --secondary-foreground: #1f2937;
-  --muted: #eef0f4;
-  --muted-foreground: #4b5563;
-  --accent: #e5e9f0;
-  --accent-foreground: #111419;
-  --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --success: #059669;
-  --warning: #d97706;
-  --brand: #d96426;
-  --border: #d8dee6;
-  --input: #cbd3de;
-  --ring: #64748b;
+  --background: #eef1f3;
+  --foreground: #0e1114;
+  --card: #f7f8f9;
+  --card-foreground: #0e1114;
+  --popover: #f7f8f9;
+  --popover-foreground: #0e1114;
+  --primary: #c9461c;
+  --primary-foreground: #eef1f3;
+  --secondary: color-mix(in srgb, #5a6670 14%, #eef1f3);
+  --secondary-foreground: #3a444e;
+  --muted: color-mix(in srgb, #5a6670 10%, #eef1f3);
+  --muted-foreground: #4a5560;
+  --accent: color-mix(in srgb, #5a6670 20%, #eef1f3);
+  --accent-foreground: #0e1114;
+  --destructive: #c9461c;
+  --destructive-foreground: #eef1f3;
+  --success: #3a444e;
+  --warning: #f2662b;
+  --brand: #f2662b;
+  --brand-light: #ffc566;
+  --brand-deep: #c9461c;
+  --border: color-mix(in srgb, #5a6670 28%, transparent);
+  --input: color-mix(in srgb, #4a5560 35%, transparent);
+  --ring: #c9461c;
 }
 
 /* Densidad compacta opcional */

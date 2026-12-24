@@ -1,34 +1,13 @@
 import { create } from "zustand";
 import type { ThroughputSample } from "@/types/config";
 
-const STORAGE_KEY = "basalt-desktop-throughput-v1";
+const LEGACY_STORAGE_KEY = "basalt-desktop-throughput-v1";
 const MAX_SAMPLES = 80;
 
-function loadSamples(): ThroughputSample[] {
-  if (typeof window === "undefined") return [];
+// Limpia datos persistidos antiguos: el rendimiento solo vive durante la sesión actual.
+if (typeof window !== "undefined") {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (s): s is ThroughputSample =>
-          Boolean(s) &&
-          typeof s.id === "string" &&
-          typeof s.timestampMs === "number" &&
-          (typeof s.decodeTokPerSec === "number" || typeof s.prefillTokPerSec === "number"),
-      )
-      .slice(-MAX_SAMPLES);
-  } catch {
-    return [];
-  }
-}
-
-function saveSamples(samples: ThroughputSample[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(samples.slice(-MAX_SAMPLES)));
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     // Silencioso si localStorage no está disponible.
   }
@@ -68,9 +47,9 @@ interface ThroughputStore {
   clearSamples: () => void;
 }
 
-/** Historial persistente de velocidad real (`tok/s`) capturado desde `/v1/status`, logs y Chat. */
+/** Historial en memoria de velocidad real (`tok/s`); se reinicia al cerrar la app. */
 export const useThroughputStore = create<ThroughputStore>()((set, get) => ({
-  samples: loadSamples(),
+  samples: [],
 
   recordSample: (sample) => {
     if (
@@ -83,11 +62,9 @@ export const useThroughputStore = create<ThroughputStore>()((set, get) => ({
     if (existing.some((s) => s.id === sample.id)) return;
     const next = [...existing, sample].slice(-MAX_SAMPLES);
     set({ samples: next });
-    saveSamples(next);
   },
 
   clearSamples: () => {
     set({ samples: [] });
-    saveSamples([]);
   },
 }));

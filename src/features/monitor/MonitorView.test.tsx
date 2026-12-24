@@ -49,14 +49,56 @@ describe("MonitorView (unificado)", () => {
         ],
         telemetry: {
           uptimeS: 3720,
+          driver: "580.12",
+          cuda: "13.1",
+          cpuPct: 24.5,
+          diskReadMb: 112.4,
+          liveState: "generating",
+          liveTokS: 44.2,
           gpu: {
+            index: 0,
             name: "NVIDIA RTX 5090",
+            bus: "0000:01:00.0",
             usedMib: 20480,
             totalMib: 32768,
+            peakMib: 22528,
             utilPct: 75,
             tempC: 62,
             powerW: 410,
+            powerLimitW: 575,
+            smClockMhz: 2790,
+            memClockMhz: 14001,
+            pcieGen: 5,
+            pcieGenMax: 5,
+            pcieWidth: 16,
+            pcieRxMb: 920,
+            pcieTxMb: 280,
+            h2dGbps: 49.2,
+            source: "metrics",
           },
+          gpus: [
+            {
+              index: 0,
+              name: "NVIDIA RTX 5090",
+              bus: "0000:01:00.0",
+              usedMib: 20480,
+              totalMib: 32768,
+              peakMib: 22528,
+              utilPct: 75,
+              tempC: 62,
+              powerW: 410,
+              powerLimitW: 575,
+              smClockMhz: 2790,
+              memClockMhz: 14001,
+              pcieGen: 5,
+              pcieGenMax: 5,
+              pcieWidth: 16,
+              pcieRxMb: 920,
+              pcieTxMb: 280,
+              h2dGbps: 49.2,
+              source: "metrics",
+            },
+          ],
           ram: { usedGib: 16.4, totalGib: 64.0 },
           concurrency: { running: 1, queued: 0 },
           lastTimings: null,
@@ -73,34 +115,83 @@ describe("MonitorView (unificado)", () => {
     });
   });
 
-  it("muestra gráfico tok/s, aviso de unknown argument, telemetría, modelos y sub-pestaña Entorno", () => {
+  it("muestra gráfico tok/s, aviso de unknown argument, telemetría minimalista, logs simples y sub-pestaña Entorno", () => {
     render(<MonitorView />);
     expect(screen.getByText("Rendimiento en tiempo real (tok/s)")).toBeInTheDocument();
     expect(screen.getAllByText(/42\.5/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("El modelo rechazó argumentos desconocidos al arrancar")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Quitar y reintentar.*--drafter/ })).toBeInTheDocument();
     expect(screen.getByText("Telemetría en vivo")).toBeInTheDocument();
-    expect(screen.getByText("NVIDIA RTX 5090")).toBeInTheDocument();
-    expect(screen.getByText("swift-qwen4-35b")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Descargar" })).toBeInTheDocument();
-    expect(screen.getByText("PID 4242")).toBeInTheDocument();
-    expect(screen.getByText("Externo")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Parar todos" })).toBeEnabled();
+    expect(screen.getByText(/NVIDIA RTX 5090/)).toBeInTheDocument();
+    expect(screen.getByText(/2790\/14001 MHz/)).toBeInTheDocument();
+    expect(screen.getByText(/Gen5\/5×16/)).toBeInTheDocument();
+    expect(screen.getByText(/410\/575 W/)).toBeInTheDocument();
+    // Sección "Modelos y procesos activos" eliminada.
+    expect(screen.queryByText("Modelos y procesos activos")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Descargar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Parar todos" })).not.toBeInTheDocument();
+    // Consola de logs muestra solo el log sin barra de filtros/botones.
+    expect(screen.getByText("Lanzando (PID 100): basalt serve")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Filtrar…")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Auto-scroll" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Exportar" })).not.toBeInTheDocument();
+    // Solo queda el botón icono de limpiar del gráfico tok/s, ninguno en la consola de logs.
+    expect(screen.getAllByRole("button", { name: "Limpiar" })).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("tab", { name: "Entorno y Doctor" }));
     expect(screen.getByText("Rutas del entorno local")).toBeInTheDocument();
   });
 
-  it("permite cambiar el diseño del gráfico de tokens entre Área, Barras y Línea", () => {
+  it("no persiste muestras de rendimiento tok/s en localStorage", () => {
+    const store = new Map<string, string>();
+    const origDesc = Object.getOwnPropertyDescriptor(window, "localStorage");
+    Object.defineProperty(window, "localStorage", {
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+        clear: () => store.clear(),
+        key: (i: number) => Array.from(store.keys())[i] ?? null,
+        get length() {
+          return store.size;
+        },
+      } as Storage,
+      configurable: true,
+    });
+    try {
+      useThroughputStore.getState().recordSample({
+        id: "mem-only-1",
+        timestampMs: Date.now(),
+        decodeTokPerSec: 88,
+        prefillTokPerSec: 1200,
+        promptTokens: 100,
+        outputTokens: 50,
+        cachedTokens: 0,
+        source: "chat",
+      });
+      expect(store.get("basalt-desktop-throughput-v1")).toBeUndefined();
+      expect(useThroughputStore.getState().samples.some((s) => s.id === "mem-only-1")).toBe(true);
+    } finally {
+      if (origDesc) Object.defineProperty(window, "localStorage", origDesc);
+      else Reflect.deleteProperty(window, "localStorage");
+    }
+  });
+
+  it("renderiza únicamente el gráfico de área y lo mantiene visible tras limpiarlo", () => {
     render(<MonitorView />);
     const svg = screen.getByRole("img", { name: "Rendimiento en tiempo real (tok/s)" });
     expect(svg).toHaveAttribute("data-chart-design", "area");
+    expect(screen.queryByRole("button", { name: "Barras" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Línea" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Barras" }));
-    expect(svg).toHaveAttribute("data-chart-design", "bars");
-
-    fireEvent.click(screen.getByRole("button", { name: "Línea" }));
-    expect(svg).toHaveAttribute("data-chart-design", "line");
+    fireEvent.click(screen.getByRole("button", { name: "Limpiar" }));
+    expect(useThroughputStore.getState().samples).toHaveLength(0);
+    expect(screen.getByRole("img", { name: "Rendimiento en tiempo real (tok/s)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ir a Chat" })).toBeInTheDocument();
   });
 
   it("extrae tok/s reales desde líneas de log de Basalt", () => {
@@ -112,5 +203,31 @@ describe("MonitorView (unificado)", () => {
     expect(parsed?.decodeTokPerSec).toBe(40.9);
     expect(parsed?.promptTokens).toBe(15455);
     expect(parsed?.outputTokens).toBe(85);
+  });
+
+  it("muestra acciones guiadas para sin vision, arquitectura no soportada y uv.lock incompatible", () => {
+    useBasaltStore.setState({
+      logs: [
+        { id: 1, timestampMs: 1, stream: "system", level: "info", message: "Lanzando (PID 700): basalt.exe" },
+        { id: 2, timestampMs: 2, stream: "stderr", level: "error", message: "this model file has no vision projector (vision/mmproj); drop --vision" },
+        { id: 3, timestampMs: 3, stream: "stderr", level: "error", message: "no dialect for architecture 'nemotron_h_moe'" },
+        {
+          id: 4,
+          timestampMs: 4,
+          stream: "stderr",
+          level: "error",
+          message:
+            "the Python environment of C:\\py\\python.exe has pillow 12.3.0 (uv.lock: 13.0.0): run `uv sync` in C:\\basalt-src",
+        },
+      ],
+    });
+
+    render(<MonitorView />);
+    expect(screen.getByText("Este modelo no incluye proyector de visión")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Quitar --vision y reintentar" })).toBeInTheDocument();
+    expect(screen.getByText("Arquitectura no soportada por este binario")).toBeInTheDocument();
+    expect(screen.getByText("nemotron_h_moe")).toBeInTheDocument();
+    expect(screen.getByText("Entorno Python incompatible con uv.lock")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ejecutar uv sync y reintentar" })).toBeInTheDocument();
   });
 });

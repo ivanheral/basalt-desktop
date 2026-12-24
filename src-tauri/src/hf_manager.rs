@@ -13,7 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
 use crate::platform::{
-    build_http_client, compute_percent, create_buffered_writer, sha256_file_hex,
+    build_http_client, compute_percent, create_buffered_writer, sha256_file_hex_with_progress,
 };
 use crate::system_inspector::query_disk_space;
 
@@ -97,6 +97,31 @@ impl HfManager {
         }
     }
 
+    /// Cancela cualquier descarga activa cuyo destino `.basalt` o `.part` coincida con `target_path`.
+    pub async fn cancel_matching_path(&self, target_path: &Path) -> bool {
+        let Some(raw_target_name) = target_path.file_name().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        let target_norm = crate::config_manager::path_dedup_key(raw_target_name);
+        let target_base = target_norm.strip_suffix(".part").unwrap_or(&target_norm);
+        let guard = self.active.lock().await;
+        let mut matched = false;
+        for (id, flag) in guard.iter() {
+            if let Some((_, file_path)) = id.split_once("::") {
+                let Some(raw_name) = Path::new(file_path).file_name().and_then(|s| s.to_str())
+                else {
+                    continue;
+                };
+                let name = crate::config_manager::path_dedup_key(raw_name);
+                if !name.is_empty() && name == target_base {
+                    flag.store(true, Ordering::SeqCst);
+                    matched = true;
+                }
+            }
+        }
+        matched
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn download_file(
         &self,
@@ -157,95 +182,6 @@ impl HfManager {
         self.active.lock().await.remove(&download_id);
         result
     }
-    /// Descarga un archivo fuente de un repo HF (`.gguf`, `.safetensors`, `.json`, `.txt`, `.model`)
-    /// preservando subrutas dentro de `dest_dir` para poder convertirlo con `tools/convert/convert.py`.
-    pub async fn download_source_file(
-        &self,
-        app: AppHandle,
-        repo_id_raw: String,
-        file_path_raw: String,
-        dest_dir_raw: String,
-        token: Option<String>,
-        expected_sha256: Option<String>,
-    ) -> Result<HfDownloadProgress, String> {
-        let repo_id = normalize_repo_id(&repo_id_raw)?;
-        let file_path = validate_repo_file_path(&file_path_raw)?;
-        let lower = file_path.to_lowercase();
-        let allowed = [
-            ".gguf",
-            ".safetensors",
-            ".json",
-            ".txt",
-            ".model",
-            ".tiktoken",
-        ]
-        .iter()
-        .any(|ext| lower.ends_with(ext));
-        if !allowed {
-            return Err(format!(
-                "extensión no permitida para conversión: '{file_path}'"
-            ));
-        }
-
-        let dest_dir = PathBuf::from(dest_dir_raw.trim());
-        if dest_dir_raw.trim().is_empty() {
-            return Err("debes seleccionar una carpeta de destino".to_string());
-        }
-        let final_path = dest_dir.join(file_path.replace('/', std::path::MAIN_SEPARATOR_STR));
-        if let Some(parent) = final_path.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|e| format!("no se pudo crear '{}': {e}", parent.display()))?;
-        }
-        let file_name = final_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| "nombre de archivo inválido".to_string())?
-            .to_string();
-        let part_path = PathBuf::from(format!("{}.part", final_path.display()));
-        let download_id = format!("src::{repo_id}::{file_path}");
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-
-        {
-            let mut guard = self.active.lock().await;
-            if guard.contains_key(&download_id) {
-                return Err(format!("ya hay una descarga en curso para '{file_name}'"));
-            }
-            guard.insert(download_id.clone(), Arc::clone(&cancel_flag));
-        }
-
-        let result = run_streaming_download(
-            &self.client,
-            &app,
-            &download_id,
-            &repo_id,
-            &file_path,
-            &file_name,
-            &final_path,
-            &part_path,
-            token.as_deref(),
-            expected_sha256.as_deref(),
-            &cancel_flag,
-        )
-        .await;
-
-        self.active.lock().await.remove(&download_id);
-        result
-    }
-}
-
-/// Archivo convertible detectado en un repositorio Hugging Face (`.gguf`, `.safetensors`, config).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HfRepoFiles {
-    pub repo_id: String,
-    pub repo_kind: String, // "basalt" | "gguf" | "checkpoint" | "mixed" | "unknown"
-    pub basalt_files: Vec<HfBasaltFile>,
-    pub convertible_files: Vec<HfBasaltFile>,
-    #[serde(default)]
-    pub gguf_architecture: Option<String>,
-    #[serde(default)]
-    pub base_model: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -260,7 +196,7 @@ async fn run_streaming_download(
     part_path: &Path,
     token: Option<&str>,
     expected_sha256: Option<&str>,
-    cancel_flag: &AtomicBool,
+    cancel_flag: &Arc<AtomicBool>,
 ) -> Result<HfDownloadProgress, String> {
     let url = build_hf_download_url(repo_id, file_path);
 
@@ -305,113 +241,228 @@ async fn run_streaming_download(
         let _ = app.emit(EVENT_HF_PROGRESS, &progress);
         return Err(msg.to_string());
     }
-    if status == StatusCode::RANGE_NOT_SATISFIABLE {
-        // El archivo parcial ya tiene el tamaño completo o mayor; lo verificamos con HEAD/reinicio.
-        let _ = tokio::fs::remove_file(part_path).await;
-        let msg = "el archivo parcial no coincide con el tamaño remoto; reintenta la descarga";
-        progress.status = "error".to_string();
-        progress.error = Some(msg.to_string());
-        let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-        return Err(msg.to_string());
-    }
-    if !status.is_success() {
-        let msg = format!("Hugging Face respondió HTTP {status}");
-        progress.status = "error".to_string();
-        progress.error = Some(msg.clone());
-        let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-        return Err(msg);
-    }
+    let mut downloaded: u64;
+    let start_offset: u64;
+    let total_bytes: Option<u64>;
+    let started_at = Instant::now();
 
-    let resumed = status == StatusCode::PARTIAL_CONTENT && existing_bytes > 0;
-    let start_offset = if resumed { existing_bytes } else { 0 };
-    let total_bytes = parse_total_size(response.headers(), start_offset);
-
-    // Verifica espacio disponible en disco antes de descargar archivos grandes.
-    if let (Some(total), Some(parent)) = (total_bytes, final_path.parent()) {
-        let remaining = total.saturating_sub(start_offset);
-        if let Some(free) = query_disk_space(parent).free_bytes {
-            let margin = 128 * 1024 * 1024;
-            if remaining > 0 && free < remaining.saturating_add(margin) {
+    if status == StatusCode::RANGE_NOT_SATISFIABLE && existing_bytes > 0 {
+        // En 416 solo usamos Content-Range (no Content-Length, que suele ser el tamaño del cuerpo de error).
+        let mut remote_len = response
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|cr| cr.rsplit_once('/'))
+            .and_then(|(_, total)| total.trim().parse::<u64>().ok());
+        if remote_len.is_none() {
+            let mut head_req = client.head(&url);
+            if let Some(tok) = token.map(str::trim).filter(|s| !s.is_empty()) {
+                head_req = head_req.header(AUTHORIZATION, format!("Bearer {tok}"));
+            }
+            if let Ok(resp) = head_req.send().await {
+                if resp.status().is_success() {
+                    remote_len = resp
+                        .headers()
+                        .get("x-linked-size")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .or_else(|| resp.content_length());
+                }
+            }
+        }
+        if remote_len.is_none() {
+            // Respaldo con GET Range: bytes=0-0 (Hugging Face devuelve Content-Range: bytes 0-0/TOTAL).
+            let mut probe_req = client.get(&url).header(RANGE, "bytes=0-0");
+            if let Some(tok) = token.map(str::trim).filter(|s| !s.is_empty()) {
+                probe_req = probe_req.header(AUTHORIZATION, format!("Bearer {tok}"));
+            }
+            if let Ok(resp) = probe_req.send().await {
+                remote_len = resp
+                    .headers()
+                    .get("content-range")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|cr| cr.rsplit_once('/'))
+                    .and_then(|(_, total)| total.trim().parse::<u64>().ok())
+                    .or_else(|| {
+                        resp.headers()
+                            .get("x-linked-size")
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|s| s.parse::<u64>().ok())
+                    });
+            }
+        }
+        if remote_len == Some(existing_bytes) {
+            downloaded = existing_bytes;
+            start_offset = existing_bytes;
+            total_bytes = remote_len;
+        } else if let Some(actual_remote) = remote_len {
+            if existing_bytes > actual_remote {
+                let _ = tokio::fs::remove_file(part_path).await;
                 let msg = format!(
-                    "espacio insuficiente en disco (faltan ~{} MiB)",
-                    remaining.saturating_sub(free.saturating_sub(margin)) / (1024 * 1024)
+                    "el archivo parcial ({existing_bytes} B) supera el tamaño remoto ({actual_remote} B); reintenta la descarga"
                 );
                 progress.status = "error".to_string();
                 progress.error = Some(msg.clone());
                 let _ = app.emit(EVENT_HF_PROGRESS, &progress);
                 return Err(msg);
             }
-        }
-    }
-
-    let mut file = create_buffered_writer(part_path, resumed).await?;
-
-    let mut downloaded = start_offset;
-    let started_at = Instant::now();
-    let mut last_emit = Instant::now();
-    let mut stream = response.bytes_stream();
-
-    progress.status = "downloading".to_string();
-    progress.downloaded_bytes = downloaded;
-    progress.total_bytes = total_bytes;
-    progress.percent = compute_percent(downloaded, total_bytes);
-    let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-
-    while let Some(chunk_res) = stream.next().await {
-        if cancel_flag.load(Ordering::SeqCst) {
-            let _ = file.flush().await;
-            progress.status = "cancelled".to_string();
-            progress.downloaded_bytes = downloaded;
-            progress.percent = compute_percent(downloaded, total_bytes);
-            progress.speed_bytes_per_sec = 0.0;
+            let msg = format!(
+                "el servidor rechazó reanudar (HTTP 416) con tamaño local {existing_bytes} B de {actual_remote} B; se conservó el .part"
+            );
+            progress.status = "error".to_string();
+            progress.error = Some(msg.clone());
             let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-            return Ok(progress);
+            return Err(msg);
+        } else {
+            // Nunca borramos un .part si no se pudo confirmar el tamaño remoto.
+            let msg = "no se pudo confirmar el tamaño remoto tras HTTP 416; se conservó el archivo .part para reintentar";
+            progress.status = "error".to_string();
+            progress.error = Some(msg.to_string());
+            let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+            return Err(msg.to_string());
         }
+    } else if !status.is_success() {
+        let msg = format!("Hugging Face respondió HTTP {status}");
+        progress.status = "error".to_string();
+        progress.error = Some(msg.clone());
+        let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+        return Err(msg);
+    } else {
+        let resumed = status == StatusCode::PARTIAL_CONTENT && existing_bytes > 0;
+        start_offset = if resumed { existing_bytes } else { 0 };
+        total_bytes = parse_total_size(response.headers(), start_offset);
 
-        let chunk = match chunk_res {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = file.flush().await;
-                let msg = format!("conexión interrumpida durante la descarga: {e}");
-                progress.status = "error".to_string();
-                progress.downloaded_bytes = downloaded;
-                progress.error = Some(msg.clone());
-                let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-                return Err(msg);
+        // Verifica espacio disponible en disco antes de descargar archivos grandes.
+        if let (Some(total), Some(parent)) = (total_bytes, final_path.parent()) {
+            let remaining = total.saturating_sub(start_offset);
+            if let Some(free) = query_disk_space(parent).free_bytes {
+                let margin = 128 * 1024 * 1024;
+                if remaining > 0 && free < remaining.saturating_add(margin) {
+                    let msg = format!(
+                        "espacio insuficiente en disco (faltan ~{} MiB)",
+                        remaining.saturating_sub(free.saturating_sub(margin)) / (1024 * 1024)
+                    );
+                    progress.status = "error".to_string();
+                    progress.error = Some(msg.clone());
+                    let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                    return Err(msg);
+                }
             }
-        };
-
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("error al escribir en disco: {e}"))?;
-        downloaded += chunk.len() as u64;
-
-        if last_emit.elapsed() >= Duration::from_millis(200) {
-            let elapsed = started_at.elapsed().as_secs_f64().max(0.001);
-            let session_bytes = downloaded.saturating_sub(start_offset) as f64;
-            progress.downloaded_bytes = downloaded;
-            progress.total_bytes = total_bytes;
-            progress.percent = compute_percent(downloaded, total_bytes);
-            progress.speed_bytes_per_sec = session_bytes / elapsed;
-            let _ = app.emit(EVENT_HF_PROGRESS, &progress);
-            last_emit = Instant::now();
         }
-    }
 
-    file.flush()
-        .await
-        .map_err(|e| format!("error al volcar datos a disco: {e}"))?;
-    drop(file);
+        let mut file = create_buffered_writer(part_path, resumed).await?;
+
+        downloaded = start_offset;
+        let mut last_emit = Instant::now();
+        let mut stream = response.bytes_stream();
+
+        progress.status = "downloading".to_string();
+        progress.downloaded_bytes = downloaded;
+        progress.total_bytes = total_bytes;
+        progress.percent = compute_percent(downloaded, total_bytes);
+        let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+
+        while let Some(chunk_res) = stream.next().await {
+            if cancel_flag.load(Ordering::SeqCst) {
+                let _ = file.flush().await;
+                progress.status = "cancelled".to_string();
+                progress.downloaded_bytes = downloaded;
+                progress.percent = compute_percent(downloaded, total_bytes);
+                progress.speed_bytes_per_sec = 0.0;
+                let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                return Ok(progress);
+            }
+
+            let chunk = match chunk_res {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = file.flush().await;
+                    let msg = format!("conexión interrumpida durante la descarga: {e}");
+                    progress.status = "error".to_string();
+                    progress.downloaded_bytes = downloaded;
+                    progress.error = Some(msg.clone());
+                    let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                    return Err(msg);
+                }
+            };
+
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("error al escribir en disco: {e}"))?;
+            downloaded += chunk.len() as u64;
+
+            if last_emit.elapsed() >= Duration::from_millis(200) {
+                let elapsed = started_at.elapsed().as_secs_f64().max(0.001);
+                let session_bytes = downloaded.saturating_sub(start_offset) as f64;
+                progress.downloaded_bytes = downloaded;
+                progress.total_bytes = total_bytes;
+                progress.percent = compute_percent(downloaded, total_bytes);
+                progress.speed_bytes_per_sec = session_bytes / elapsed;
+                let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                last_emit = Instant::now();
+            }
+        }
+
+        file.flush()
+            .await
+            .map_err(|e| format!("error al volcar datos a disco: {e}"))?;
+        drop(file);
+    }
 
     if let Some(expected) = expected_sha256
         .map(str::trim)
         .map(|s| s.trim_start_matches("sha256:").to_ascii_lowercase())
         .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
     {
+        let total_for_hash = total_bytes.or(Some(downloaded));
+        progress.status = "verifying".to_string();
+        progress.downloaded_bytes = 0;
+        progress.total_bytes = total_for_hash;
+        progress.percent = Some(0.0);
+        progress.speed_bytes_per_sec = 0.0;
+        let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+
         let part_clone = part_path.to_path_buf();
-        let actual = tokio::task::spawn_blocking(move || sha256_file_hex(&part_clone))
-            .await
-            .map_err(|e| format!("error al verificar integridad SHA-256: {e}"))??;
+        let app_clone = app.clone();
+        let base_progress = progress.clone();
+        let hash_flag = Arc::clone(cancel_flag);
+        let actual_res = tokio::task::spawn_blocking(move || {
+            let hash_start = Instant::now();
+            let mut last_emit = Instant::now();
+            sha256_file_hex_with_progress(&part_clone, |hashed, total| {
+                if hash_flag.load(Ordering::SeqCst) {
+                    return false;
+                }
+                if last_emit.elapsed() >= Duration::from_millis(250) || Some(hashed) == total {
+                    let elapsed = hash_start.elapsed().as_secs_f64().max(0.001);
+                    let mut p = base_progress.clone();
+                    p.status = "verifying".to_string();
+                    p.downloaded_bytes = hashed;
+                    p.total_bytes = total.or(base_progress.total_bytes);
+                    p.percent = compute_percent(hashed, p.total_bytes);
+                    p.speed_bytes_per_sec = hashed as f64 / elapsed;
+                    let _ = app_clone.emit(EVENT_HF_PROGRESS, &p);
+                    last_emit = Instant::now();
+                }
+                true
+            })
+        })
+        .await
+        .map_err(|e| format!("error al verificar integridad SHA-256: {e}"))?;
+
+        let actual = match actual_res {
+            Ok(hex) => hex,
+            Err(e) if e == "__cancelled__" => {
+                progress.status = "cancelled".to_string();
+                progress.downloaded_bytes = downloaded;
+                progress.total_bytes = total_for_hash;
+                progress.percent = compute_percent(downloaded, total_for_hash);
+                progress.speed_bytes_per_sec = 0.0;
+                let _ = app.emit(EVENT_HF_PROGRESS, &progress);
+                return Ok(progress);
+            }
+            Err(e) => return Err(e),
+        };
         if actual != expected {
             let _ = tokio::fs::remove_file(part_path).await;
             let msg = format!(
@@ -487,7 +538,7 @@ async fn hf_get_json<T: serde::de::DeserializeOwned>(
         .map_err(|e| format!("respuesta inesperada de Hugging Face: {e}"))
 }
 
-/// Busca repositorios en Hugging Face (cualquier modelo por defecto, o solo `basalt`).
+/// Busca repositorios `.basalt` en Hugging Face (opcionalmente sin el filtro `basalt`).
 pub async fn search_repos(
     client: &Client,
     query: &str,
@@ -534,32 +585,6 @@ pub async fn search_repos(
 }
 
 #[derive(Debug, Deserialize)]
-struct RawHfGgufMeta {
-    architecture: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawHfModelInfo {
-    #[serde(default)]
-    gguf: Option<RawHfGgufMeta>,
-    #[serde(default)]
-    tags: Vec<String>,
-}
-
-fn extract_base_model_from_tags(tags: &[String]) -> Option<String> {
-    for tag in tags {
-        if let Some(rest) = tag.strip_prefix("base_model:") {
-            if !rest.contains(':') {
-                if let Ok(norm) = normalize_repo_id(rest) {
-                    return Some(norm);
-                }
-            }
-        }
-    }
-    None
-}
-
-#[derive(Debug, Deserialize)]
 struct RawHfTreeEntry {
     #[serde(rename = "type")]
     entry_type: String,
@@ -574,13 +599,13 @@ struct RawHfLfs {
     oid: Option<String>,
 }
 
-/// Lista archivos `.basalt` y también fuentes convertibles (`.gguf`, `.safetensors`, config) de un repo HF.
-pub async fn list_repo_files(
+/// Lista todos los archivos `.basalt` disponibles en un repositorio Hugging Face.
+pub async fn list_basalt_files(
     client: &Client,
     repo_id_raw: &str,
     dest_dir: Option<&str>,
     token: Option<&str>,
-) -> Result<HfRepoFiles, String> {
+) -> Result<Vec<HfBasaltFile>, String> {
     let repo_id = normalize_repo_id(repo_id_raw)?;
     let url = format!("https://huggingface.co/api/models/{repo_id}/tree/main?recursive=true");
     let entries: Vec<RawHfTreeEntry> = hf_get_json(
@@ -598,27 +623,12 @@ pub async fn list_repo_files(
         .map(Path::new);
 
     let mut basalt_files = Vec::new();
-    let mut convertible_files = Vec::new();
-    let mut has_gguf = false;
-    let mut has_safetensors = false;
 
     for entry in entries {
         if entry.entry_type != "file" {
             continue;
         }
-        let lower = entry.path.to_lowercase();
-        let is_basalt = lower.ends_with(".basalt");
-        let is_gguf = lower.ends_with(".gguf");
-        let is_st = lower.ends_with(".safetensors");
-        let is_meta = lower.ends_with(".json")
-            || lower.ends_with(".model")
-            || lower.ends_with(".tiktoken")
-            || lower.ends_with("tokenizer.txt")
-            || Path::new(&entry.path)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case("license"));
-        if !is_basalt && !is_gguf && !is_st && !is_meta {
+        if !entry.path.to_lowercase().ends_with(".basalt") {
             continue;
         }
         let Some(file_name) = Path::new(&entry.path).file_name().and_then(|s| s.to_str()) else {
@@ -631,24 +641,20 @@ pub async fn list_repo_files(
             .map(|o| o.trim().trim_start_matches("sha256:").to_ascii_lowercase())
             .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
         let size_bytes = entry.lfs.and_then(|l| l.size).or(entry.size);
-        let (already_installed, partial_bytes) = if is_basalt {
-            if let Some(d) = dest_path {
-                let installed = tokio::fs::metadata(d.join(file_name))
-                    .await
-                    .is_ok_and(|m| m.is_file());
-                let partial = tokio::fs::metadata(d.join(format!("{file_name}.part")))
-                    .await
-                    .map(|m| m.len())
-                    .unwrap_or(0);
-                (installed, partial)
-            } else {
-                (false, 0)
-            }
+        let (already_installed, partial_bytes) = if let Some(d) = dest_path {
+            let installed = tokio::fs::metadata(d.join(file_name))
+                .await
+                .is_ok_and(|m| m.is_file());
+            let partial = tokio::fs::metadata(d.join(format!("{file_name}.part")))
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
+            (installed, partial)
         } else {
             (false, 0)
         };
 
-        let item = HfBasaltFile {
+        basalt_files.push(HfBasaltFile {
             repo_id: repo_id.clone(),
             download_url: build_hf_download_url(&repo_id, &entry.path),
             file_name: file_name.to_string(),
@@ -657,84 +663,11 @@ pub async fn list_repo_files(
             already_installed,
             partial_bytes,
             sha256,
-        };
-        if is_basalt {
-            basalt_files.push(item);
-        } else {
-            if is_gguf {
-                has_gguf = true;
-            }
-            if is_st {
-                has_safetensors = true;
-            }
-            convertible_files.push(item);
-        }
+        });
     }
 
     basalt_files.sort_by_key(|f| f.file_name.to_lowercase());
-    convertible_files.sort_by_key(|f| f.path.to_lowercase());
-
-    let repo_kind = if !basalt_files.is_empty() && (has_gguf || has_safetensors) {
-        "mixed"
-    } else if !basalt_files.is_empty() {
-        "basalt"
-    } else if has_gguf {
-        "gguf"
-    } else if has_safetensors {
-        "checkpoint"
-    } else {
-        "unknown"
-    }
-    .to_string();
-
-    if !has_gguf && !has_safetensors {
-        convertible_files.clear();
-    }
-
-    let (gguf_architecture, base_model) = if has_gguf {
-        let info_url = format!("https://huggingface.co/api/models/{repo_id}");
-        match hf_get_json::<RawHfModelInfo>(
-            client,
-            &info_url,
-            None,
-            token,
-            &format!("leer metadatos de '{repo_id}'"),
-        )
-        .await
-        {
-            Ok(info) => (
-                info.gguf
-                    .and_then(|g| g.architecture)
-                    .map(|s| s.trim().to_ascii_lowercase())
-                    .filter(|s| !s.is_empty()),
-                extract_base_model_from_tags(&info.tags),
-            ),
-            Err(_) => (None, None),
-        }
-    } else {
-        (None, None)
-    };
-
-    Ok(HfRepoFiles {
-        repo_id,
-        repo_kind,
-        basalt_files,
-        convertible_files,
-        gguf_architecture,
-        base_model,
-    })
-}
-
-/// Lista todos los archivos `.basalt` disponibles en un repositorio Hugging Face.
-pub async fn list_basalt_files(
-    client: &Client,
-    repo_id_raw: &str,
-    dest_dir: Option<&str>,
-    token: Option<&str>,
-) -> Result<Vec<HfBasaltFile>, String> {
-    Ok(list_repo_files(client, repo_id_raw, dest_dir, token)
-        .await?
-        .basalt_files)
+    Ok(basalt_files)
 }
 
 fn replace_file_atomic(src: &Path, dst: &Path) -> Result<(), String> {
