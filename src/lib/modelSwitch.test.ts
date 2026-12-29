@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  detectDiskOffloadRisk,
   extractStartupDiagnostics,
   extractUnknownArguments,
   extractVramOomContextError,
@@ -163,6 +164,40 @@ describe("modelSwitch", () => {
     });
     expect(diag.portInUse).toBe(true);
     expect(diag.portNumber).toBe(8080);
+  });
+
+  it("detecta riesgo de offloading/escritura a disco por config y telemetría", () => {
+    const cleanCfg: BasaltConfigV2 = {
+      version: 2,
+      models: [{ model: "models/clean.basalt" }],
+    };
+    expect(detectDiskOffloadRisk(cleanCfg, null).active).toBe(false);
+
+    const diskCfg: BasaltConfigV2 = {
+      version: 2,
+      models: [{ model: "models/cache.basalt", "conversation-cache-disk-mib": 2048 }],
+      engine: { "expert-profile-save": "C:\\data\\e.prof", "mmap-experts": true },
+    };
+    const warnCfg = detectDiskOffloadRisk(diskCfg, null);
+    expect(warnCfg.active).toBe(true);
+    expect(warnCfg.hasDiskCacheConfig).toBe(true);
+    expect(warnCfg.reasons).toContain("conversation-cache-disk-mib=2048");
+    expect(warnCfg.reasons).toContain("expert-profile-save");
+    expect(warnCfg.reasons).toContain("mmap-experts");
+
+    const warnTel = detectDiskOffloadRisk(cleanCfg, {
+      uptimeS: 10,
+      gpu: null,
+      ram: { usedGib: 60, totalGib: 64 },
+      diskReadMb: 120,
+      concurrency: null,
+      lastTimings: null,
+    });
+    expect(warnTel.active).toBe(true);
+    expect(warnTel.hasRamPressure).toBe(true);
+    expect(warnTel.hasHighDiskRead).toBe(true);
+    expect(warnTel.reasons).toContain("RAM 94%");
+    expect(warnTel.reasons).toContain("disk 120 MB/s");
   });
 
   it("detecta drafter especulativo activo por CLI, config o logs de verify-window", () => {

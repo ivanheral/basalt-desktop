@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  HardDrive,
   Loader2,
   Stethoscope,
   Terminal,
@@ -16,6 +17,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DiagnosticsView } from "@/features/diagnostics/DiagnosticsView";
 import { useI18n } from "@/i18n/useI18n";
 import {
+  detectDiskOffloadRisk,
   extractStartupDiagnostics,
   extractUnknownArguments,
   extractVramOomContextError,
@@ -114,6 +116,10 @@ export function MonitorView() {
   const hasSpecEnabled = useMemo(
     () => hasActiveDrafterSpec(config, extraArgsRaw, logs),
     [config, extraArgsRaw, logs],
+  );
+  const diskOffload = useMemo(
+    () => detectDiskOffloadRisk(config, loadedModels?.telemetry),
+    [config, loadedModels?.telemetry],
   );
 
   const handleRunUvSync = async (projectDir: string) => {
@@ -483,6 +489,36 @@ export function MonitorView() {
               {t.nav.configurator}
             </Button>
           </div>
+        </div>
+      )}
+
+      {diskOffload.active && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <div>
+              <p className="font-medium text-foreground">{t.extra.diskOffloadTitle}</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {t.extra.diskOffloadDesc}
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {diskOffload.reasons.map((reason) => (
+                  <Badge key={reason} variant="outline" className="font-mono text-[10px]">
+                    {reason}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          </div>
+          {diskOffload.hasDiskCacheConfig && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setActiveSection("configurator")}
+            >
+              {t.nav.configurator}
+            </Button>
+          )}
         </div>
       )}
 

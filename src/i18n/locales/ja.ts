@@ -389,6 +389,8 @@ const ja: TranslationDict = {
     helpAriaPrefix: "ヘルプ",
     copySuffix: "コピー",
     telemetryDisk: "ディスク",
+    diskOffloadTitle: "ディスクへのオフロード・書き込みの可能性",
+    diskOffloadDesc: "SSD/HDD への書き込みやスワップを引き起こす可能性のある設定またはメモリ圧迫を検出しました:",
   },
   wizardUi: {
     pathsTitle: "インストール先とワークスペース",

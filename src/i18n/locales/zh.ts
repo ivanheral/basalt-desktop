@@ -389,6 +389,8 @@ const zh: TranslationDict = {
     helpAriaPrefix: "帮助",
     copySuffix: "副本",
     telemetryDisk: "磁盘",
+    diskOffloadTitle: "可能正在向硬盘卸载或写入",
+    diskOffloadDesc: "检测到可能导致 SSD/HDD 写入或交换 (swap) 的配置或内存压力：",
   },
   wizardUi: {
     pathsTitle: "安装路径与工作区",

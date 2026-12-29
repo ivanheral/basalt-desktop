@@ -1,6 +1,6 @@
 import { quoteCliArg, splitCliArgs } from "@/schemas/basaltConfig";
 import { pathKey } from "@/lib/utils";
-import type { BasaltConfigV2, LogEntry, ProfileRecord } from "@/types/config";
+import type { BasaltConfigV2, LogEntry, ProfileRecord, ServerTelemetry } from "@/types/config";
 
 /** Claves gestionadas por el servidor HTTP Python (no aparecen en `basalt --list-flags`). */
 const SERVER_ONLY_KEYS = new Set([
@@ -371,6 +371,103 @@ export function extractVramOomContextError(logs: LogEntry[]): VramOomError | nul
     }
   }
   return null;
+}
+
+export interface DiskOffloadWarning {
+  active: boolean;
+  reasons: string[];
+  hasDiskCacheConfig: boolean;
+  hasRamPressure: boolean;
+  hasHighDiskRead: boolean;
+}
+
+const RAM_SWAP_PRESSURE_RATIO = 0.9;
+const HIGH_DISK_READ_MB_S = 50;
+
+/**
+ * Detecta señales de posible offloading, paginación o escritura en disco duro/SSD
+ * combinando la configuración activa y la telemetría en tiempo real.
+ */
+export function detectDiskOffloadRisk(
+  config: BasaltConfigV2,
+  telemetry?: ServerTelemetry | null,
+): DiskOffloadWarning {
+  const reasons: string[] = [];
+  let hasDiskCacheConfig = false;
+  let hasRamPressure = false;
+  let hasHighDiskRead = false;
+
+  const model = config.models[0];
+  const engine = config.engine;
+  const server = config.server;
+
+  const convDisk =
+    (typeof model?.["conversation-cache-disk-mib"] === "number"
+      ? model["conversation-cache-disk-mib"]
+      : undefined) ??
+    (typeof engine?.["conversation-cache-disk-mib"] === "number"
+      ? engine["conversation-cache-disk-mib"]
+      : undefined);
+  if (typeof convDisk === "number" && convDisk > 0) {
+    hasDiskCacheConfig = true;
+    reasons.push(`conversation-cache-disk-mib=${convDisk}`);
+  }
+
+  const profSave =
+    (typeof engine?.["expert-profile-save"] === "string"
+      ? engine["expert-profile-save"].trim()
+      : "") ||
+    (typeof model?.["expert-profile-save"] === "string"
+      ? model["expert-profile-save"].trim()
+      : "");
+  if (profSave) {
+    hasDiskCacheConfig = true;
+    reasons.push("expert-profile-save");
+  }
+
+  const totalsFile =
+    typeof server?.["totals-file"] === "string" ? server["totals-file"].trim() : "";
+  if (totalsFile) {
+    hasDiskCacheConfig = true;
+    reasons.push("totals-file");
+  }
+
+  const mmapExperts = Boolean(engine?.["mmap-experts"] || model?.["mmap-experts"]);
+  if (mmapExperts) {
+    reasons.push("mmap-experts");
+  }
+
+  const pleIoRaw =
+    (typeof model?.["ple-io"] === "string" ? model["ple-io"] : undefined) ??
+    (typeof engine?.["ple-io"] === "string" ? engine["ple-io"] : undefined);
+  if (pleIoRaw?.trim().toLowerCase() === "direct") {
+    reasons.push("ple-io=direct");
+  }
+
+  if (
+    telemetry?.ram?.usedGib != null &&
+    telemetry.ram.totalGib != null &&
+    telemetry.ram.totalGib > 0
+  ) {
+    const ratio = telemetry.ram.usedGib / telemetry.ram.totalGib;
+    if (ratio >= RAM_SWAP_PRESSURE_RATIO) {
+      hasRamPressure = true;
+      reasons.push(`RAM ${Math.round(ratio * 100)}%`);
+    }
+  }
+
+  if (telemetry?.diskReadMb != null && telemetry.diskReadMb >= HIGH_DISK_READ_MB_S) {
+    hasHighDiskRead = true;
+    reasons.push(`disk ${telemetry.diskReadMb.toFixed(0)} MB/s`);
+  }
+
+  return {
+    active: hasDiskCacheConfig || hasRamPressure || hasHighDiskRead,
+    reasons,
+    hasDiskCacheConfig,
+    hasRamPressure,
+    hasHighDiskRead,
+  };
 }
 
 /**

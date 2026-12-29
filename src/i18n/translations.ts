@@ -408,6 +408,8 @@ const es = {
     helpAriaPrefix: "Ayuda",
     copySuffix: "copia",
     telemetryDisk: "Disco",
+    diskOffloadTitle: "Posible offloading o escritura en disco duro",
+    diskOffloadDesc: "Se detectaron ajustes o presión de memoria que pueden provocar escritura o swap en SSD/HDD:",
   },
   wizardUi: {
     pathsTitle: "Ruta de instalación y workspace",

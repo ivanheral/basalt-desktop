@@ -390,6 +390,8 @@ const pt: TranslationDict = {
     helpAriaPrefix: "Ajuda",
     copySuffix: "cópia",
     telemetryDisk: "Disco",
+    diskOffloadTitle: "Possível offloading ou gravação em disco",
+    diskOffloadDesc: "Configurações ou pressão de memória detectadas que podem causar gravação ou swap em SSD/HDD:",
   },
   wizardUi: {
     pathsTitle: "Pasta de instalação e workspace",

@@ -156,6 +156,9 @@ pub struct PreparedAgentConfig {
     pub extra_args: Vec<String>,
 }
 
+/// Fallback conservador cuando ni el servidor ni el perfil especifican `max-context`.
+const DEFAULT_CONTEXT_FALLBACK: u64 = 32_768;
+
 /// Resuelve las rutas y el contenido JSON aislado por agente sin tocar la configuración global
 /// del usuario ni persistir secretos (API keys/tokens) en disco.
 pub fn build_agent_config_files(
@@ -171,7 +174,10 @@ pub fn build_agent_config_files(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("basalt-local");
-    let ctx = req.max_context.filter(|c| *c > 0).unwrap_or(131_072);
+    let ctx = req
+        .max_context
+        .filter(|c| *c > 0)
+        .unwrap_or(DEFAULT_CONTEXT_FALLBACK);
     let max_output = 16_384_u64.min(ctx);
 
     match req.agent_id.as_str() {
@@ -1093,6 +1099,80 @@ mod tests {
         assert!(text.contains(r"C:\Users\Iván\claude.exe"));
         assert!(!text.contains("ANTHROPIC_AUTH_TOKEN"));
         assert!(!text.contains("tok"));
+    }
+
+    #[test]
+    fn agent_config_files_use_conservative_fallback_when_context_is_missing() {
+        let runtime = Path::new(r"C:\runtime");
+
+        let claude = build_agent_config_files(
+            runtime,
+            &LaunchAgentRequest {
+                agent_id: "claude".into(),
+                host: "127.0.0.1".into(),
+                port: 8080,
+                model: Some("local-model".into()),
+                max_context: None,
+                api_key: None,
+                working_dir: None,
+            },
+        )
+        .expect("claude ok")
+        .expect("claude config");
+        let claude_json: serde_json::Value =
+            serde_json::from_slice(&claude.files[0].1).expect("json");
+        assert!(claude_json["env"]
+            .get("CLAUDE_CODE_MAX_CONTEXT_TOKENS")
+            .is_none());
+
+        let opencode = build_agent_config_files(
+            runtime,
+            &LaunchAgentRequest {
+                agent_id: "opencode".into(),
+                host: "127.0.0.1".into(),
+                port: 8080,
+                model: Some("local-model".into()),
+                max_context: None,
+                api_key: None,
+                working_dir: None,
+            },
+        )
+        .expect("opencode ok")
+        .expect("opencode config");
+        let opencode_json: serde_json::Value =
+            serde_json::from_slice(&opencode.files[0].1).expect("json");
+        assert_eq!(
+            opencode_json["provider"]["basalt"]["models"]["local-model"]["limit"]["context"],
+            32_768
+        );
+        assert_eq!(
+            opencode_json["provider"]["basalt"]["models"]["local-model"]["limit"]["output"],
+            16_384
+        );
+
+        let pi = build_agent_config_files(
+            runtime,
+            &LaunchAgentRequest {
+                agent_id: "pi".into(),
+                host: "127.0.0.1".into(),
+                port: 8080,
+                model: Some("local-model".into()),
+                max_context: None,
+                api_key: None,
+                working_dir: None,
+            },
+        )
+        .expect("pi ok")
+        .expect("pi config");
+        let pi_json: serde_json::Value = serde_json::from_slice(&pi.files[0].1).expect("json");
+        assert_eq!(
+            pi_json["providers"]["basalt"]["models"][0]["contextWindow"],
+            32_768
+        );
+        assert_eq!(
+            pi_json["providers"]["basalt"]["models"][0]["maxTokens"],
+            16_384
+        );
     }
 
     #[test]

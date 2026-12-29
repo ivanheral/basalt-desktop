@@ -390,6 +390,8 @@ const fr: TranslationDict = {
     helpAriaPrefix: "Aide",
     copySuffix: "copie",
     telemetryDisk: "Disque",
+    diskOffloadTitle: "Offloading ou écriture disque possible",
+    diskOffloadDesc: "Des réglages ou une pression mémoire peuvent provoquer des écritures ou du swap sur SSD/HDD :",
   },
   wizardUi: {
     pathsTitle: "Chemin d'installation et espace de travail",

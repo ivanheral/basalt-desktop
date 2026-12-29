@@ -390,6 +390,8 @@ const de: TranslationDict = {
     helpAriaPrefix: "Hilfe",
     copySuffix: "Kopie",
     telemetryDisk: "Datenträger",
+    diskOffloadTitle: "Möglicher Festplatten-Offload oder Schreibzugriff",
+    diskOffloadDesc: "Einstellungen oder Speicherdruck erkannt, die SSD/HDD-Schreibzugriffe oder Swap auslösen können:",
   },
   wizardUi: {
     pathsTitle: "Installationspfad & Workspace",

@@ -60,6 +60,12 @@ function readWorkdirs(): Record<string, string> {
   }
 }
 
+function formatContextLabel(ctx?: number): string {
+  if (!ctx || !Number.isFinite(ctx) || ctx <= 0) return "—";
+  if (ctx >= 1024 && ctx % 1024 === 0) return `${ctx / 1024}K`;
+  return ctx.toLocaleString();
+}
+
 export function AgentsView() {
   const { t } = useI18n();
   const config = useBasaltStore((s) => s.config);
@@ -96,7 +102,6 @@ export function AgentsView() {
     targetPort,
     displayHost,
     activeModel: defaultModel,
-    activeContext,
     serverOnline,
   } = resolveActiveServer(config, snapshot, health);
 
@@ -104,8 +109,12 @@ export function AgentsView() {
     () => collectModelOptions(defaultModel, config.models),
     [config.models, defaultModel],
   );
-  const activeModel =
-    preferredModel && modelOptions.includes(preferredModel) ? preferredModel : defaultModel;
+  const { activeModel, activeContext, activeContextSource } = resolveActiveServer(
+    config,
+    snapshot,
+    health,
+    preferredModel,
+  );
 
   const scanAgents = async () => {
     if (!isTauriRuntime()) return;
@@ -231,14 +240,14 @@ export function AgentsView() {
             onBrowse={() => void handleBrowseDir()}
           />
 
-          <div className="grid grid-cols-2 divide-x divide-border/50 self-end pb-1 text-xs">
-            <div className="pr-4">
+          <div className="grid grid-cols-3 divide-x divide-border/50 self-end pb-1 text-xs">
+            <div className="pr-3">
               <p className="text-[11px] text-muted-foreground">{t.agents.endpointLabel}</p>
               <p className="mt-0.5 truncate font-mono font-medium">
                 http://{displayHost}:{targetPort}
               </p>
             </div>
-            <div className="pl-4">
+            <div className="px-3">
               <p className="text-[11px] text-muted-foreground">{t.agents.modelLabel}</p>
               <div className="mt-0.5 flex items-center gap-2">
                 {modelOptions.length > 1 ? (
@@ -263,6 +272,26 @@ export function AgentsView() {
                   />
                   {serverOnline ? t.chat.online : t.chat.offline}
                 </span>
+              </div>
+            </div>
+            <div className="pl-3">
+              <p className="text-[11px] text-muted-foreground">{t.extra.monitorContext}</p>
+              <div
+                className="mt-0.5 flex items-center gap-1.5 font-mono font-medium"
+                title={
+                  activeContext
+                    ? `${activeContext.toLocaleString()} tokens (${
+                        activeContextSource === "server" ? t.chat.online : t.nav.configurator
+                      })`
+                    : `${t.extra.monitorContext}: 32K (fallback)`
+                }
+              >
+                <span className="truncate">{formatContextLabel(activeContext)}</span>
+                {activeContextSource !== "none" && (
+                  <Badge variant="outline" className="text-[9px] font-sans font-normal">
+                    {activeContextSource === "server" ? t.chat.online : t.nav.configurator}
+                  </Badge>
+                )}
               </div>
             </div>
           </div>
