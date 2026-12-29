@@ -4,6 +4,12 @@ Todos los cambios notables de **Basalt Desktop** se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.7.6] - 2026-12-29
+
+### Corregido
+
+- **Actualizador del motor Basalt en instalaciones con `.git`:** eliminada la restricción introducida en `v0.6.0` que impedía detectar nuevas releases (`update_available = false`) y ejecutar la actualización automática cuando la carpeta de instalación contenía un directorio `.git`. Se mantiene el respaldo y rollback automático de `bin/` y se protege `.git` en `should_skip_user_entry` para que ningún paquete sobrescriba sus metadatos.
+
 ## [0.6.1] - 2026-12-24
 
 ### Añadido

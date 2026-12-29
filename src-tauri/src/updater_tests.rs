@@ -64,14 +64,18 @@ fn install_preserves_user_models_and_configs() {
     let root = base.join("install");
     fs::create_dir_all(staged.join("bin")).unwrap();
     fs::create_dir_all(staged.join("models")).unwrap();
+    fs::create_dir_all(staged.join(".git")).unwrap();
     fs::write(staged.join("bin").join("basalt.exe"), b"NEW").unwrap();
     fs::write(staged.join("models").join("fake.basalt"), b"OVERWRITE").unwrap();
+    fs::write(staged.join(".git").join("HEAD"), b"OVERWRITE").unwrap();
     fs::write(staged.join("basalt_config.json"), b"{}").unwrap();
 
     fs::create_dir_all(root.join("bin")).unwrap();
     fs::create_dir_all(root.join("models")).unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
     fs::write(root.join("bin").join("basalt.exe"), b"OLD").unwrap();
     fs::write(root.join("models").join("mine.basalt"), b"KEEP").unwrap();
+    fs::write(root.join(".git").join("HEAD"), b"ref: refs/heads/main").unwrap();
     fs::write(root.join("basalt_config.json"), b"{\"keep\":true}").unwrap();
 
     install_from_staged(&staged, &root).expect("instalación ok");
@@ -84,6 +88,10 @@ fn install_preserves_user_models_and_configs() {
         b"KEEP"
     );
     assert!(!root.join("models").join("fake.basalt").exists());
+    assert_eq!(
+        fs::read_to_string(root.join(".git").join("HEAD")).unwrap(),
+        "ref: refs/heads/main"
+    );
     assert_eq!(
         fs::read_to_string(root.join("basalt_config.json")).unwrap(),
         "{\"keep\":true}"

@@ -131,19 +131,10 @@ pub async fn check_basalt_update(executable: &str) -> Result<BasaltUpdateInfo, S
     );
     let supported_platform = matches!(std::env::consts::OS, "windows" | "linux");
 
-    let is_source_checkout = !exec_trimmed.is_empty()
-        && resolve_install_root(Path::new(exec_trimmed))
-            .ok()
-            .is_some_and(|r| r.join(".git").exists());
-
-    let update_available = if is_source_checkout {
-        false
-    } else {
-        match (&current_version, parse_semver(&latest_version)) {
-            (Some(cur), Some(_)) => is_newer_version(cur, &latest_version),
-            (None, Some(_)) => false,
-            _ => false,
-        }
+    let update_available = match (&current_version, parse_semver(&latest_version)) {
+        (Some(cur), Some(_)) => is_newer_version(cur, &latest_version),
+        (None, Some(_)) => false,
+        _ => false,
     };
 
     Ok(BasaltUpdateInfo {
@@ -196,12 +187,6 @@ pub async fn update_basalt_engine(
     }
 
     let install_root = resolve_install_root(&exec_path)?;
-    if install_root.join(".git").exists() {
-        return Err(
-            "esta instalación es un checkout git / build personalizado; no se sobrescribe automáticamente con la release oficial para evitar perder cambios o arquitecturas de una PR."
-                .to_string(),
-        );
-    }
     emit_progress(
         app,
         "checking",
@@ -1056,7 +1041,12 @@ fn install_from_staged(staged_root: &Path, install_root: &Path) -> Result<(), St
 
 fn should_skip_user_entry(name: &str, is_root_level: bool) -> bool {
     let lower = name.to_lowercase();
-    if is_root_level && matches!(lower.as_str(), "models" | ".venv" | "venv" | "configs") {
+    if is_root_level
+        && matches!(
+            lower.as_str(),
+            "models" | ".venv" | "venv" | "configs" | ".git"
+        )
+    {
         return true;
     }
     if lower.ends_with(".basalt") || lower.ends_with(".prof") {
